@@ -21,6 +21,24 @@ auto view_size(const ConfigVector<T>& v) -> std::size_t {
 template <typename T>
 void CppConfig<T>::configure_arguments(const CppConfigData<T>& data) {
   const std::scoped_lock lock(configuring);
+  try {
+    configure_locked(data);
+  } catch (...) {  // a throw halfway must not leave a half-written config
+    n_features = 0;
+    for (auto* group : {&numeric_group, &nominal_group, &ordinal_group,
+                        &binary_symmetric_group, &binary_asymmetric_group,
+                        &checked_features}) {
+      group->clear();
+    }
+    for (auto* values : {&feature_weights, &ranges, &bandwidths}) {
+      values->clear();
+    }
+    throw;
+  }
+}
+
+template <typename T>
+void CppConfig<T>::configure_locked(const CppConfigData<T>& data) {
   const auto n = data.feature_types.size();
 
   const auto weights_size = view_size(data.feature_weights);

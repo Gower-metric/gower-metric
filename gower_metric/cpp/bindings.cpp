@@ -6,7 +6,12 @@
 #include <nanobind/stl/string.h>
 #include <nanobind/stl/vector.h>
 
+#if defined(_OPENMP) && !defined(_WIN32)
+#include <pthread.h>
+#endif
+
 #include <algorithm>
+#include <shared_mutex>
 #include <sstream>
 #include <type_traits>
 
@@ -134,6 +139,15 @@ auto check_rows(const CppConfig<T>& cfg, const T* data, const size_t n_rows,
   return fixed.empty() ? data : fixed.data();
 }
 
+template <typename T, typename Field>
+auto locked(Field CppConfig<T>::* field) {
+  return [field](const CppConfig<T>& self) -> Field {
+    const nb::gil_scoped_release release;
+    const std::shared_lock lock(self.configuring);
+    return self.*field;
+  };
+}
+
 template <typename T, typename TOut>
 void register_matrix_methods(nb::class_<CppConfig<T>>& cls) {
   using Matrix =
@@ -146,6 +160,7 @@ void register_matrix_methods(nb::class_<CppConfig<T>>& cls) {
       [](const CppConfig<T>& self, const Matrix& data, const OutMatrix& out,
          const bool similarity) -> void {
         nb::gil_scoped_release release;
+        const std::shared_lock lock(self.configuring);
         const size_t n = data.shape(0);
         if (data.shape(1) != static_cast<size_t>(self.n_features)) {
           throw std::invalid_argument("data must have n_features columns");
@@ -169,6 +184,7 @@ void register_matrix_methods(nb::class_<CppConfig<T>>& cls) {
       [](const CppConfig<T>& self, const Matrix& x_data, const Matrix& y_data,
          const OutMatrix& out, const bool similarity) -> void {
         nb::gil_scoped_release release;
+        const std::shared_lock lock(self.configuring);
         const size_t n_x = x_data.shape(0);
         const size_t n_y = y_data.shape(0);
         if (x_data.shape(1) != static_cast<size_t>(self.n_features) ||
@@ -245,13 +261,15 @@ void register_config(const RegisterConfigParams<T>& params) {
           .def("configure_arguments", &CppConfig<T>::configure_arguments,
                "data"_a, nb::call_guard<nb::gil_scoped_release>(),
                "Populate the config from a ConfigData.")
-          .def_ro("n_features", &CppConfig<T>::n_features)
-          .def_ro("feature_weights", &CppConfig<T>::feature_weights)
-          .def_ro("ranges", &CppConfig<T>::ranges)
-          .def_ro("bandwidths", &CppConfig<T>::bandwidths)
+          .def_prop_ro("n_features", locked(&CppConfig<T>::n_features))
+          .def_prop_ro("feature_weights",
+                       locked(&CppConfig<T>::feature_weights))
+          .def_prop_ro("ranges", locked(&CppConfig<T>::ranges))
+          .def_prop_ro("bandwidths", locked(&CppConfig<T>::bandwidths))
           .def(
               "calculate_distance",
               [](const CppConfig<T>& self, const Row& x, const Row& y) -> T {
+                const std::shared_lock lock(self.configuring);
                 if (x.shape(0) != static_cast<size_t>(self.n_features) ||
                     y.shape(0) != static_cast<size_t>(self.n_features)) {
                   throw std::invalid_argument(
@@ -275,6 +293,14 @@ void register_config(const RegisterConfigParams<T>& params) {
 // NOLINTNEXTLINE(modernize-avoid-c-arrays,modernize-use-trailing-return-type)
 NB_MODULE(cpp_engine, m) {
   m.doc() = "Gower metric C++ core (nanobind bindings)";
+#if defined(_OPENMP) && !defined(_WIN32)
+  // Only OpenMP builds start a team. Registered once per process.
+  static const int error = pthread_atfork(nullptr, nullptr, []() -> void {
+    if (gower_detail::team_started) gower_detail::forked_child = true;
+  });
+  // Without the handler a forked child cannot tell, so never start a team.
+  if (error != 0) gower_detail::forked_child = true;
+#endif
 
   register_config<double>(
       RegisterConfigParams<double>{m, "CppConfig", "CppConfigData"});

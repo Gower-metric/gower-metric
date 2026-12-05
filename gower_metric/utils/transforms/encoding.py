@@ -88,7 +88,7 @@ def encode_categories(
             count=count,
         )
         if count < MAP_THRESHOLD
-        else pd.Series(values).map(mapping).to_numpy(dtype=data_type)
+        else pd.Series(values, dtype=values.dtype).map(mapping).to_numpy(dtype=data_type)
     )
 
     if enc.handle_unknown == "error":

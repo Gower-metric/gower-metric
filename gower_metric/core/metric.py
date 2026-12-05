@@ -662,10 +662,12 @@ class Gower:
 
         kernel = cast("NativeKernel", self.cpp_config)
         try:
-            return self.data_type(kernel.calculate_distance(a, b))  # type: ignore[arg-type]
-        except TypeError:
-            a_arr = a.to_numpy() if isinstance(a, pd.Series) else np.asarray(a)
-            b_arr = b.to_numpy() if isinstance(b, pd.Series) else np.asarray(b)
+            if a.dtype.type is b.dtype.type is self.data_type:  # type: ignore[union-attr]
+                return self.data_type(kernel.calculate_distance(a, b))  # type: ignore[arg-type]
+        except (AttributeError, TypeError):
+            pass
+        a_arr = a.to_numpy() if isinstance(a, pd.Series) else np.asarray(a)
+        b_arr = b.to_numpy() if isinstance(b, pd.Series) else np.asarray(b)
 
         x: FloatArray
         y: FloatArray

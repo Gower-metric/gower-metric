@@ -154,10 +154,8 @@ def check_out_of_range(
     if sub.shape[0] == 0:
         return []
 
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore", RuntimeWarning)
-        col_mins = np.nanmin(sub, axis=0)
-        col_maxs = np.nanmax(sub, axis=0)
+    col_mins = np.fmin.reduce(sub, axis=0)
+    col_maxs = np.fmax.reduce(sub, axis=0)
 
     varies = np.asarray(maxs) > np.asarray(mins)
     lower, upper = bounds_in_precision(np.asarray(mins), np.asarray(maxs), data_type)
