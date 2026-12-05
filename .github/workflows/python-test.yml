@@ -16,6 +16,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     env:
       UV_PYTHON: ${{ matrix.python-version }}
+      UV_NO_DEFAULT_GROUPS: "1"
     steps:
       - uses: actions/checkout@v4
 
