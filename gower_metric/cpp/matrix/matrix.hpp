@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <limits>
 #include <stdexcept>
@@ -16,6 +17,15 @@
 constexpr double GOWER_MATRIX_PARALLEL_WORK = 1U << 19;
 
 namespace gower_detail {
+
+inline std::atomic<bool> team_started{false};
+inline std::atomic<bool> forked_child{false};
+
+inline auto may_start_team() -> bool {
+  if (forked_child) return false;
+  team_started = true;
+  return true;
+}
 
 template <typename T>
 inline void raise_if_missing(const CppConfig<T>& cfg, const T* data,
@@ -121,9 +131,10 @@ void compute_gower_upper(const CppConfig<T>& cfg, const T* data, TOut* out,
   gower_detail::raise_if_missing(cfg, data, n_rows * nf);
 
   const bool parallel = static_cast<double>(n_rows) *
-                            static_cast<double>(n_rows) *
-                            static_cast<double>(nf) >=
-                        GOWER_MATRIX_PARALLEL_WORK;
+                                static_cast<double>(n_rows) *
+                                static_cast<double>(nf) >=
+                            GOWER_MATRIX_PARALLEL_WORK &&
+                        gower_detail::may_start_team();
 
   const bool blocked = gower_blocked::supports_blocked(cfg);
   std::vector<T> soa;
@@ -210,8 +221,9 @@ void compute_gower_matrix_xy(const CppConfig<T>& cfg, const T* x_data,
   gower_detail::raise_if_missing(cfg, y_data, n_y * nf);
 
   const bool parallel = static_cast<double>(n_x) * static_cast<double>(n_y) *
-                            static_cast<double>(nf) >=
-                        GOWER_MATRIX_PARALLEL_WORK;
+                                static_cast<double>(nf) >=
+                            GOWER_MATRIX_PARALLEL_WORK &&
+                        gower_detail::may_start_team();
 
   const bool blocked = gower_blocked::supports_blocked(cfg);
   std::vector<T> x_soa;
