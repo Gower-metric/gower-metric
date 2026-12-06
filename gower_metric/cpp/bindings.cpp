@@ -230,37 +230,66 @@ void register_config(const RegisterConfigParams<T>& params) {
 
   nb::class_<CppConfigData<T>>(params.m, params.data_name)
       .def(nb::init<>())
-      .def_rw("feature_types", &CppConfigData<T>::feature_types)
-      .def_rw("feature_weights", &CppConfigData<T>::feature_weights)
-      .def_rw("ranges", &CppConfigData<T>::ranges)
-      .def_rw("bandwidths", &CppConfigData<T>::bandwidths)
-      .def_rw("lower", &CppConfigData<T>::lower)
-      .def_rw("upper", &CppConfigData<T>::upper)
-      .def_rw("out_of_range", &CppConfigData<T>::out_of_range)
-      .def_rw("missing_strategy", &CppConfigData<T>::missing_strategy)
+      .def_rw("feature_types", &CppConfigData<T>::feature_types,
+              nb::lock_self())
+      .def_rw("feature_weights", &CppConfigData<T>::feature_weights,
+              nb::lock_self())
+      .def_rw("ranges", &CppConfigData<T>::ranges, nb::lock_self())
+      .def_rw("bandwidths", &CppConfigData<T>::bandwidths, nb::lock_self())
+      .def_rw("lower", &CppConfigData<T>::lower, nb::lock_self())
+      .def_rw("upper", &CppConfigData<T>::upper, nb::lock_self())
+      .def_rw("out_of_range", &CppConfigData<T>::out_of_range, nb::lock_self())
+      .def_rw("missing_strategy", &CppConfigData<T>::missing_strategy,
+              nb::lock_self())
       .def_rw("categorical_ordinal_calculation_type",
-              &CppConfigData<T>::categorical_ordinal_calculation_type)
-      .def_rw("conditional_distances", &CppConfigData<T>::conditional_distances)
+              &CppConfigData<T>::categorical_ordinal_calculation_type,
+              nb::lock_self())
+      .def_rw("conditional_distances", &CppConfigData<T>::conditional_distances,
+              nb::lock_self())
       .def_rw("conditional_distances_threshold_coeff",
-              &CppConfigData<T>::conditional_distances_threshold_coeff)
+              &CppConfigData<T>::conditional_distances_threshold_coeff,
+              nb::lock_self())
       .def_rw("handle_unseen_binary_asymmetric",
-              &CppConfigData<T>::handle_unseen_binary_asymmetric)
+              &CppConfigData<T>::handle_unseen_binary_asymmetric,
+              nb::lock_self())
       .def_rw("handle_unseen_binary_symmetric",
-              &CppConfigData<T>::handle_unseen_binary_symmetric)
+              &CppConfigData<T>::handle_unseen_binary_symmetric,
+              nb::lock_self())
       .def_rw("handle_unseen_categorical_nominal",
-              &CppConfigData<T>::handle_unseen_categorical_nominal)
+              &CppConfigData<T>::handle_unseen_categorical_nominal,
+              nb::lock_self())
       .def_rw("handle_unseen_categorical_ordinal",
-              &CppConfigData<T>::handle_unseen_categorical_ordinal)
-      .def_rw("ordinal_counts", &CppConfigData<T>::ordinal_counts)
-      .def_rw("excluded_features", &CppConfigData<T>::excluded_features)
-      .def_rw("category_values", &CppConfigData<T>::category_values);
+              &CppConfigData<T>::handle_unseen_categorical_ordinal,
+              nb::lock_self())
+      .def_rw("ordinal_counts", &CppConfigData<T>::ordinal_counts,
+              nb::lock_self())
+      .def_rw("excluded_features", &CppConfigData<T>::excluded_features,
+              nb::lock_self())
+      .def_rw("category_values", &CppConfigData<T>::category_values,
+              nb::lock_self());
 
   auto config =
       nb::class_<CppConfig<T>>(params.m, params.config_name)
           .def(nb::init<>())
-          .def("configure_arguments", &CppConfig<T>::configure_arguments,
-               "data"_a, nb::call_guard<nb::gil_scoped_release>(),
-               "Populate the config from a ConfigData.")
+          .def(
+              "configure_arguments",
+              [](CppConfig<T>& self, const CppConfigData<T>& data) -> void {
+                // Copy first: once the GIL is released, setters may free data.
+                // NOLINTNEXTLINE(performance-unnecessary-copy-initialization)
+                const CppConfigData<T> copy = data;
+                const nb::gil_scoped_release release;
+                self.configure_arguments(copy);
+              },
+              "data"_a.lock(),
+              "Populate the config from a ConfigData.\n\n"
+              "Safe while other threads compute with this object: it waits "
+              "for their running calls to finish, and on Linux it can wait "
+              "indefinitely while their calls keep overlapping. In a process "
+              "forked while another thread was using or configuring this "
+              "object, calls on it may hang. Using this object from a "
+              "warnings hook during a call on it can deadlock. To change "
+              "settings, build a new config and swap the reference, as "
+              "Gower.fit does.")
           .def_prop_ro("n_features", locked(&CppConfig<T>::n_features))
           .def_prop_ro("feature_weights",
                        locked(&CppConfig<T>::feature_weights))
