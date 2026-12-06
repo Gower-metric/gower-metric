@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <map>
 #include <mutex>
+#include <shared_mutex>
 #include <string>
 #include <vector>
 
@@ -97,9 +98,10 @@ struct CppConfig {
   std::vector<OrdinalRankMeta<T>> ordinal_meta;
   std::vector<FeatureDomain<T>> domains;
   std::vector<int> checked_features;
-  std::mutex configuring;
+  mutable std::shared_mutex configuring;
 
   void configure_arguments(const CppConfigData<T>& data);
+  void configure_locked(const CppConfigData<T>& data);
 
   auto calculate_distance(const T* x, const T* y) const -> T;
 };

@@ -26,13 +26,13 @@ Implementation of Gower's Metric in Python.
 
 ## Compatibility matrix
 
-| | Python 3.10 | Python 3.11 | Python 3.12 | Python 3.13 | Python 3.13t<sup>1)</sup> | Python 3.14 | Python 3.14t |
-|:---:|:-----------:|:-----------:|:-----------:|:-----------:|:-----------:|:-----------:|:-----------:|
-| Linux | ✅ | ✅ | ✅ | ✅ | ❌ | ✅ | ✅ |
-| Windows | ✅ | ✅ | ✅ | ✅ | ❌ | ✅ | ✅ |
-| macOS | ✅ | ✅ | ✅ | ✅ | ❌ | ✅ | ✅ |
+| | Python 3.11 | Python 3.12 | Python 3.13 | Python 3.13t<sup>1)</sup> | Python 3.14 | Python 3.14t | Python 3.15 | Python 3.15t |
+|:---:|:-----------:|:-----------:|:-----------:|:-----------:|:-----------:|:-----------:|:-----------:|:-----------:|
+| Linux | ✅ | ✅ | ✅ | ❌ | ✅ | ✅ | ✅ | ✅ |
+| Windows | ✅ | ✅ | ✅ | ❌ | ✅ | ✅ | ✅ | ✅ |
+| macOS | ✅ | ✅ | ✅ | ❌ | ✅ | ✅ | ✅ | ✅ |
 
-<sup>1)</sup> No wheels: [cibuildwheel v4.0.0](https://cibuildwheel.pypa.io/en/stable/changelog/#v400) removed the experimental free-threaded CPython 3.13 builds. Free-threaded CPython 3.14t is still supported.
+<sup>1)</sup> No wheels: [cibuildwheel v4.0.0](https://cibuildwheel.pypa.io/en/stable/changelog/#v400) removed the experimental free-threaded CPython 3.13 builds. Free-threaded CPython 3.14t and 3.15t are supported.
 
 Supported and tested numerical scalar types:
 

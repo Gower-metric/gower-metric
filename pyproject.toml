@@ -11,7 +11,7 @@ dependencies = [
     "pydantic>=2.12.5",
     "scikit-learn>=1.7.2",
 ]
-requires-python = ">=3.10, <3.15"
+requires-python = ">=3.11, <3.16"
 authors = [
     {name = "Arch4ngel21", email = "adammichal657@gmail.com"},
     {name = "Bartłomiej Kruczek", email = "kruczek.bartlomiej@gmail.com"},
@@ -28,11 +28,11 @@ keywords = ["gower", "mixed-data", "machine-learning"]
 classifiers = [
     "Intended Audience :: Information Technology",
     "Intended Audience :: Science/Research",
-    "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
     "Programming Language :: Python :: Free Threading",
     "Programming Language :: C++",
     "Topic :: Scientific/Engineering :: Artificial Intelligence",

@@ -122,7 +122,11 @@ class CppConfig:
     def __init__(self) -> None: ...
 
     def configure_arguments(self, data: CppConfigData) -> None:
-        """Populate the config from a ConfigData."""
+        """
+        Populate the config from a ConfigData.
+
+        Safe while other threads compute with this object: it waits for their running calls to finish, and on Linux it can wait indefinitely while their calls keep overlapping. In a process forked while another thread was using or configuring this object, calls on it may hang. Using this object from a warnings hook during a call on it can deadlock. To change settings, build a new config and swap the reference, as Gower.fit does.
+        """
 
     @property
     def n_features(self) -> int: ...
@@ -276,7 +280,11 @@ class CppConfigF:
     def __init__(self) -> None: ...
 
     def configure_arguments(self, data: CppConfigDataF) -> None:
-        """Populate the config from a ConfigData."""
+        """
+        Populate the config from a ConfigData.
+
+        Safe while other threads compute with this object: it waits for their running calls to finish, and on Linux it can wait indefinitely while their calls keep overlapping. In a process forked while another thread was using or configuring this object, calls on it may hang. Using this object from a warnings hook during a call on it can deadlock. To change settings, build a new config and swap the reference, as Gower.fit does.
+        """
 
     @property
     def n_features(self) -> int: ...
@@ -430,7 +438,11 @@ class CppConfigH:
     def __init__(self) -> None: ...
 
     def configure_arguments(self, data: CppConfigDataH) -> None:
-        """Populate the config from a ConfigData."""
+        """
+        Populate the config from a ConfigData.
+
+        Safe while other threads compute with this object: it waits for their running calls to finish, and on Linux it can wait indefinitely while their calls keep overlapping. In a process forked while another thread was using or configuring this object, calls on it may hang. Using this object from a warnings hook during a call on it can deadlock. To change settings, build a new config and swap the reference, as Gower.fit does.
+        """
 
     @property
     def n_features(self) -> int: ...

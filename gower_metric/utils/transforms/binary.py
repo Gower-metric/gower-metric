@@ -5,10 +5,13 @@ import warnings
 
 import numpy as np
 import pandas as pd
+from pandas.api.types import infer_dtype
 
 from gower_metric._typing import AnyArray, BinaryMetadata, FloatArray
 from gower_metric.utils.binary_ut import MAX_BINARY_UNIQUE_VALUES
 from gower_metric.utils.transforms.encoding import own_codes
+
+_HASHABLE_KINDS = ("string", "integer", "boolean")
 
 
 def _transform_binary(
@@ -48,7 +51,9 @@ def _transform_binary(
     non_null_mask = ~pd.isna(col)
 
     if not is_explicit:
-        unique_transform_vals = set(np.unique(col[non_null_mask]))
+        values = col[non_null_mask]
+        hashable = values.dtype == object and infer_dtype(values) in _HASHABLE_KINDS
+        unique_transform_vals = set(pd.unique(values) if hashable else np.unique(values))
         fitted_vals = set(mapping.keys())
         unseen_vals = unique_transform_vals - fitted_vals
         total_unique = len(fitted_vals) + len(unseen_vals)

@@ -31,7 +31,7 @@ This project and everyone participating in it is governed by the
 ## Local Setup
 
 To set up your local development environment, it is highly recommended to use following tools:
-- Python 3.10 or higher
+- Python 3.11 or higher
 - [git](https://git-scm.com/)
 - [uv](https://docs.astral.sh/uv/)
 - [pre-commit](https://pre-commit.com/)
@@ -63,15 +63,15 @@ This will install all dependencies from `base` and `dev` group. You can replace 
 
 ### Running Tests
 
-To run the tests, you can use `tox`. This will create a virtual environment and run the tests in it. You can run all tests using following command:
+To run the tests, you can use `tox`. This will create a virtual environment and run the tests in it. `tox.toml` asks for the [tox-uv](https://github.com/tox-dev/tox-uv) plugin, which creates these environments with uv and installs the locked versions from `uv.lock`. tox installs the plugin on its own when it is missing, or you can install both with `uv tool install tox --with tox-uv`. You can run all tests using following command:
 
 ```bash
-tox -e py310
+tox -e py311
 ```
-Where `py310` is the python version you want to use. You can also run tests for other python versions by replacing `py310` with `py311`, `py312`, etc. You can also run tests for all python versions using following command:
+Where `py311` is the python version you want to use. You can also run tests for other python versions by replacing `py311` with `py312`, `py313`, etc. You can also run tests for all python versions using following command:
 
 ```bash
-tox -r -e py310,py311,py312,py313,py314
+tox -r -e py311,py312,py313,py314,py315,py314t,py315t
 ```
 
 > [!NOTE]

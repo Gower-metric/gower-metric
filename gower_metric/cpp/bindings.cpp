@@ -6,7 +6,12 @@
 #include <nanobind/stl/string.h>
 #include <nanobind/stl/vector.h>
 
+#if defined(_OPENMP) && !defined(_WIN32)
+#include <pthread.h>
+#endif
+
 #include <algorithm>
+#include <shared_mutex>
 #include <sstream>
 #include <type_traits>
 
@@ -134,6 +139,15 @@ auto check_rows(const CppConfig<T>& cfg, const T* data, const size_t n_rows,
   return fixed.empty() ? data : fixed.data();
 }
 
+template <typename T, typename Field>
+auto locked(Field CppConfig<T>::* field) {
+  return [field](const CppConfig<T>& self) -> Field {
+    const nb::gil_scoped_release release;
+    const std::shared_lock lock(self.configuring);
+    return self.*field;
+  };
+}
+
 template <typename T, typename TOut>
 void register_matrix_methods(nb::class_<CppConfig<T>>& cls) {
   using Matrix =
@@ -146,6 +160,7 @@ void register_matrix_methods(nb::class_<CppConfig<T>>& cls) {
       [](const CppConfig<T>& self, const Matrix& data, const OutMatrix& out,
          const bool similarity) -> void {
         nb::gil_scoped_release release;
+        const std::shared_lock lock(self.configuring);
         const size_t n = data.shape(0);
         if (data.shape(1) != static_cast<size_t>(self.n_features)) {
           throw std::invalid_argument("data must have n_features columns");
@@ -169,6 +184,7 @@ void register_matrix_methods(nb::class_<CppConfig<T>>& cls) {
       [](const CppConfig<T>& self, const Matrix& x_data, const Matrix& y_data,
          const OutMatrix& out, const bool similarity) -> void {
         nb::gil_scoped_release release;
+        const std::shared_lock lock(self.configuring);
         const size_t n_x = x_data.shape(0);
         const size_t n_y = y_data.shape(0);
         if (x_data.shape(1) != static_cast<size_t>(self.n_features) ||
@@ -214,44 +230,75 @@ void register_config(const RegisterConfigParams<T>& params) {
 
   nb::class_<CppConfigData<T>>(params.m, params.data_name)
       .def(nb::init<>())
-      .def_rw("feature_types", &CppConfigData<T>::feature_types)
-      .def_rw("feature_weights", &CppConfigData<T>::feature_weights)
-      .def_rw("ranges", &CppConfigData<T>::ranges)
-      .def_rw("bandwidths", &CppConfigData<T>::bandwidths)
-      .def_rw("lower", &CppConfigData<T>::lower)
-      .def_rw("upper", &CppConfigData<T>::upper)
-      .def_rw("out_of_range", &CppConfigData<T>::out_of_range)
-      .def_rw("missing_strategy", &CppConfigData<T>::missing_strategy)
+      .def_rw("feature_types", &CppConfigData<T>::feature_types,
+              nb::lock_self())
+      .def_rw("feature_weights", &CppConfigData<T>::feature_weights,
+              nb::lock_self())
+      .def_rw("ranges", &CppConfigData<T>::ranges, nb::lock_self())
+      .def_rw("bandwidths", &CppConfigData<T>::bandwidths, nb::lock_self())
+      .def_rw("lower", &CppConfigData<T>::lower, nb::lock_self())
+      .def_rw("upper", &CppConfigData<T>::upper, nb::lock_self())
+      .def_rw("out_of_range", &CppConfigData<T>::out_of_range, nb::lock_self())
+      .def_rw("missing_strategy", &CppConfigData<T>::missing_strategy,
+              nb::lock_self())
       .def_rw("categorical_ordinal_calculation_type",
-              &CppConfigData<T>::categorical_ordinal_calculation_type)
-      .def_rw("conditional_distances", &CppConfigData<T>::conditional_distances)
+              &CppConfigData<T>::categorical_ordinal_calculation_type,
+              nb::lock_self())
+      .def_rw("conditional_distances", &CppConfigData<T>::conditional_distances,
+              nb::lock_self())
       .def_rw("conditional_distances_threshold_coeff",
-              &CppConfigData<T>::conditional_distances_threshold_coeff)
+              &CppConfigData<T>::conditional_distances_threshold_coeff,
+              nb::lock_self())
       .def_rw("handle_unseen_binary_asymmetric",
-              &CppConfigData<T>::handle_unseen_binary_asymmetric)
+              &CppConfigData<T>::handle_unseen_binary_asymmetric,
+              nb::lock_self())
       .def_rw("handle_unseen_binary_symmetric",
-              &CppConfigData<T>::handle_unseen_binary_symmetric)
+              &CppConfigData<T>::handle_unseen_binary_symmetric,
+              nb::lock_self())
       .def_rw("handle_unseen_categorical_nominal",
-              &CppConfigData<T>::handle_unseen_categorical_nominal)
+              &CppConfigData<T>::handle_unseen_categorical_nominal,
+              nb::lock_self())
       .def_rw("handle_unseen_categorical_ordinal",
-              &CppConfigData<T>::handle_unseen_categorical_ordinal)
-      .def_rw("ordinal_counts", &CppConfigData<T>::ordinal_counts)
-      .def_rw("excluded_features", &CppConfigData<T>::excluded_features)
-      .def_rw("category_values", &CppConfigData<T>::category_values);
+              &CppConfigData<T>::handle_unseen_categorical_ordinal,
+              nb::lock_self())
+      .def_rw("ordinal_counts", &CppConfigData<T>::ordinal_counts,
+              nb::lock_self())
+      .def_rw("excluded_features", &CppConfigData<T>::excluded_features,
+              nb::lock_self())
+      .def_rw("category_values", &CppConfigData<T>::category_values,
+              nb::lock_self());
 
   auto config =
       nb::class_<CppConfig<T>>(params.m, params.config_name)
           .def(nb::init<>())
-          .def("configure_arguments", &CppConfig<T>::configure_arguments,
-               "data"_a, nb::call_guard<nb::gil_scoped_release>(),
-               "Populate the config from a ConfigData.")
-          .def_ro("n_features", &CppConfig<T>::n_features)
-          .def_ro("feature_weights", &CppConfig<T>::feature_weights)
-          .def_ro("ranges", &CppConfig<T>::ranges)
-          .def_ro("bandwidths", &CppConfig<T>::bandwidths)
+          .def(
+              "configure_arguments",
+              [](CppConfig<T>& self, const CppConfigData<T>& data) -> void {
+                // Copy first: once the GIL is released, setters may free data.
+                // NOLINTNEXTLINE(performance-unnecessary-copy-initialization)
+                const CppConfigData<T> copy = data;
+                const nb::gil_scoped_release release;
+                self.configure_arguments(copy);
+              },
+              "data"_a.lock(),
+              "Populate the config from a ConfigData.\n\n"
+              "Safe while other threads compute with this object: it waits "
+              "for their running calls to finish, and on Linux it can wait "
+              "indefinitely while their calls keep overlapping. In a process "
+              "forked while another thread was using or configuring this "
+              "object, calls on it may hang. Using this object from a "
+              "warnings hook during a call on it can deadlock. To change "
+              "settings, build a new config and swap the reference, as "
+              "Gower.fit does.")
+          .def_prop_ro("n_features", locked(&CppConfig<T>::n_features))
+          .def_prop_ro("feature_weights",
+                       locked(&CppConfig<T>::feature_weights))
+          .def_prop_ro("ranges", locked(&CppConfig<T>::ranges))
+          .def_prop_ro("bandwidths", locked(&CppConfig<T>::bandwidths))
           .def(
               "calculate_distance",
               [](const CppConfig<T>& self, const Row& x, const Row& y) -> T {
+                const std::shared_lock lock(self.configuring);
                 if (x.shape(0) != static_cast<size_t>(self.n_features) ||
                     y.shape(0) != static_cast<size_t>(self.n_features)) {
                   throw std::invalid_argument(
@@ -275,6 +322,14 @@ void register_config(const RegisterConfigParams<T>& params) {
 // NOLINTNEXTLINE(modernize-avoid-c-arrays,modernize-use-trailing-return-type)
 NB_MODULE(cpp_engine, m) {
   m.doc() = "Gower metric C++ core (nanobind bindings)";
+#if defined(_OPENMP) && !defined(_WIN32)
+  // Only OpenMP builds start a team. Registered once per process.
+  static const int error = pthread_atfork(nullptr, nullptr, []() -> void {
+    if (gower_detail::team_started) gower_detail::forked_child = true;
+  });
+  // Without the handler a forked child cannot tell, so never start a team.
+  if (error != 0) gower_detail::forked_child = true;
+#endif
 
   register_config<double>(
       RegisterConfigParams<double>{m, "CppConfig", "CppConfigData"});

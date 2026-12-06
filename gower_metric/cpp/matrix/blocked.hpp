@@ -166,6 +166,7 @@ inline void block(const CppConfig<T>& cfg, const BlockParams<T>& params,
   const T* weights = cfg.feature_weights.data();
 
   using A = gower_detail::Acc<T>;
+  using C = gower_detail::Calc<T>;
   alignas(64) std::array<A, ROWS * BLOCK> cat_diff{};
   alignas(64) std::array<A, ROWS * BLOCK> num_diff{};
   alignas(64) std::array<A, ConstDenom ? 1 : ROWS * BLOCK> cat_w{};
@@ -187,21 +188,21 @@ inline void block(const CppConfig<T>& cfg, const BlockParams<T>& params,
 
   for (const int f : cfg.nominal_group) {
     const T* __restrict col = y_col(f);
-    const T wf = weight_of(f);
+    const C wf = weight_of(f);
     with_clean(clean_col(f), [&](auto tag) -> void {
       constexpr bool Clean = decltype(tag)::value;
       for (std::size_t r = 0; r < ROWS; ++r) {
-        const T xv = x_at(f, r);
+        const C xv = x_at(f, r);
         const bool x_ok = Clean || gower_detail::is_present(xv);
         A* __restrict acc = cat_diff.data() + r * BLOCK;
         [[maybe_unused]] A* __restrict den =
             cat_w.data() + (ConstDenom ? 0 : r * BLOCK);
         for (std::size_t b = 0; b < len; ++b) {
-          const T yv = col[b];
+          const C yv = col[b];
           const bool ok =
               NanFree || Clean || (x_ok && gower_detail::is_present(yv));
-          const T w = (ok || max_dist) ? wf : T(0);
-          acc[b] += w * (ok ? (xv == yv ? T(0) : T(1)) : T(1));
+          const C w = (ok || max_dist) ? wf : C(0);
+          acc[b] += w * (ok ? (xv == yv ? C(0) : C(1)) : C(1));
           if constexpr (!ConstDenom) den[b] += w;
         }
       }
@@ -210,9 +211,9 @@ inline void block(const CppConfig<T>& cfg, const BlockParams<T>& params,
 
   for (const int f : cfg.ordinal_group) {
     const T* __restrict col = y_col(f);
-    const T wf = weight_of(f);
+    const C wf = weight_of(f);
     const OrdinalRankMeta<T>& ord = cfg.ordinal_meta[f];
-    const T denom = ord.denom;
+    const C denom = ord.denom;
     const double* __restrict cum = ord.cum.data();
     const std::size_t levels = ord.levels;
     const double podani_denom = ord.podani_denom;
@@ -220,7 +221,7 @@ inline void block(const CppConfig<T>& cfg, const BlockParams<T>& params,
     with_clean(clean_col(f), [&](auto tag) -> void {
       constexpr bool Clean = decltype(tag)::value;
       for (std::size_t r = 0; r < ROWS; ++r) {
-        const T xv = x_at(f, r);
+        const C xv = x_at(f, r);
         const bool x_ok = Clean || gower_detail::is_present(xv);
         A* __restrict acc = cat_diff.data() + r * BLOCK;
         [[maybe_unused]] A* __restrict den =
@@ -234,10 +235,10 @@ inline void block(const CppConfig<T>& cfg, const BlockParams<T>& params,
             const bool x_in = Positions || lx != levels;
             const std::size_t ax = x_in ? lx : 0;
             for (std::size_t b = 0; b < len; ++b) {
-              const T yv = col[b];
+              const C yv = col[b];
               const bool ok =
                   NanFree || Clean || (x_ok && gower_detail::is_present(yv));
-              const T w = (ok || max_dist) ? wf : T(0);
+              const C w = (ok || max_dist) ? wf : C(0);
               const std::size_t ly =
                   Positions ? (ok ? static_cast<std::size_t>(yv) : 0)
                             : gower_detail::level_index(yv, levels);
@@ -257,13 +258,15 @@ inline void block(const CppConfig<T>& cfg, const BlockParams<T>& params,
           });
         } else {
           for (std::size_t b = 0; b < len; ++b) {
-            const T yv = col[b];
+            const C yv = col[b];
             const bool ok =
                 NanFree || Clean || (x_ok && gower_detail::is_present(yv));
-            const T w = (ok || max_dist) ? wf : T(0);
-            const T d = static_cast<T>(gower_detail::abs_diff(xv, yv) / denom);
-            const T clipped = d < T(1) ? d : T(1);
-            acc[b] += A(w) * A(ok ? clipped : T(1));
+            const C w = (ok || max_dist) ? wf : C(0);
+            const C d = gower_detail::rounded<T>(
+                gower_detail::rounded<T>(gower_detail::abs_diff(xv, yv)) /
+                denom);
+            const C clipped = d < C(1) ? d : C(1);
+            acc[b] += A(w) * A(ok ? clipped : C(1));
             if constexpr (!ConstDenom) den[b] += w;
           }
         }
@@ -273,23 +276,23 @@ inline void block(const CppConfig<T>& cfg, const BlockParams<T>& params,
 
   for (const int f : cfg.binary_symmetric_group) {
     const T* __restrict col = y_col(f);
-    const T wf = weight_of(f);
-    const T positive = cfg.domains[f].positive;
+    const C wf = weight_of(f);
+    const C positive = cfg.domains[f].positive;
     with_clean(clean_col(f), [&](auto tag) -> void {
       constexpr bool Clean = decltype(tag)::value;
       for (std::size_t r = 0; r < ROWS; ++r) {
-        const T xv = x_at(f, r);
+        const C xv = x_at(f, r);
         const bool x_ok = Clean || gower_detail::is_present(xv);
         const bool x_pos = xv == positive;
         A* __restrict acc = cat_diff.data() + r * BLOCK;
         [[maybe_unused]] A* __restrict den =
             cat_w.data() + (ConstDenom ? 0 : r * BLOCK);
         for (std::size_t b = 0; b < len; ++b) {
-          const T yv = col[b];
+          const C yv = col[b];
           const bool ok =
               NanFree || Clean || (x_ok && gower_detail::is_present(yv));
-          const T w = (ok || max_dist) ? wf : T(0);
-          acc[b] += w * (ok ? (x_pos == (yv == positive) ? T(0) : T(1)) : T(1));
+          const C w = (ok || max_dist) ? wf : C(0);
+          acc[b] += w * (ok ? (x_pos == (yv == positive) ? C(0) : C(1)) : C(1));
           if constexpr (!ConstDenom) den[b] += w;
         }
       }
@@ -298,25 +301,25 @@ inline void block(const CppConfig<T>& cfg, const BlockParams<T>& params,
 
   for (const int f : cfg.binary_asymmetric_group) {
     const T* __restrict col = y_col(f);
-    const T wf = weight_of(f);
-    const T positive = cfg.domains[f].positive;
+    const C wf = weight_of(f);
+    const C positive = cfg.domains[f].positive;
     with_clean(clean_col(f), [&](auto tag) -> void {
       constexpr bool Clean = decltype(tag)::value;
       for (std::size_t r = 0; r < ROWS; ++r) {
-        const T xv = x_at(f, r);
+        const C xv = x_at(f, r);
         const bool x_ok = Clean || gower_detail::is_present(xv);
         const bool x_pos = xv == positive;
         A* __restrict acc = cat_diff.data() + r * BLOCK;
         [[maybe_unused]] A* __restrict den =
             cat_w.data() + (ConstDenom ? 0 : r * BLOCK);
         for (std::size_t b = 0; b < len; ++b) {
-          const T yv = col[b];
+          const C yv = col[b];
           const bool ok =
               NanFree || Clean || (x_ok && gower_detail::is_present(yv));
           const bool y_pos = yv == positive;
           const bool counted = ok ? (x_pos || y_pos) : max_dist;
-          const T w = counted ? wf : T(0);
-          acc[b] += w * (ok ? (x_pos != y_pos ? T(1) : T(0)) : T(1));
+          const C w = counted ? wf : C(0);
+          acc[b] += w * (ok ? (x_pos != y_pos ? C(1) : C(0)) : C(1));
           if constexpr (!ConstDenom) den[b] += w;
         }
       }
@@ -325,50 +328,58 @@ inline void block(const CppConfig<T>& cfg, const BlockParams<T>& params,
 
   for (const int f : cfg.numeric_group) {
     const T* __restrict col = y_col(f);
-    const T wf = weight_of(f);
-    const T range = cfg.ranges[f];
-    const bool scaled = range > T(0);
-    const T band = cfg.bandwidths[f];
-    const bool banded = band > T(0);
+    const C wf = weight_of(f);
+    const C range = cfg.ranges[f];
+    const bool scaled = range > C(0);
+    const C band = cfg.bandwidths[f];
+    const bool banded = band > C(0);
     with_clean(clean_col(f), [&](auto tag) -> void {
       constexpr bool Clean = decltype(tag)::value;
       for (std::size_t r = 0; r < ROWS; ++r) {
-        const T xv = x_at(f, r);
+        const C xv = x_at(f, r);
         const bool x_ok = Clean || gower_detail::is_present(xv);
         A* __restrict acc = num_diff.data() + r * BLOCK;
         [[maybe_unused]] A* __restrict den =
             num_w.data() + (ConstDenom ? 0 : r * BLOCK);
         if (scaled && !banded) {
           for (std::size_t b = 0; b < len; ++b) {
-            const T yv = col[b];
+            const C yv = col[b];
             const bool ok =
                 NanFree || Clean || (x_ok && gower_detail::is_present(yv));
-            const T w = (ok || max_dist) ? wf : T(0);
-            const T d = std::min<T>(
-                static_cast<T>(gower_detail::abs_diff(xv, yv) / range), T(1));
-            acc[b] += A(w) * A(ok ? d : T(1));
+            const C w = (ok || max_dist) ? wf : C(0);
+            const C d = std::min<C>(
+                gower_detail::rounded<T>(
+                    gower_detail::rounded<T>(gower_detail::abs_diff(xv, yv)) /
+                    range),
+                C(1));
+            acc[b] += A(w) * A(ok ? d : C(1));
             if constexpr (!ConstDenom) den[b] += w;
           }
         } else if (scaled) {
           for (std::size_t b = 0; b < len; ++b) {
-            const T yv = col[b];
+            const C yv = col[b];
             const bool ok =
                 NanFree || Clean || (x_ok && gower_detail::is_present(yv));
-            const T w = (ok || max_dist) ? wf : T(0);
-            const T raw = gower_detail::abs_diff(xv, yv);
-            const T scaled = std::min<T>(static_cast<T>(raw / range), T(1));
-            const T d = raw <= band ? T(0) : scaled;
-            acc[b] += A(w) * A(ok ? d : T(1));
+            const C w = (ok || max_dist) ? wf : C(0);
+            const C raw =
+                gower_detail::rounded<T>(gower_detail::abs_diff(xv, yv));
+            const C scaled =
+                std::min<C>(gower_detail::rounded<T>(raw / range), C(1));
+            const C d = raw <= band ? C(0) : scaled;
+            acc[b] += A(w) * A(ok ? d : C(1));
             if constexpr (!ConstDenom) den[b] += w;
           }
         } else {
           for (std::size_t b = 0; b < len; ++b) {
-            const T yv = col[b];
+            const C yv = col[b];
             const bool ok =
                 NanFree || Clean || (x_ok && gower_detail::is_present(yv));
-            const T w = (ok || max_dist) ? wf : T(0);
-            const T d = gower_detail::abs_diff(xv, yv) > band ? T(1) : T(0);
-            acc[b] += A(w) * A(ok ? d : T(1));
+            const C w = (ok || max_dist) ? wf : C(0);
+            const C d =
+                gower_detail::rounded<T>(gower_detail::abs_diff(xv, yv)) > band
+                    ? C(1)
+                    : C(0);
+            acc[b] += A(w) * A(ok ? d : C(1));
             if constexpr (!ConstDenom) den[b] += w;
           }
         }
@@ -387,7 +398,7 @@ inline void block(const CppConfig<T>& cfg, const BlockParams<T>& params,
       for (std::size_t b = 0; b < len; ++b) {
         const T d =
             total_w > T(0) ? static_cast<T>((cat[b] + num[b]) / total_w) : nan;
-        dst[b] = similarity ? static_cast<T>(T(1) - d) : d;
+        dst[b] = similarity ? static_cast<T>(C(1) - C(d)) : d;
       }
     } else {
       const A* __restrict cw = cat_w.data() + r * BLOCK;
@@ -396,7 +407,7 @@ inline void block(const CppConfig<T>& cfg, const BlockParams<T>& params,
         const A total_w = cw[b] + nw[b];
         const T q = static_cast<T>((cat[b] + num[b]) / total_w);
         const T d = total_w > T(0) ? q : nan;
-        dst[b] = similarity ? static_cast<T>(T(1) - d) : d;
+        dst[b] = similarity ? static_cast<T>(C(1) - C(d)) : d;
       }
     }
   }

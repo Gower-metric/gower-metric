@@ -12,6 +12,20 @@ namespace gower_detail {
 template <typename T>
 using Acc = std::conditional_t<(sizeof(T) < sizeof(float)), float, T>;
 
+// Type the kernel computes T in
+#if defined(__ARM_FEATURE_FP16_VECTOR_ARITHMETIC)
+template <typename T>
+using Calc = T;
+#else
+template <typename T>
+using Calc = Acc<T>;
+#endif
+
+template <typename T>
+inline auto rounded(const Calc<T> v) -> Calc<T> {
+  return static_cast<Calc<T>>(static_cast<T>(v));
+}
+
 template <typename T>
 inline auto abs_diff(const T a, const T b) -> T {
   if constexpr (std::is_same_v<T, float> || std::is_same_v<T, double>) {
