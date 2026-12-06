@@ -684,33 +684,3 @@ class Gower:
                 x, y = self._row_cache.encode_pair(a, b, self.transform, self.data_type)
 
         return self.data_type(kernel.calculate_distance(x, y))
-
-    def similarity(self, a: Record, b: Record) -> np.floating:
-        """Compute the Gower similarity between two records.
-
-        Args:
-            a (Record): First record of data.
-            b (Record): Second record of data.
-
-        Returns:
-            np.floating: Gower similarity in [0,1], defined as 1 - distance(a, b).
-
-        Example:
-            >>> import pandas as pd
-            >>> from gower_metric import Config, Gower
-            >>> data = pd.DataFrame({
-            ...     'feature1': [1.0, 2.0, 3.0, 4.0],
-            ...     'feature2': ['A', 'B', 'A', 'C'],
-            ... })
-            >>> feature_types = {
-            ...     'feature1': 'numeric',
-            ...     'feature2': 'categorical_nominal',
-            ... }
-            >>> cfg = Config(
-            ...     feature_types=feature_types,
-            ... )
-            >>> gower = Gower(cfg).fit(data)
-            >>> similarity = gower.similarity(data.iloc[0], data.iloc[1])
-
-        """
-        return self.data_type(1.0 - self(a, b))
