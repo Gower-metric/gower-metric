@@ -16,29 +16,8 @@ auto view_size(const ConfigVector<T>& v) -> std::size_t {
   return v.is_valid() ? static_cast<std::size_t>(v.shape(0)) : 0;
 }
 
-}  // namespace
-
 template <typename T>
-void CppConfig<T>::configure_arguments(const CppConfigData<T>& data) {
-  const std::scoped_lock lock(configuring);
-  try {
-    configure_locked(data);
-  } catch (...) {  // a throw halfway must not leave a half-written config
-    n_features = 0;
-    for (auto* group : {&numeric_group, &nominal_group, &ordinal_group,
-                        &binary_symmetric_group, &binary_asymmetric_group,
-                        &checked_features}) {
-      group->clear();
-    }
-    for (auto* values : {&feature_weights, &ranges, &bandwidths}) {
-      values->clear();
-    }
-    throw;
-  }
-}
-
-template <typename T>
-void CppConfig<T>::configure_locked(const CppConfigData<T>& data) {
+void validate(const CppConfigData<T>& data) {
   const auto n = data.feature_types.size();
 
   const auto weights_size = view_size(data.feature_weights);
@@ -69,6 +48,37 @@ void CppConfig<T>::configure_locked(const CppConfigData<T>& data) {
         "conditional_distances_threshold_coeff must be at least 1, got " +
         std::to_string(data.conditional_distances_threshold_coeff));
   }
+}
+
+}  // namespace
+
+template <typename T>
+void CppConfig<T>::configure_arguments(const CppConfigData<T>& data) {
+  validate(data);
+  const std::scoped_lock lock(configuring);
+  try {
+    configure_locked(data);
+  } catch (...) {  // a throw halfway must not leave a half-written config
+    n_features = 0;
+    for (auto* group : {&numeric_group, &nominal_group, &ordinal_group,
+                        &binary_symmetric_group, &binary_asymmetric_group,
+                        &checked_features}) {
+      group->clear();
+    }
+    for (auto* values : {&feature_weights, &ranges, &bandwidths}) {
+      values->clear();
+    }
+    throw;
+  }
+}
+
+template <typename T>
+void CppConfig<T>::configure_locked(const CppConfigData<T>& data) {
+  const auto n = data.feature_types.size();
+
+  const auto weights_size = view_size(data.feature_weights);
+  const auto ranges_size = view_size(data.ranges);
+  const auto bandwidths_size = view_size(data.bandwidths);
 
   n_features = static_cast<int>(n);
 
