@@ -19,9 +19,10 @@ PACKAGE_TYPE = {
 
 
 def gower_literal(
-    columns: list[Column], kinds: list[str]
+    columns: list[Column], kinds: list[str], weights: list[float] | None = None
 ) -> list[list[Fraction | None]]:
-    """Unweighted S_ij of every pair as exact fractions, None where undefined."""
+    """Return exact S_ij of every pair, weighted by w_k if given, None if undefined."""
+    w = [Fraction(v) for v in weights or [1] * len(kinds)]
     exact = [
         [None if v is None else Fraction(v) for v in column]
         if kind == "quantitative"
@@ -38,7 +39,7 @@ def gower_literal(
     out: list[list[Fraction | None]] = [[None] * n for _ in range(n)]
     for i in range(n):
         for j in range(i, n):
-            scores, validity = Fraction(0), 0
+            scores, validity = Fraction(0), Fraction(0)
             for k, kind in enumerate(kinds):
                 x_i, x_j = exact[k][i], exact[k][j]
                 if x_i is None or x_j is None:
@@ -51,9 +52,9 @@ def gower_literal(
                     s = 1 - abs(x_i - x_j) / ranges[k]
                 else:
                     s = Fraction(int(x_i == x_j))
-                scores += s
-                validity += 1
-            if validity:
+                scores += s * w[k]
+                validity += w[k]
+            if validity:  # else 0/0: nothing compared, or only at weight 0
                 out[i][j] = out[j][i] = scores / validity  # scores are symmetric
     return out
 
@@ -110,3 +111,23 @@ def random_table(
             for values, kind in zip(observed, drawn, strict=True)
         ):
             return columns, drawn
+
+
+def random_weights(
+    rng: np.random.Generator, dtype: type[np.floating], count: int
+) -> list[float]:
+    """Draw w_k >= 0 rounded to `dtype`, with signed zeros, ties and wide ratios."""
+    while True:
+        if (style := rng.integers(4)) == 0:
+            weights = np.full(count, rng.uniform(0.1, 10))
+        else:
+            if style == 1:
+                weights = rng.integers(1, 4, count).astype(float)
+            elif style == 2:
+                weights = 2.0 ** rng.integers(-24, 10, count)
+            else:
+                weights = rng.uniform(0, 10, count)
+            weights[rng.random(count) < 0.4] = rng.choice([0.0, -0.0])
+        rounded = weights.astype(dtype)
+        if rounded.any():  # at least one weight counts
+            return [float(w) for w in rounded]
