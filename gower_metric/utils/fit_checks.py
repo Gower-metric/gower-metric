@@ -6,7 +6,9 @@ from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
 import numpy as np
+import pandas as pd
 
+from gower_metric._typing import ObjectArray
 from gower_metric.utils.transforms.encoding import fitted_codes
 
 if TYPE_CHECKING:
@@ -88,11 +90,30 @@ def constant_features(model: "Gower") -> list[int]:
     return sorted(out)
 
 
+def empty_features(model: "Gower", arr: ObjectArray) -> list[int]:
+    """Return the indices of features with no observed value in the fitted data."""
+    nominal = model.categorical_nominal_indices
+    out = [j for j in nominal if j not in model.nominal_metadata]
+    for indices, mins in (
+        (model.numeric_indices, model.numeric_mins),
+        (model.ratio_scale_indices, model.ratio_mins),
+    ):
+        out.extend(j for pos, j in enumerate(indices) if np.isnan(mins[pos]))
+    scanned = [
+        *model.categorical_ordinal_indices,
+        *model.binary_symmetric_indices,
+        *model.binary_asymmetric_indices,
+    ]
+    out.extend(j for j in scanned if pd.isna(arr[:, j]).all())
+    return sorted(out)
+
+
 def report_constant_features(
     model: "Gower",
     col_names: Sequence[object] | None,
+    empty: Sequence[int],
 ) -> None:
-    """Warn about constant features; refuse a fit that leaves nothing to compare."""
+    """Warn about constant and empty features; refuse a fit with nothing to compare."""
     stored = model.weights.astype(model.data_type)
     one = [*model.binary_symmetric_indices, *model.binary_asymmetric_indices]
     two = [*model.numeric_indices, *model.ratio_scale_indices]
@@ -104,8 +125,8 @@ def report_constant_features(
         if model.conditional_distances and not stored[kept].any():
             msg = (
                 f"step {step} of conditional_distances has nothing to compare: "
-                "each of its features is constant or has weight 0 in "
-                f"{np.dtype(model.data_type).name}"
+                "each of its features is constant, has no observed value or "
+                f"has weight 0 in {np.dtype(model.data_type).name}"
             )
             raise ValueError(msg)
     if not model.excluded_features:
@@ -116,13 +137,26 @@ def report_constant_features(
     ]
     if len(model.excluded_features) == len(model.feature_types):
         msg = (
-            "Every feature is constant in the fitted data, so there is "
-            "nothing to compare: " + ", ".join(names)
+            "Every feature is constant or has no observed value in the fitted "
+            "data, so there is nothing to compare: " + ", ".join(names)
         )
         raise ValueError(msg)
+    named = list(zip(model.excluded_features, names, strict=True))
+    if empty:
+        msg = (
+            "Excluded from the coefficient because they have no observed "
+            "value in the fitted data: "
+            + ", ".join(name for j, name in named if j in empty)
+            + ". They are left out of every comparison, so the result is what "
+            "you get without the column."
+        )
+        warnings.warn(msg, UserWarning, stacklevel=3)
+    constant = [name for j, name in named if j not in empty]
+    if not constant:
+        return
     msg = (
         "Excluded from the coefficient because they are constant in the "
-        "fitted data: " + ", ".join(names) + ". Podani (1999, p. 335): "
+        "fitted data: " + ", ".join(constant) + ". Podani (1999, p. 335): "
         "'variables with constant values are not allowed', in agreement "
         "with Gower's formula, which divides by the range. Each is "
         "dropped from both the numerator and the denominator, so the "

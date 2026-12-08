@@ -39,6 +39,7 @@ from gower_metric.utils.discretization_types import (
 from gower_metric.utils.fit_checks import (
     check_precision,
     constant_features,
+    empty_features,
     report_constant_features,
 )
 from gower_metric.utils.matrix.distance import (
@@ -62,8 +63,7 @@ from gower_metric.weights.weights import get_weights
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
-
-    from typing_extensions import Self
+    from typing import Self
 
     from gower_metric.cpp import CppConfig, CppConfigF, CppConfigH
 
@@ -464,8 +464,9 @@ class Gower:
         )
 
         check_precision(self, col_names)
-        self.excluded_features = constant_features(self)
-        report_constant_features(self, col_names)
+        empty = empty_features(self, arr)
+        self.excluded_features = sorted({*constant_features(self), *empty})
+        report_constant_features(self, col_names, empty)
 
         self.cpp_config = build_cpp_config(self)
         self._row_cache = RowEncodeCache(self._row_cache.maxsize)
@@ -582,9 +583,9 @@ class Gower:
                 )
 
             elif ftype == "categorical_nominal":
-                if col_idx not in self.nominal_metadata:  # pragma: no cover
-                    msg = f"Nominal metadata missing for column {col_idx}"
-                    raise ValueError(msg)
+                if col_idx not in self.nominal_metadata:
+                    transformed_data[:, col_idx] = np.nan
+                    continue
 
                 transformed_col = transform_categorical_nominal(
                     col=col,

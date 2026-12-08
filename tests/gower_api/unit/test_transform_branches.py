@@ -3,7 +3,8 @@
 
 """Tests for unique transform branches — NaN passthrough, degenerate columns, dtype variants."""
 
-from typing import Any
+import warnings
+from typing import Any, ClassVar
 
 import numpy as np
 import numpy.typing as npt
@@ -11,6 +12,7 @@ import pandas as pd
 import pytest
 
 from gower_metric import Config, Gower
+from gower_metric.utils.matrix.distance import calculate_matrix
 
 BINARY_TYPES = ["binary_asymmetric", "binary_symmetric"]
 CATEGORICAL_TYPES = ["categorical_nominal", "categorical_ordinal"]
@@ -106,6 +108,56 @@ class TestDegenerateBinaryColumn:
         )
         result = Gower(cfg).fit(train).transform(train)
         assert result.shape == (2, 2)
+
+
+class TestColumnWithNoObservedValue:
+    """A column of only missing values is excluded, and the warning says why."""
+
+    KINDS: ClassVar[list[str]] = [
+        *BINARY_TYPES,
+        *CATEGORICAL_TYPES,
+        "numeric",
+        "ratio_scale_interval",
+    ]
+
+    @staticmethod
+    def _config(kind: str, **extra: Any) -> Config:
+        if kind == "categorical_ordinal":
+            extra["categorical_ordinal_values_order"] = {"e": ["lo", "hi"]}
+        return Config(feature_types={"x": "numeric", "e": kind}, **extra)
+
+    @pytest.mark.parametrize("kind", KINDS)
+    def test_is_excluded_as_empty_not_constant(self, kind: str) -> None:
+        train = pd.DataFrame(
+            {"x": [0.0, 1.0, 3.0], "e": pd.Series([np.nan] * 3, dtype=object)},
+        )
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            gower = Gower(self._config(kind)).fit(train)
+        messages = [str(w.message) for w in caught]
+        assert gower.excluded_features == [1]
+        assert any("no observed value" in m and "'e'" in m for m in messages)
+        assert not any("constant" in m for m in messages)
+
+    @pytest.mark.parametrize("kind", KINDS)
+    def test_counts_for_nothing_under_max_dist(self, kind: str) -> None:
+        alone = pd.DataFrame({"x": [0.0, 1.0, 3.0]})
+        train = alone.assign(e=pd.Series([np.nan] * 3, dtype=object))
+        with pytest.warns(UserWarning, match="no observed value"):
+            gower = Gower(self._config(kind, missing_strategy="max_dist")).fit(train)
+        without = Gower(
+            Config(feature_types={"x": "numeric"}, missing_strategy="max_dist"),
+        ).fit(alone)
+        np.testing.assert_array_equal(
+            calculate_matrix(gower, train),
+            calculate_matrix(without, alone),
+        )
+
+    def test_alone_it_leaves_nothing_to_compare(self) -> None:
+        train = pd.DataFrame({"e": pd.Series([np.nan] * 3, dtype=object)})
+        cfg = Config(feature_types={"e": "categorical_nominal"})
+        with pytest.raises(ValueError, match="no observed value"):
+            Gower(cfg).fit(train)
 
 
 class TestCategoricalNaNTransform:
