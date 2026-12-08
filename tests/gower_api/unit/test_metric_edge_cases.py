@@ -14,6 +14,7 @@ from pydantic import ValidationError
 from gower_metric import Config, Gower
 from gower_metric.core.exceptions import IllegalStateError
 from gower_metric.utils.matrix.distance import calculate_matrix
+from gower_metric.utils.similarity import calculate_similarity
 
 
 class TestFitErrors:
@@ -47,6 +48,11 @@ class TestCallBeforeFit:
         gower = Gower(cfg)
         with pytest.raises(IllegalStateError):
             gower.transform(np.array([[1.0]]))
+
+    def test_calculate_similarity_before_fit_raises(self) -> None:
+        gower = Gower(Config(feature_types={0: "numeric"}))
+        with pytest.raises(IllegalStateError, match=r"Must call .fit"):
+            calculate_similarity(gower, np.array([1.0]), np.array([2.0]))
 
 
 class TestMatrixAutoFit:
@@ -253,22 +259,35 @@ class TestConditionalDistancesEdgeCases:
         dist = gower(data.iloc[0], data.iloc[1])
         assert not np.isnan(dist)
 
-    def test_similarity_method(self) -> None:
+    def test_calculate_similarity(self) -> None:
         data = np.array([[1.0], [2.0], [3.0]])
         cfg = Config(feature_types={0: "numeric"})
         gower = Gower(cfg).fit(data)
-        sim = gower.similarity(data[0], data[1])
+        sim = calculate_similarity(gower, data[0], data[1])
         dist = gower(data[0], data[1])
         assert np.isclose(float(sim), 1.0 - float(dist))
 
-    def test_similarity_method_pandas(self) -> None:
+    def test_calculate_similarity_pandas(self) -> None:
         """Similarity with pandas Series input."""
         data = pd.DataFrame({"x": [1.0, 2.0, 3.0]})
         cfg = Config(feature_types={"x": "numeric"})
         gower = Gower(cfg).fit(data)
-        sim = gower.similarity(data.iloc[0], data.iloc[1])
+        sim = calculate_similarity(gower, data.iloc[0], data.iloc[1])
         dist = gower(data.iloc[0], data.iloc[1])
         assert np.isclose(float(sim), 1.0 - float(dist))
+
+    @pytest.mark.parametrize("dtype", [np.float16, np.float32, np.float64])
+    def test_calculate_similarity_is_one_minus_distance(
+        self, dtype: type[np.floating]
+    ) -> None:
+        data = np.array([[1.0, 0.0], [2.0, 0.0], [4.0, 1.0]])  # d(0, 1) = 1/6
+        cfg = Config(
+            feature_types={0: "numeric", 1: "categorical_nominal"}, data_type=dtype
+        )
+        gower = Gower(cfg).fit(data)
+        sim = calculate_similarity(gower, data[0], data[1])
+        assert type(sim) is dtype
+        assert sim == dtype(1.0 - gower(data[0], data[1]))
 
 
 class TestMatrixSimilarity:

@@ -4,6 +4,7 @@
 """Compatibility tests for the ``calculate_matrix`` entry point."""
 
 import threading
+from functools import partial
 from typing import Any, cast
 
 import numpy as np
@@ -14,6 +15,7 @@ import scipy.sparse as sp
 from gower_metric import Config, Gower
 from gower_metric._typing import MatrixType
 from gower_metric.utils.matrix.distance import calculate_matrix, temporary_skip_oor
+from gower_metric.utils.similarity import calculate_similarity
 
 FEATURE_TYPES: dict[int | str, str] = {
     0: "ratio_scale_interval",
@@ -46,7 +48,7 @@ def _pairwise(
     *,
     similarity: bool = False,
 ) -> npt.NDArray[np.floating]:
-    call = gower.similarity if similarity else gower
+    call = partial(calculate_similarity, gower) if similarity else gower
     n = len(rows)
     return np.array(
         [[float(call(rows[i], rows[j])) for j in range(n)] for i in range(n)],
