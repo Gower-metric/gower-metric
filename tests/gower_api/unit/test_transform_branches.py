@@ -3,8 +3,9 @@
 
 """Tests for unique transform branches — NaN passthrough, degenerate columns, dtype variants."""
 
+import itertools
 import warnings
-from typing import Any, ClassVar
+from typing import Any, ClassVar, Literal
 
 import numpy as np
 import numpy.typing as npt
@@ -13,6 +14,7 @@ import pytest
 
 from gower_metric import Config, Gower
 from gower_metric.utils.matrix.distance import calculate_matrix
+from tests.conftest import NUMPY_NUMERIC_TYPES
 
 BINARY_TYPES = ["binary_asymmetric", "binary_symmetric"]
 CATEGORICAL_TYPES = ["categorical_nominal", "categorical_ordinal"]
@@ -228,3 +230,52 @@ class TestTransformDtypeVariants:
         result = Gower(cfg).fit(train).transform(train)
         assert isinstance(result, pd.DataFrame)
         assert (result.dtypes == self.dtype).all()
+
+
+class TestEncodedTableInAnotherFloatType:
+    """Encoded data with missing values gives the same result in any float type."""
+
+    @pytest.mark.parametrize("unseen", ["error", "missing"])
+    @pytest.mark.parametrize(
+        ("data_type", "copy_type"),
+        list(itertools.permutations(NUMPY_NUMERIC_TYPES, 2)),
+        ids=lambda t: t.__name__,
+    )
+    def test_is_not_encoded_again(
+        self,
+        data_type: type[np.floating],
+        copy_type: type[np.floating],
+        unseen: Literal["error", "missing"],
+    ) -> None:
+        df = pd.DataFrame(
+            {
+                "x": [0.0, 1.0, 3.0, 4.0],
+                "c": pd.Series(["a", None, "b", "a"], dtype=object),
+                "b": pd.Series([1.0, 0.0, np.nan, 1.0], dtype=object),
+            },
+        )
+        cfg = Config(
+            feature_types={
+                "x": "numeric",
+                "c": "categorical_nominal",
+                "b": "binary_symmetric",
+            },
+            data_type=data_type,
+            handle_unseen_categorical_nominal=unseen,
+        )
+        gower = Gower(cfg).fit(df)
+        encoded = np.asarray(gower.transform(df))
+        copy = encoded.astype(copy_type)
+
+        np.testing.assert_array_equal(
+            calculate_matrix(gower, copy),
+            calculate_matrix(gower, encoded),
+        )
+        np.testing.assert_array_equal(
+            calculate_matrix(gower, copy, Y=copy),
+            calculate_matrix(gower, encoded, Y=encoded),
+        )
+        np.testing.assert_array_equal(
+            [[gower(a, b) for b in copy] for a in copy],
+            [[gower(a, b) for b in encoded] for a in encoded],
+        )

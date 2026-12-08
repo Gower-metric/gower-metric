@@ -43,7 +43,8 @@ def categories_survive(model: "Gower", arr: AnyArray) -> bool:
     if not cols or arr.dtype == np.dtype(model.data_type):
         return True
     part = arr[..., cols]
-    return bool((part == part.astype(model.data_type)).all())
+    missing = np.isnan(part) & (part.dtype.kind == "f")  # a missing value survives
+    return bool(((part == part.astype(model.data_type)) | missing).all())
 
 
 def _as_native_matrix(model: "Gower", X: DataFrameOrArray) -> FloatArray:
