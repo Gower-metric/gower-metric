@@ -239,7 +239,9 @@ void CppConfig<T>::configure_locked(const CppConfigData<T>& data) {
   drop(binary_asymmetric_group);
   p_cat = 0;
   for (std::size_t i = 0; i < n; ++i) {
-    if (in_conditional_first_step(feature_types[i]) && excluded[i] == 0) {
+    // A weight of 0 removes the variable from p_cat as well.
+    if (in_conditional_first_step(feature_types[i]) && excluded[i] == 0 &&
+        (feature_weights.empty() || feature_weights[i] > T(0))) {
       ++p_cat;
     }
   }
