@@ -485,6 +485,7 @@ class Gower:
         Note:
             - Sparse matrices are not supported.
             - Model ranges and parameters are NOT updated by this method (it is stateless).
+            - A column excluded at fit is not read; it comes out as a placeholder 0.
 
         Args:
             X (DataFrameOrArray): shape of (n_samples, n_features).
@@ -551,6 +552,9 @@ class Gower:
 
         for col_idx_raw, ftype in sorted(self.feature_types.items()):
             col_idx = int(col_idx_raw)
+            if col_idx in self.excluded_features:  # removed at fit: never read
+                transformed_data[:, col_idx] = 0
+                continue
 
             col: AnyArray
             col = df.iloc[:, col_idx].to_numpy() if is_df else X_arr[:, col_idx]
@@ -585,10 +589,6 @@ class Gower:
                 )
 
             elif ftype == "categorical_nominal":
-                if col_idx not in self.nominal_metadata:
-                    transformed_data[:, col_idx] = np.nan
-                    continue
-
                 transformed_col = transform_categorical_nominal(
                     col=col,
                     col_idx=col_idx,
@@ -680,8 +680,9 @@ class Gower:
             and categories_survive(self, a_arr)
             and categories_survive(self, b_arr)
         ):
-            x = np.ascontiguousarray(a_arr, dtype=self.data_type).reshape(-1)
-            y = np.ascontiguousarray(b_arr, dtype=self.data_type).reshape(-1)
+            with np.errstate(over="ignore"):
+                x = np.ascontiguousarray(a_arr, dtype=self.data_type).reshape(-1)
+                y = np.ascontiguousarray(b_arr, dtype=self.data_type).reshape(-1)
         else:
             with temporary_skip_oor(self):
                 x, y = self._row_cache.encode_pair(a, b, self.transform, self.data_type)

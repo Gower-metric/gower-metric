@@ -40,6 +40,9 @@ def categories_survive(model: "Gower", arr: AnyArray) -> bool:
         *model.binary_symmetric_indices,
         *model.binary_asymmetric_indices,
     ]
+    if model.excluded_features:
+        drop = set(model.excluded_features)
+        cols = [j for j in cols if j not in drop]
     if not cols or arr.dtype == np.dtype(model.data_type):
         return True
     part = arr[..., cols]
@@ -69,7 +72,8 @@ def _as_native_matrix(model: "Gower", X: DataFrameOrArray) -> FloatArray:
             else np.asarray(transformed)
         )
 
-    return np.ascontiguousarray(arr, dtype=model.data_type)
+    with np.errstate(over="ignore"):
+        return np.ascontiguousarray(arr, dtype=model.data_type)
 
 
 def _validate_out(

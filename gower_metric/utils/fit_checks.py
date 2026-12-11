@@ -48,6 +48,8 @@ def check_precision(model: "Gower", col_names: Sequence[object] | None) -> None:
             strict=True,
         ),
     ):
+        if np.isfinite(lo) and lo == hi:
+            continue
         if max(abs(float(lo)), abs(float(hi)), float(hi) - float(lo)) > limit:
             name = col_names[j] if col_names is not None else j
             msg = (

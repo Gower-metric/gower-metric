@@ -88,11 +88,6 @@ void CppConfig<T>::configure_locked(const CppConfigData<T>& data) {
     feature_types.push_back(string_to_feature_type(t));
   }
 
-  p_cat = 0;
-  for (std::size_t i = 0; i < n; ++i) {
-    if (in_conditional_first_step(feature_types[i])) ++p_cat;
-  }
-
   numeric_group.clear();
   nominal_group.clear();
   ordinal_group.clear();
@@ -220,7 +215,7 @@ void CppConfig<T>::configure_locked(const CppConfigData<T>& data) {
     checked_features.push_back(static_cast<int>(f));
   }
 
-  std::vector<char> excluded(n, 0);
+  excluded.assign(n, 0);
   for (const int f : data.excluded_features) {
     if (f < 0 || static_cast<std::size_t>(f) >= n) {
       throw std::invalid_argument("excluded_features index " +
@@ -229,9 +224,9 @@ void CppConfig<T>::configure_locked(const CppConfigData<T>& data) {
     }
     excluded[static_cast<std::size_t>(f)] = 1;
   }
-  const auto drop = [&excluded](std::vector<int>& group) -> void {
+  const auto drop = [this](std::vector<int>& group) -> void {
     group.erase(std::remove_if(group.begin(), group.end(),
-                               [&excluded](const int f) -> bool {
+                               [this](const int f) -> bool {
                                  return excluded[static_cast<std::size_t>(f)] !=
                                         0;
                                }),
@@ -242,6 +237,12 @@ void CppConfig<T>::configure_locked(const CppConfigData<T>& data) {
   drop(ordinal_group);
   drop(binary_symmetric_group);
   drop(binary_asymmetric_group);
+  p_cat = 0;
+  for (std::size_t i = 0; i < n; ++i) {
+    if (in_conditional_first_step(feature_types[i]) && excluded[i] == 0) {
+      ++p_cat;
+    }
+  }
   ordinal_group.erase(std::remove_if(ordinal_group.begin(), ordinal_group.end(),
                                      [this](const int f) -> bool {
                                        return !ordinal_meta[f].varies;

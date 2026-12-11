@@ -52,7 +52,7 @@ auto CppConfig<T>::calculate_distance(const T* x, const T* y) const -> T {
 
   if (missing_strategy == MissingStrategy::RAISE_ERROR) {
     for (int f = 0; f < n_features; ++f) {
-      if (is_missing(x[f], y[f])) {
+      if (excluded[f] == 0 && is_missing(x[f], y[f])) {
         accumulate_missing(missing_strategy, T(0), cat);
       }
     }

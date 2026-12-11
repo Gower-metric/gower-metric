@@ -162,6 +162,106 @@ class TestColumnWithNoObservedValue:
             Gower(cfg).fit(train)
 
 
+class TestExcludedColumnIsNotRead:
+    """A column excluded at fit is never read, so results are those without it."""
+
+    EMPTY: ClassVar[list[Any]] = [np.nan] * 4
+    WORDS: ClassVar[list[Any]] = ["zz", np.nan, "hi", "lo"]
+    NUMBERS: ClassVar[list[Any]] = [99.0, np.nan, -5.0, "text"]
+    # kind, the column at fit, later values that no check of it would accept
+    CASES: ClassVar[dict[str, tuple[str, list[Any], list[Any]]]] = {
+        "empty nominal": ("categorical_nominal", EMPTY, ["zz", np.nan, 3, "u"]),
+        "empty ordinal": ("categorical_ordinal", EMPTY, WORDS),
+        "constant ordinal": ("categorical_ordinal", ["lo"] * 4, WORDS),
+        "empty symmetric": ("binary_symmetric", EMPTY, [7, np.nan, 0, 1]),
+        "empty asymmetric": ("binary_asymmetric", EMPTY, [7, np.nan, 0, 1]),
+        "empty numeric": ("numeric", EMPTY, NUMBERS),
+        "constant numeric": ("numeric", [2.0] * 4, NUMBERS),
+        "empty ratio": ("ratio_scale_interval", EMPTY, NUMBERS),
+        "constant ratio": ("ratio_scale_interval", [2.0] * 4, NUMBERS),
+    }
+
+    @staticmethod
+    def _results(model: Gower, table: pd.DataFrame, codes: Any) -> list[Any]:
+        rows = [table.iloc[i] for i in range(len(table))]
+        native = codes.astype(model.data_type)
+        return [
+            calculate_matrix(model, table),
+            calculate_matrix(model, table, Y=table.iloc[::-1]),
+            calculate_matrix(model, codes),
+            calculate_matrix(model, codes, Y=codes[::-1]),
+            [model(a, b) for a in rows for b in rows],
+            [model(a, b) for a in native for b in native],
+        ]
+
+    def _assert_same(self, case: str, dtype: type[np.floating], **extra: Any) -> None:
+        kind, fitted, later = self.CASES[case]
+        order = {"e": ["lo", "hi"]} if kind == "categorical_ordinal" else None
+        train = pd.DataFrame(
+            {
+                "x": [0.0, 1.0, 2.0, 4.0],
+                "e": pd.Series(fitted, dtype=object),
+                "c": ["u", "v", "u", "w"],
+            },
+        )
+        new = pd.DataFrame(
+            {
+                "x": [0.5, 3.0, 1.0, 2.0],
+                "e": pd.Series(later, dtype=object),
+                "c": ["u", "w", "v", "u"],
+            },
+        )
+        types = {"x": "numeric", "e": kind, "c": "categorical_nominal"}
+        cfg = Config(
+            feature_types=types,
+            data_type=dtype,
+            categorical_ordinal_values_order=order,
+            **extra,
+        )
+        with pytest.warns(UserWarning, match="Excluded"):
+            gower = Gower(cfg).fit(train)
+        del types["e"]
+        without = Gower(Config(feature_types=types, data_type=dtype, **extra))
+        alone = new.drop(columns="e")
+        without.fit(train.drop(columns="e"))
+        encoded_alone = np.asarray(without.transform(alone), dtype=np.float64)
+        encoded = np.insert(encoded_alone, 1, [7, np.nan, 0.1, -5], axis=1)
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            got = self._results(gower, new, encoded)
+            want = self._results(without, alone, encoded_alone)
+            transformed = np.asarray(gower.transform(new))
+        for one, other in zip(got, want, strict=True):
+            np.testing.assert_array_equal(one, other)
+        np.testing.assert_array_equal(transformed[:, [0, 2]], without.transform(alone))
+        assert (transformed[:, 1] == 0).all()  # finite, so scikit-learn accepts it
+
+    @pytest.mark.parametrize("dtype", NUMPY_NUMERIC_TYPES, ids=lambda t: t.__name__)
+    @pytest.mark.parametrize("unseen", ["error", "warning", "missing"])
+    @pytest.mark.parametrize("strategy", ["ignore", "max_dist", "raise_error"])
+    @pytest.mark.parametrize("case", CASES)
+    def test_gives_the_results_without_it(
+        self,
+        case: str,
+        strategy: str,
+        unseen: str,
+        dtype: type[np.floating],
+    ) -> None:
+        kinds = [*BINARY_TYPES, *CATEGORICAL_TYPES]
+        handle = {f"handle_unseen_{kind}": unseen for kind in kinds}
+        self._assert_same(case, dtype, missing_strategy=strategy, **handle)
+
+    @pytest.mark.parametrize("dtype", NUMPY_NUMERIC_TYPES, ids=lambda t: t.__name__)
+    @pytest.mark.parametrize("case", CASES)
+    def test_does_not_count_in_the_conditional_threshold(
+        self,
+        case: str,
+        dtype: type[np.floating],
+    ) -> None:
+        self._assert_same(case, dtype, conditional_distances=True)
+
+
 class TestCategoricalNaNTransform:
     """NaN in categorical columns produces NaN output."""
 

@@ -150,21 +150,23 @@ def check_out_of_range(
         list[str]: detail strings for offending columns (empty if all in range).
 
     """
-    sub = _extract_float_columns(X, indices)
+    varies = np.asarray(maxs) > np.asarray(mins)
+    kept = [j for j, v in zip(indices, varies, strict=True) if v]
+    sub = _extract_float_columns(X, kept)
     if sub.shape[0] == 0:
         return []
 
     col_mins = np.fmin.reduce(sub, axis=0)
     col_maxs = np.fmax.reduce(sub, axis=0)
 
-    varies = np.asarray(maxs) > np.asarray(mins)
-    lower, upper = bounds_in_precision(np.asarray(mins), np.asarray(maxs), data_type)
-    violated = varies & ((col_mins < lower) | (col_maxs > upper))
+    fit_mins, fit_maxs = np.asarray(mins)[varies], np.asarray(maxs)[varies]
+    lower, upper = bounds_in_precision(fit_mins, fit_maxs, data_type)
+    violated = (col_mins < lower) | (col_maxs > upper)
     return [
         f"{feature_label} column {j}: "
         f"values in [{col_mins[pos]}, {col_maxs[pos]}], "
-        f"fitted range [{mins[pos]}, {maxs[pos]}]"
-        for pos, j in enumerate(indices)
+        f"fitted range [{fit_mins[pos]}, {fit_maxs[pos]}]"
+        for pos, j in enumerate(kept)
         if violated[pos]
     ]
 
