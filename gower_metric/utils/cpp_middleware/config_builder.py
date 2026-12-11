@@ -105,6 +105,7 @@ def build_cpp_config(self: "Gower") -> CppConfig | CppConfigF | CppConfigH:
     weights = np.array(self.weights, dtype=float)
     first = [*self.binary_symmetric_indices, *self.binary_asymmetric_indices]
     first += self.categorical_nominal_indices
+    first = [j for j in first if weights[j] > 0]
     if self.conditional_distances and len(set(weights[first])) == 1:
         weights[first] = 1.0
     data.feature_weights = np.ascontiguousarray(weights, dtype=self.data_type)

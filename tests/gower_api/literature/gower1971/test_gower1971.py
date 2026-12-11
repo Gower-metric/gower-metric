@@ -8,6 +8,7 @@ the values compared, and the hierarchic coefficients.
 """
 
 import functools
+import itertools
 
 import numpy as np
 import numpy.typing as npt
@@ -23,6 +24,7 @@ from tests.gower_api.literature.gower1971.reference import (
     Column,
     gower_literal,
     random_table,
+    random_weights,
 )
 
 FloatTable = npt.NDArray[np.float64]
@@ -32,9 +34,31 @@ class TestGower1971LiteralCoefficient:
     """The kernel against the coefficient as Gower describes it."""
 
     @staticmethod
-    def _exact(columns: list[Column], kinds: list[str]) -> FloatTable:
+    def _exact(
+        columns: list[Column],
+        kinds: list[str],
+        weights: list[float] | None = None,
+    ) -> FloatTable:
         """Return Gower's S_ij for every pair, NaN where it is undefined."""
-        return np.array(gower_literal(columns, kinds), dtype=np.float64)
+        return np.array(gower_literal(columns, kinds, weights), dtype=np.float64)
+
+    @staticmethod
+    def _path(columns: list[Column], kinds: list[str]) -> tuple[bool, bool]:
+        """Return (has missing values, has dichotomous columns) for the table."""
+        return any(None in column for column in columns), "dichotomous" in kinds
+
+    @classmethod
+    def _draw(
+        cls,
+        rng: np.random.Generator,
+        dtype: type[np.floating],
+        loop: tuple[bool, ...],
+    ) -> tuple[list[Column], list[str]]:
+        """Draw a small random table with the given `_path` flags."""
+        while True:
+            columns, kinds = random_table(rng, dtype)
+            if cls._path(columns, kinds) == loop:
+                return columns, kinds
 
     @staticmethod
     def _check(
@@ -44,6 +68,7 @@ class TestGower1971LiteralCoefficient:
         dtype: type[np.floating],
         *,
         pairs: bool,
+        weights: list[float] | None = None,
     ) -> None:
         """Compare the package's matrices and single-pair calls with `want`."""
         # Names count down and types come in reverse, so they must match by name.
@@ -61,13 +86,21 @@ class TestGower1971LiteralCoefficient:
             name: PACKAGE_TYPE[kind]
             for name, kind in reversed(list(zip(names, kinds, strict=True)))
         }
-        gower = Gower(Config(feature_types=feature_types, data_type=dtype)).fit(df)
-        # Rounding: 1.5 eps from the scores, (v + 1)/4 eps from summing v
-        # columns, 1 eps from the division.
+        # Weights go by column position, rotated: a third order from three columns on.
+        positions = list(enumerate(weights or []))
+        config = Config(
+            feature_types=feature_types,
+            feature_weights=dict(positions[1:] + positions[:1]),
+            data_type=dtype,
+        )
+        gower = Gower(config).fit(df)
+        v = len(kinds)
+        eps = float(np.finfo(dtype).eps)
+        sums = float(np.finfo(np.float32 if dtype is np.float16 else dtype).eps)
         close = functools.partial(
             np.testing.assert_allclose,
             rtol=0,
-            atol=(len(kinds) / 4 + 3) * float(np.finfo(dtype).eps),
+            atol=3 * eps + (v if weights else v / 4) * sums,
             equal_nan=True,
         )
 
@@ -87,17 +120,27 @@ class TestGower1971LiteralCoefficient:
             calculate_matrix(
                 gower,
                 df.iloc[:k],
-                Y=df.iloc[k:],
+                Y=df.iloc[k : 2 * k + 1],
                 matrix_type="similarity",
             ),
-            want[:k, k:],
+            want[:k, k : 2 * k + 1],
+        )
+        # A tall X against a short Y and back: these check how the matrix is tiled.
+        close(
+            calculate_matrix(gower, df, Y=df.iloc[:k], matrix_type="similarity"),
+            want[:, :k],
+        )
+        close(
+            calculate_matrix(gower, df.iloc[:k], Y=df, matrix_type="similarity"),
+            want[:k],
         )
         if pairs:
             records = df.to_numpy()
             tuples = list(df.itertuples(index=False))
             series = [df.iloc[i] for i in range(n)]
             for rows in (records, encoded, tuples, series):
-                close([[gower(a, b) for b in rows] for a in rows], 1 - want)
+                fresh = Gower(config).fit(df)
+                close([[fresh(a, b) for b in rows] for a in rows], 1 - want)
             close(
                 [[calculate_similarity(gower, a, b) for b in records] for a in records],
                 want,
@@ -115,15 +158,56 @@ class TestGower1971LiteralCoefficient:
             columns, kinds = random_table(rng, dtype)
             want = self._exact(columns, kinds)
             self._check(columns, kinds, want, dtype, pairs=True)
-            # The kernel has three loops: one for missing values and, without
-            # them, one with and one without dichotomous columns.
-            missing = any(None in column for column in columns)
-            paths.add((missing, "dichotomous" in kinds))
+            paths.add(self._path(columns, kinds))
             undefined += int(np.isnan(want).sum())
             defined += want.size - int(np.isnan(want).sum())
         assert paths == {(False, False), (False, True), (True, False), (True, True)}
         assert defined > 5_000
         assert undefined > 500
+
+    @pytest.mark.parametrize("dtype", NUMPY_NUMERIC_TYPES, ids=lambda t: t.__name__)
+    def test_weighted_coefficient_matches_the_reference(
+        self,
+        dtype: type[np.floating],
+    ) -> None:
+        rng = np.random.default_rng(6)
+        for loop in itertools.product([False, True], repeat=2):
+            unequal = 0
+            for _ in range(10):
+                columns, kinds = self._draw(rng, dtype, loop)
+                weights = random_weights(rng, dtype, len(kinds))
+                want = self._exact(columns, kinds, weights)
+                self._check(columns, kinds, want, dtype, pairs=True, weights=weights)
+                if 0 in weights and len(set(weights)) > 2:
+                    unequal += 1
+            # Every pair of `_path` flags needs unequal weights with a zero among them.
+            assert unequal
+
+    @pytest.mark.parametrize("dtype", NUMPY_NUMERIC_TYPES, ids=lambda t: t.__name__)
+    @pytest.mark.parametrize("end", ["smallest", "largest"])
+    def test_only_the_ratios_of_the_weights_matter(
+        self,
+        end: str,
+        dtype: type[np.floating],
+    ) -> None:
+        """Same S at either end of the float range: only ratios count in the formula."""
+        rng = np.random.default_rng(3)
+        info = np.finfo(dtype)
+        # Scaling whole weights 0-7 by a power of two is exact: 1 lands on the
+        # smallest float, 7 just under the largest.
+        scale = {
+            "smallest": float(info.smallest_subnormal),
+            "largest": 2.0 ** (info.maxexp - 3),
+        }[end]
+        for loop in itertools.product([False, True], repeat=2):
+            for _ in range(5):
+                columns, kinds = self._draw(rng, dtype, loop)
+                weights = [0.0]
+                while not any(weights):
+                    weights = rng.integers(0, 8, len(kinds)).astype(float).tolist()
+                want = self._exact(columns, kinds, weights)
+                scaled = [w * scale for w in weights]
+                self._check(columns, kinds, want, dtype, pairs=True, weights=scaled)
 
     @pytest.mark.parametrize("dtype", NUMPY_NUMERIC_TYPES, ids=lambda t: t.__name__)
     @pytest.mark.parametrize("kind", list(PACKAGE_TYPE))

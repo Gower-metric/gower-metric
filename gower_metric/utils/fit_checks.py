@@ -16,7 +16,7 @@ if TYPE_CHECKING:
 
 
 def check_precision(model: "Gower", col_names: Sequence[object] | None) -> None:
-    """Refuse fitted codes, ranges or weights that ``model.data_type`` cannot hold."""
+    """Refuse fitted codes or ranges that ``model.data_type`` cannot hold."""
     for j, codes in fitted_codes(model).items():
         stored: dict[float, object] = {}
         for value, code in codes.items():
@@ -67,12 +67,6 @@ def check_precision(model: "Gower", col_names: Sequence[object] | None) -> None:
                 "data_type."
             )
             warnings.warn(msg, UserWarning, stacklevel=3)
-    if sum(model.weights.tolist()) > limit:
-        msg = (
-            f"feature_weights add up to more than {precision} can hold "
-            f"({limit:g}). Only their ratios matter, so scale them down."
-        )
-        raise ValueError(msg)
 
 
 def constant_features(model: "Gower") -> list[int]:

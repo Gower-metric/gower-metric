@@ -59,6 +59,7 @@ from gower_metric.utils.transforms import (
     transform_categorical_nominal,
     transform_categorical_ordinal,
 )
+from gower_metric.utils.weight_scaling import scale_model_weights
 from gower_metric.weights.weights import get_weights
 
 if TYPE_CHECKING:
@@ -466,6 +467,7 @@ class Gower:
         check_precision(self, col_names)
         empty = empty_features(self, arr)
         self.excluded_features = sorted({*constant_features(self), *empty})
+        self.weights = scale_model_weights(self)
         report_constant_features(self, col_names, empty)
 
         self.cpp_config = build_cpp_config(self)
