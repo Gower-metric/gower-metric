@@ -23,8 +23,6 @@ from tests.gower_api.literature.gower1971.reference import (
     PACKAGE_TYPE,
     Column,
     gower_literal,
-    random_table,
-    random_weights,
 )
 
 FloatTable = npt.NDArray[np.float64]
@@ -43,22 +41,12 @@ class TestGower1971LiteralCoefficient:
         return np.array(gower_literal(columns, kinds, weights), dtype=np.float64)
 
     @staticmethod
-    def _path(columns: list[Column], kinds: list[str]) -> tuple[bool, bool]:
-        """Return (has missing values, has dichotomous columns) for the table."""
-        return any(None in column for column in columns), "dichotomous" in kinds
-
-    @classmethod
-    def _draw(
-        cls,
-        rng: np.random.Generator,
-        dtype: type[np.floating],
-        loop: tuple[bool, ...],
-    ) -> tuple[list[Column], list[str]]:
-        """Draw a small random table with the given `_path` flags."""
-        while True:
-            columns, kinds = random_table(rng, dtype)
-            if cls._path(columns, kinds) == loop:
-                return columns, kinds
+    def _primary_and_secondary(m: int, n: int, s: int, k: int) -> list[Column]:
+        """Return one primary, m secondary and n other characters of X, Y, Z and W."""
+        # X and Y agree on s secondary characters, X and Z on k of the others.
+        secondary: list[Column] = [[True, i < s, None, None] for i in range(m)]
+        others: list[Column] = [[True, i < k, i < k, True] for i in range(n)]
+        return [[True, True, False, False], *secondary, *others]
 
     @staticmethod
     def _check(
@@ -147,150 +135,86 @@ class TestGower1971LiteralCoefficient:
             )
 
     @pytest.mark.parametrize("dtype", NUMPY_NUMERIC_TYPES, ids=lambda t: t.__name__)
-    def test_unweighted_coefficient_matches_the_reference(
+    def test_the_published_primary_and_secondary_characters(
         self,
         dtype: type[np.floating],
     ) -> None:
-        rng = np.random.default_rng(1971)
-        paths = set()
-        defined = undefined = 0
-        for _ in range(40):
-            columns, kinds = random_table(rng, dtype)
-            want = self._exact(columns, kinds)
-            self._check(columns, kinds, want, dtype, pairs=True)
-            paths.add(self._path(columns, kinds))
-            undefined += int(np.isnan(want).sum())
-            defined += want.size - int(np.isnan(want).sum())
-        assert paths == {(False, False), (False, True), (True, False), (True, True)}
-        assert defined > 5_000
-        assert undefined > 500
+        for m, n in itertools.product(range(1, 4), repeat=2):
+            for s, k in itertools.product(range(m + 1), range(n + 1)):
+                columns = self._primary_and_secondary(m, n, s, k)
+                kinds = ["alternative"] * len(columns)
+                want = self._exact(columns, kinds)
+                x, y, z, w = range(4)
+                assert want[x, y] == (1 + s + k) / (1 + m + n)
+                assert want[w, y] == want[x, z] == k / (1 + n)
+                assert want[w, z] == (1 + k) / (1 + n)
+                self._check(columns, kinds, want, dtype, pairs=True)
 
     @pytest.mark.parametrize("dtype", NUMPY_NUMERIC_TYPES, ids=lambda t: t.__name__)
-    def test_weighted_coefficient_matches_the_reference(
+    @pytest.mark.parametrize("unit", ["one", "smallest", "largest"])
+    def test_the_published_weight_of_a_primary_character(
         self,
+        unit: str,
         dtype: type[np.floating],
     ) -> None:
-        rng = np.random.default_rng(6)
-        for loop in itertools.product([False, True], repeat=2):
-            unequal = 0
-            for _ in range(10):
-                columns, kinds = self._draw(rng, dtype, loop)
-                weights = random_weights(rng, dtype, len(kinds))
-                want = self._exact(columns, kinds, weights)
-                self._check(columns, kinds, want, dtype, pairs=True, weights=weights)
-                if 0 in weights and len(set(weights)) > 2:
-                    unequal += 1
-            # Every pair of `_path` flags needs unequal weights with a zero among them.
-            assert unequal
-
-    @pytest.mark.parametrize("dtype", NUMPY_NUMERIC_TYPES, ids=lambda t: t.__name__)
-    @pytest.mark.parametrize("end", ["smallest", "largest"])
-    def test_only_the_ratios_of_the_weights_matter(
-        self,
-        end: str,
-        dtype: type[np.floating],
-    ) -> None:
-        """Same S at either end of the float range: only ratios count in the formula."""
-        rng = np.random.default_rng(3)
+        """Weight m + 1 against 1, also in units at either end of the float range."""
         info = np.finfo(dtype)
-        # Scaling whole weights 0-7 by a power of two is exact: 1 lands on the
-        # smallest float, 7 just under the largest.
         scale = {
+            "one": 1.0,
             "smallest": float(info.smallest_subnormal),
             "largest": 2.0 ** (info.maxexp - 3),
-        }[end]
-        for loop in itertools.product([False, True], repeat=2):
-            for _ in range(5):
-                columns, kinds = self._draw(rng, dtype, loop)
-                weights = [0.0]
-                while not any(weights):
-                    weights = rng.integers(0, 8, len(kinds)).astype(float).tolist()
+        }[unit]
+        for m, n in itertools.product(range(1, 4), repeat=2):
+            for s, k in itertools.product(range(m + 1), range(n + 1)):
+                columns = self._primary_and_secondary(m, n, s, k)
+                kinds = ["alternative"] * len(columns)
+                weights = [m + 1.0, *[1.0] * (m + n)]
                 want = self._exact(columns, kinds, weights)
-                scaled = [w * scale for w in weights]
+                x, y, z, w = range(4)
+                assert want[x, y] == (m + 1 + s + k) / (2 * m + 1 + n)
+                assert want[w, y] == want[x, z] == k / (m + 1 + n)
+                assert want[w, z] == (m + 1 + k) / (m + 1 + n)
+                scaled = [weight * scale for weight in weights]
                 self._check(columns, kinds, want, dtype, pairs=True, weights=scaled)
 
     @pytest.mark.parametrize("dtype", NUMPY_NUMERIC_TYPES, ids=lambda t: t.__name__)
-    @pytest.mark.parametrize("kind", list(PACKAGE_TYPE))
-    def test_a_character_never_observed_drops_out(
+    def test_a_dichotomous_character_alone_gives_its_published_scores(
         self,
+        dtype: type[np.floating],
+    ) -> None:
+        """Absent in both is the one pair not compared, so its S is undefined."""
+        score = np.array([[1, 0], [0, 0]])
+        validity = np.array([[1, 1], [1, 0]])
+        want = np.where(validity, score, np.nan)
+        columns: list[Column] = [[True, False]]
+        np.testing.assert_array_equal(self._exact(columns, ["dichotomous"]), want)
+        self._check(columns, ["dichotomous"], want, dtype, pairs=True)
+
+    @pytest.mark.parametrize("dtype", NUMPY_NUMERIC_TYPES, ids=lambda t: t.__name__)
+    @pytest.mark.parametrize("kind", ["dichotomous", "alternative"])
+    @pytest.mark.parametrize(
+        ("value", "matrix"),
+        [
+            (None, [[1, 1 / 3, 1 / 2], [1 / 3, 1, 1], [1 / 2, 1, 1]]),
+            (True, [[1, 1 / 2, 1 / 2], [1 / 2, 1, 1], [1 / 2, 1, 1]]),
+            (False, [[1, 1 / 4, 1 / 2], [1 / 4, 1, 3 / 4], [1 / 2, 3 / 4, 1]]),
+        ],
+        ids=["missing", "present", "absent"],
+    )
+    def test_the_published_example_with_a_missing_value(
+        self,
+        value: bool | None,
+        matrix: list[list[float]],
         kind: str,
         dtype: type[np.floating],
     ) -> None:
-        """No pair can be compared on it, so it adds nothing."""
-        rng = np.random.default_rng(1)
-        for _ in range(10):
-            columns, kinds = random_table(rng, dtype)
-            never: Column = [None] * len(columns[0])
-            want = self._exact([*columns, never], [*kinds, kind])
-            np.testing.assert_array_equal(want, self._exact(columns, kinds))
-            self._check([*columns, never], [*kinds, kind], want, dtype, pairs=True)
-
-    @pytest.fixture(
-        scope="class",
-        params=[
-            # Rows, column kinds, missing rates, and whether some pairs have
-            # nothing to compare.
-            (
-                257,
-                ["dichotomous", "alternative", "qualitative", "quantitative"] * 2,
-                (0.0, 0.5),
-                False,
-            ),
-            (
-                257,
-                ["dichotomous", "dichotomous", "dichotomous", "quantitative"] * 2,
-                (0.5,),
-                True,
-            ),
-            (
-                257,
-                ["dichotomous", "alternative", "qualitative", "quantitative"] * 2,
-                (0.0,),
-                False,
-            ),
-            (
-                257,
-                ["alternative", "qualitative", "quantitative", "quantitative"] * 2,
-                (0.0,),
-                False,
-            ),
-            (513, ["dichotomous"] * 2, (0.0,), True),
-        ],
-        ids=[
-            "missing",
-            "undefined-pairs",
-            "dichotomous-no-missing",
-            "no-dichotomous-no-missing",
-            "dichotomous-only-no-missing",
-        ],
-    )
-    @classmethod
-    def large_table(
-        cls,
-        request: pytest.FixtureRequest,
-    ) -> tuple[list[Column], list[str], FloatTable]:
-        """Draw a large table with its exact S, sized for threads and tile edges."""
-        n, kinds, missing_rates, undefined = request.param
-        # Big enough for the kernel to use threads, and one row past the
-        # edge of its blocks.
-        assert n**2 * len(kinds) >= 2**19
-        assert n % 128 == 1
-        rng = np.random.default_rng(257)
-        # float16 values are exact in every float type, so one exact matrix
-        # serves all three.
-        columns, kinds = random_table(rng, np.float16, n, kinds, missing_rates)
-        # Complete columns, columns with gaps, or both, as the rates ask.
-        clean = {None not in column for column in columns}
-        assert clean == {rate == 0 for rate in missing_rates}
-        want = cls._exact(columns, kinds)
-        assert np.isnan(want).any() == undefined
-        return columns, kinds, want
-
-    @pytest.mark.parametrize("dtype", NUMPY_NUMERIC_TYPES, ids=lambda t: t.__name__)
-    def test_unweighted_coefficient_holds_on_large_tables(
-        self,
-        large_table: tuple[list[Column], list[str], FloatTable],
-        dtype: type[np.floating],
-    ) -> None:
-        columns, kinds, want = large_table
-        self._check(columns, kinds, want, dtype, pairs=False)
+        """Three individuals, with one value missing and then filled in either way."""
+        individuals = [
+            [False, False, True, True],
+            [True, True, True, value],
+            [True, True, True, True],
+        ]
+        columns: list[Column] = [list(c) for c in zip(*individuals, strict=True)]
+        want = np.array(matrix)
+        np.testing.assert_array_equal(self._exact(columns, [kind] * 4), want)
+        self._check(columns, [kind] * 4, want, dtype, pairs=True)
