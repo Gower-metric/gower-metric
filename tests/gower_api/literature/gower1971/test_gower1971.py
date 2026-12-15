@@ -115,7 +115,7 @@ class TestGower1971LiteralCoefficient:
             ),
             want[:k, k : 2 * k + 1],
         )
-        # A tall X against a short Y and back: these check how the matrix is tiled.
+        # A tall X against a short Y and back.
         close(
             calculate_matrix(gower, df, Y=df.iloc[:k], matrix_type="similarity"),
             want[:, :k],
@@ -186,11 +186,19 @@ class TestGower1971LiteralCoefficient:
         numbers: bool,
         dtype: type[np.floating],
     ) -> None:
-        """Absent in both is the one pair not compared, so its S is undefined."""
-        score = np.array([[1, 0], [0, 0]])
-        validity = np.array([[1, 1], [1, 0]])
-        want = np.where(validity, score, np.nan)
-        columns: list[Column] = [[True, False]]
+        """Absent in both is not compared, so S is undefined for any such pair."""
+        first, second = [True, True, False, False], [True, False, True, False]
+        score, validity = np.array([1, 0, 0, 0]), np.array([1, 1, 1, 0])
+        column = second + first
+        by_values = dict(
+            zip(
+                zip(first, second, strict=True),
+                np.where(validity, score, np.nan),
+                strict=True,
+            ),
+        )
+        want = np.array([[by_values[a, b] for b in column] for a in column])
+        columns: list[Column] = [column]
         np.testing.assert_array_equal(self._exact(columns, ["dichotomous"]), want)
         self._check(columns, ["dichotomous"], want, dtype, pairs=True, numbers=numbers)
 
