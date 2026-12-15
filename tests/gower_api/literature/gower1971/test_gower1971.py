@@ -57,15 +57,17 @@ class TestGower1971LiteralCoefficient:
         *,
         pairs: bool,
         weights: list[float] | None = None,
+        numbers: bool = False,
     ) -> None:
         """Compare the package's matrices and single-pair calls with `want`."""
         # Names count down and types come in reverse, so they must match by name.
         names = [f"c{len(kinds) - k}" for k in range(len(kinds))]
+        # As numbers, + (True) is 1 and - (False) is 0.
         df = pd.DataFrame(
             {
                 name: pd.Series(
                     [np.nan if v is None else v for v in column],
-                    dtype=float if kind == "quantitative" else object,
+                    dtype=float if kind == "quantitative" or numbers else object,
                 )
                 for name, column, kind in zip(names, columns, kinds, strict=True)
             },
@@ -178,8 +180,10 @@ class TestGower1971LiteralCoefficient:
                 self._check(columns, kinds, want, dtype, pairs=True, weights=scaled)
 
     @pytest.mark.parametrize("dtype", NUMPY_NUMERIC_TYPES, ids=lambda t: t.__name__)
+    @pytest.mark.parametrize("numbers", [False, True], ids=["bools", "numbers"])
     def test_a_dichotomous_character_alone_gives_its_published_scores(
         self,
+        numbers: bool,
         dtype: type[np.floating],
     ) -> None:
         """Absent in both is the one pair not compared, so its S is undefined."""
@@ -188,9 +192,10 @@ class TestGower1971LiteralCoefficient:
         want = np.where(validity, score, np.nan)
         columns: list[Column] = [[True, False]]
         np.testing.assert_array_equal(self._exact(columns, ["dichotomous"]), want)
-        self._check(columns, ["dichotomous"], want, dtype, pairs=True)
+        self._check(columns, ["dichotomous"], want, dtype, pairs=True, numbers=numbers)
 
     @pytest.mark.parametrize("dtype", NUMPY_NUMERIC_TYPES, ids=lambda t: t.__name__)
+    @pytest.mark.parametrize("numbers", [False, True], ids=["bools", "numbers"])
     @pytest.mark.parametrize("kind", ["dichotomous", "alternative"])
     @pytest.mark.parametrize(
         ("value", "matrix"),
@@ -206,6 +211,7 @@ class TestGower1971LiteralCoefficient:
         value: bool | None,
         matrix: list[list[float]],
         kind: str,
+        numbers: bool,
         dtype: type[np.floating],
     ) -> None:
         """Three individuals, with one value missing and then filled in either way."""
@@ -217,4 +223,4 @@ class TestGower1971LiteralCoefficient:
         columns: list[Column] = [list(c) for c in zip(*individuals, strict=True)]
         want = np.array(matrix)
         np.testing.assert_array_equal(self._exact(columns, [kind] * 4), want)
-        self._check(columns, [kind] * 4, want, dtype, pairs=True)
+        self._check(columns, [kind] * 4, want, dtype, pairs=True, numbers=numbers)
