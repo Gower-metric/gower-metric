@@ -48,6 +48,7 @@ from gower_metric.utils.matrix.distance import (
     temporary_skip_oor,
 )
 from gower_metric.utils.ranges import (
+    as_floats,
     enforce_oor_policy,
     get_numeric_bounds,
     get_numeric_ranges,
@@ -377,7 +378,7 @@ class Gower:
             self._h_ratio = np.array(
                 [
                     silverman.bandwidth(
-                        arr[:, j].astype(float),
+                        as_floats(arr[:, j]),
                         c=self.silverman_constant,
                     )
                     for j in self.ratio_scale_indices
@@ -387,7 +388,7 @@ class Gower:
             self._h_numeric = np.array(
                 [
                     silverman.bandwidth(
-                        arr[:, j].astype(float),
+                        as_floats(arr[:, j]),
                         c=self.silverman_constant,
                     )
                     for j in self.numeric_indices
@@ -397,14 +398,14 @@ class Gower:
         elif self.discretization == knn.NAME:
             self._h_ratio = np.array(
                 [
-                    knn.bandwidth(arr[:, j].astype(float), k=self.k_neighbors)
+                    knn.bandwidth(as_floats(arr[:, j]), k=self.k_neighbors)
                     for j in self.ratio_scale_indices
                 ],
                 dtype=float,
             )
             self._h_numeric = np.array(
                 [
-                    knn.bandwidth(arr[:, j].astype(float), k=self.k_neighbors)
+                    knn.bandwidth(as_floats(arr[:, j]), k=self.k_neighbors)
                     for j in self.numeric_indices
                 ],
                 dtype=float,
@@ -597,7 +598,7 @@ class Gower:
                     data_type=self.data_type,
                 )
             else:
-                transformed_col = col.astype(self.data_type)
+                transformed_col = as_floats(col, self.data_type)
 
             transformed_data[:, col_idx] = transformed_col
 

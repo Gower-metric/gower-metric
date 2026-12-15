@@ -6,8 +6,25 @@ import warnings
 import numpy as np
 import pandas as pd
 
-from gower_metric._typing import DataFrameOrArray, FloatArray, FloatDType
+from gower_metric._typing import AnyArray, DataFrameOrArray, FloatArray, FloatDType
 from gower_metric.core.config import OutOfRangeStrategy
+
+
+def as_floats(values: AnyArray, dtype: FloatDType = np.float64) -> FloatArray:
+    """Return ``values`` as ``dtype``, reading ``pd.NA`` as NaN.
+
+    Args:
+        values (AnyArray): array of numbers and missing values.
+        dtype (FloatDType): float type of the result.
+
+    Returns:
+        FloatArray: ``values`` as ``dtype``.
+
+    """
+    try:
+        return values.astype(dtype)
+    except TypeError:
+        return np.where(pd.isna(values), np.nan, values).astype(dtype)
 
 
 def scale_span(valid: FloatArray, method: str) -> float:
@@ -61,7 +78,7 @@ def get_numeric_ranges(
     """
     ranges = np.empty(len(indices), dtype=float)
     for pos, j in enumerate(indices):
-        col = X[:, j].astype(float)
+        col = as_floats(X[:, j])
         valid = col[~np.isnan(col)]
         ranges[pos] = scale_span(valid, method)
     return ranges
@@ -84,7 +101,7 @@ def get_numeric_bounds(
     mins = np.empty(len(indices), dtype=float)
     maxs = np.empty(len(indices), dtype=float)
     for pos, j in enumerate(indices):
-        col = X[:, j].astype(float)
+        col = as_floats(X[:, j])
         valid = col[~np.isnan(col)]
         if valid.size == 0:
             mins[pos] = np.nan
@@ -101,9 +118,12 @@ def _extract_float_columns(
 ) -> FloatArray:
     """Return the selected columns as a (n_samples, len(indices)) float64 array."""
     if isinstance(X, pd.DataFrame):
-        return np.asarray(X.iloc[:, indices].to_numpy(dtype=np.float64))
+        try:
+            return np.asarray(X.iloc[:, indices].to_numpy(dtype=np.float64))
+        except TypeError:  # pd.NA in an object column
+            return as_floats(X.iloc[:, indices].to_numpy(dtype=object))
     arr = np.asarray(X)
-    return arr[:, indices].astype(np.float64)
+    return as_floats(arr[:, indices])
 
 
 def bounds_in_precision(

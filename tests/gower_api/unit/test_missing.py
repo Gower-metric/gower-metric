@@ -35,7 +35,7 @@ def test_missing_values_skip_nan() -> None:
 @pytest.mark.parametrize("given_as", ["object", "boolean", "array"])
 @pytest.mark.parametrize("kind", ["binary_asymmetric", "binary_symmetric"])
 def test_pd_na_is_a_missing_binary_value(kind: str, given_as: str) -> None:
-    """Gower (1971), https://doi.org/10.2307/2528823: the missing value as pd.NA."""
+    """Gower (1971), the missing value as pd.NA."""
     df = pd.DataFrame(
         [
             [False, False, True, True],
@@ -53,4 +53,29 @@ def test_pd_na_is_a_missing_binary_value(kind: str, given_as: str) -> None:
     np.testing.assert_allclose(similarity, want, rtol=0, atol=eps)
     rows = [data[i] if given_as == "array" else df.iloc[i] for i in range(3)]
     pairs = [[calculate_similarity(gower, a, b) for b in rows] for a in rows]
+    np.testing.assert_allclose(pairs, want, rtol=0, atol=eps)
+
+
+@pytest.mark.parametrize("given_as", ["object", "Float64", "array"])
+@pytest.mark.parametrize("kind", ["numeric", "ratio_scale_interval"])
+def test_pd_na_is_a_missing_numeric_value(kind: str, given_as: str) -> None:
+    """Kaufman & Rousseeuw (1990), pd.NA gaps."""
+    nan = np.nan
+    gnp = [12180, 2050, 290, nan, 11730, nan, 240, 4500, 11360, nan, nan, 220]
+    calories = [3800, 2498, nan, 2672, 3412, 2716, 1996, 3145, 3537, 3443, 3510, nan]
+    life = [71.0, 59.3, 62.6, 64.3, 73.8, 52.7, 45.6, 73.2, 76.5, 69.0, 67.8, 43.5]
+    table = np.array([gnp, calories, life]).T
+    frame = pd.DataFrame(table, dtype=object).mask(np.isnan(table), pd.NA)
+    if given_as == "Float64":
+        frame = frame.astype("Float64")
+    data = frame.to_numpy() if given_as == "array" else frame
+    config = Config(feature_types=dict.fromkeys(range(3), kind), data_type=np.float64)
+    gower = Gower(config).fit(data)
+    np.testing.assert_array_equal(gower.transform(data), table)
+    span = np.nanmax(table, axis=0) - np.nanmin(table, axis=0)
+    want = np.nanmean(np.abs(table[:, None] - table[None, :]) / span, axis=2)
+    eps = float(np.finfo(np.float64).eps)
+    np.testing.assert_allclose(calculate_matrix(gower, data), want, rtol=0, atol=eps)
+    rows = [data[i] if given_as == "array" else frame.iloc[i] for i in range(12)]
+    pairs = [[gower(a, b) for b in rows] for a in rows]
     np.testing.assert_allclose(pairs, want, rtol=0, atol=eps)
