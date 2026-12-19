@@ -9,6 +9,7 @@ the values compared, and the hierarchic coefficients.
 
 import functools
 import itertools
+from fractions import Fraction
 
 import numpy as np
 import numpy.typing as npt
@@ -58,8 +59,8 @@ class TestGower1971LiteralCoefficient:
         pairs: bool,
         weights: list[float] | None = None,
         numbers: bool = False,
-    ) -> None:
-        """Compare the package's matrices and single-pair calls with `want`."""
+    ) -> npt.NDArray[np.floating]:
+        """Compare the package's outputs with `want`; return its similarity matrix."""
         # Names count down and types come in reverse, so they must match by name.
         names = [f"c{len(kinds) - k}" for k in range(len(kinds))]
         # As numbers, + (True) is 1 and - (False) is 0.
@@ -97,7 +98,8 @@ class TestGower1971LiteralCoefficient:
         n = len(df)
         k = max(1, n // 3)
         encoded = np.ascontiguousarray(gower.transform(df), dtype=dtype)
-        close(calculate_matrix(gower, df, matrix_type="similarity"), want)
+        got = calculate_matrix(gower, df, matrix_type="similarity")
+        close(got, want)
         close(calculate_matrix(gower, encoded, matrix_type="similarity"), want)
         # The package's distance is 1 minus the similarity.
         close(calculate_matrix(gower, df), 1 - want)
@@ -135,13 +137,14 @@ class TestGower1971LiteralCoefficient:
                 [[calculate_similarity(gower, a, b) for b in records] for a in records],
                 want,
             )
+        return got
 
     @pytest.mark.parametrize("dtype", NUMPY_NUMERIC_TYPES, ids=lambda t: t.__name__)
     def test_the_published_primary_and_secondary_characters(
         self,
         dtype: type[np.floating],
     ) -> None:
-        for m, n in itertools.product(range(1, 4), repeat=2):
+        for m, n in itertools.product(range(4), range(1, 4)):
             for s, k in itertools.product(range(m + 1), range(n + 1)):
                 columns = self._primary_and_secondary(m, n, s, k)
                 kinds = ["alternative"] * len(columns)
@@ -150,7 +153,13 @@ class TestGower1971LiteralCoefficient:
                 assert want[x, y] == (1 + s + k) / (1 + m + n)
                 assert want[w, y] == want[x, z] == k / (1 + n)
                 assert want[w, z] == (1 + k) / (1 + n)
-                self._check(columns, kinds, want, dtype, pairs=True)
+                got = self._check(columns, kinds, want, dtype, pairs=True)
+                assert got[w, z] > got[w, y] == got[x, z]
+                if m == 0:
+                    assert got[x, y] == got[w, z]
+                else:
+                    margin = Fraction(1 + s, m) - Fraction(k, n + 1)
+                    assert np.sign(got[x, y] - got[x, z]) == np.sign(float(margin))
 
     @pytest.mark.parametrize("dtype", NUMPY_NUMERIC_TYPES, ids=lambda t: t.__name__)
     @pytest.mark.parametrize("unit", ["one", "smallest", "largest"])
@@ -166,7 +175,7 @@ class TestGower1971LiteralCoefficient:
             "smallest": float(info.smallest_subnormal),
             "largest": 2.0 ** (info.maxexp - 3),
         }[unit]
-        for m, n in itertools.product(range(1, 4), repeat=2):
+        for m, n in itertools.product(range(4), range(1, 4)):
             for s, k in itertools.product(range(m + 1), range(n + 1)):
                 columns = self._primary_and_secondary(m, n, s, k)
                 kinds = ["alternative"] * len(columns)
@@ -177,7 +186,21 @@ class TestGower1971LiteralCoefficient:
                 assert want[w, y] == want[x, z] == k / (m + 1 + n)
                 assert want[w, z] == (m + 1 + k) / (m + 1 + n)
                 scaled = [weight * scale for weight in weights]
-                self._check(columns, kinds, want, dtype, pairs=True, weights=scaled)
+                got = self._check(
+                    columns,
+                    kinds,
+                    want,
+                    dtype,
+                    pairs=True,
+                    weights=scaled,
+                )
+                assert got[w, z] > got[w, y] == got[x, z]
+                assert got[x, y] > got[x, z]
+                if m == 0:
+                    assert got[x, y] == got[w, z]
+                else:
+                    margin = Fraction(m + 1 + k, m + 1 + n) - Fraction(s, m)
+                    assert np.sign(got[w, z] - got[x, y]) == np.sign(float(margin))
 
     @pytest.mark.parametrize("dtype", NUMPY_NUMERIC_TYPES, ids=lambda t: t.__name__)
     @pytest.mark.parametrize("numbers", [False, True], ids=["bools", "numbers"])
