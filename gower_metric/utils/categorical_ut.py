@@ -67,6 +67,10 @@ def fit_nominal_features(
         col = X[:, j]
         col_clean = col[~pd.isna(col)]
 
+        # no observed value: no encoder, the column is excluded
+        if col_clean.size == 0:
+            continue
+
         nominal_metadata[j] = _fit_encoder(col_clean, data_type, handle_unseen)
     return nominal_metadata
 
@@ -102,6 +106,10 @@ def fit_ordinal_features(
             raise ValueError(msg)
 
         col_clean = col[~pd.isna(col)]
+
+        # no observed value: the declared levels stand in
+        if col_clean.size == 0:
+            col_clean = np.asarray(ordered_values[j], dtype=object)
 
         ordinal_metadata[j] = _fit_encoder(
             col_clean,

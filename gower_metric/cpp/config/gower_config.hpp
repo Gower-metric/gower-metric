@@ -98,6 +98,10 @@ struct CppConfig {
   std::vector<OrdinalRankMeta<T>> ordinal_meta;
   std::vector<FeatureDomain<T>> domains;
   std::vector<int> checked_features;
+
+  // 1 for a column removed at fit
+  std::vector<unsigned char> excluded;
+
   mutable std::shared_mutex configuring;
 
   void configure_arguments(const CppConfigData<T>& data);

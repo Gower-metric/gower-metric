@@ -39,6 +39,7 @@ from gower_metric.utils.discretization_types import (
 from gower_metric.utils.fit_checks import (
     check_precision,
     constant_features,
+    empty_features,
     report_constant_features,
 )
 from gower_metric.utils.matrix.distance import (
@@ -47,6 +48,7 @@ from gower_metric.utils.matrix.distance import (
     temporary_skip_oor,
 )
 from gower_metric.utils.ranges import (
+    as_floats,
     enforce_oor_policy,
     get_numeric_bounds,
     get_numeric_ranges,
@@ -58,12 +60,12 @@ from gower_metric.utils.transforms import (
     transform_categorical_nominal,
     transform_categorical_ordinal,
 )
+from gower_metric.utils.weight_scaling import scale_model_weights
 from gower_metric.weights.weights import get_weights
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
-
-    from typing_extensions import Self
+    from typing import Self
 
     from gower_metric.cpp import CppConfig, CppConfigF, CppConfigH
 
@@ -376,7 +378,7 @@ class Gower:
             self._h_ratio = np.array(
                 [
                     silverman.bandwidth(
-                        arr[:, j].astype(float),
+                        as_floats(arr[:, j]),
                         c=self.silverman_constant,
                     )
                     for j in self.ratio_scale_indices
@@ -386,7 +388,7 @@ class Gower:
             self._h_numeric = np.array(
                 [
                     silverman.bandwidth(
-                        arr[:, j].astype(float),
+                        as_floats(arr[:, j]),
                         c=self.silverman_constant,
                     )
                     for j in self.numeric_indices
@@ -396,14 +398,14 @@ class Gower:
         elif self.discretization == knn.NAME:
             self._h_ratio = np.array(
                 [
-                    knn.bandwidth(arr[:, j].astype(float), k=self.k_neighbors)
+                    knn.bandwidth(as_floats(arr[:, j]), k=self.k_neighbors)
                     for j in self.ratio_scale_indices
                 ],
                 dtype=float,
             )
             self._h_numeric = np.array(
                 [
-                    knn.bandwidth(arr[:, j].astype(float), k=self.k_neighbors)
+                    knn.bandwidth(as_floats(arr[:, j]), k=self.k_neighbors)
                     for j in self.numeric_indices
                 ],
                 dtype=float,
@@ -464,8 +466,10 @@ class Gower:
         )
 
         check_precision(self, col_names)
-        self.excluded_features = constant_features(self)
-        report_constant_features(self, col_names)
+        empty = empty_features(self, arr)
+        self.excluded_features = sorted({*constant_features(self), *empty})
+        self.weights = scale_model_weights(self)
+        report_constant_features(self, col_names, empty)
 
         self.cpp_config = build_cpp_config(self)
         self._row_cache = RowEncodeCache(self._row_cache.maxsize)
@@ -482,6 +486,7 @@ class Gower:
         Note:
             - Sparse matrices are not supported.
             - Model ranges and parameters are NOT updated by this method (it is stateless).
+            - A column excluded at fit is not read; it comes out as a placeholder 0.
 
         Args:
             X (DataFrameOrArray): shape of (n_samples, n_features).
@@ -548,6 +553,9 @@ class Gower:
 
         for col_idx_raw, ftype in sorted(self.feature_types.items()):
             col_idx = int(col_idx_raw)
+            if col_idx in self.excluded_features:  # removed at fit: never read
+                transformed_data[:, col_idx] = 0
+                continue
 
             col: AnyArray
             col = df.iloc[:, col_idx].to_numpy() if is_df else X_arr[:, col_idx]
@@ -582,10 +590,6 @@ class Gower:
                 )
 
             elif ftype == "categorical_nominal":
-                if col_idx not in self.nominal_metadata:  # pragma: no cover
-                    msg = f"Nominal metadata missing for column {col_idx}"
-                    raise ValueError(msg)
-
                 transformed_col = transform_categorical_nominal(
                     col=col,
                     col_idx=col_idx,
@@ -594,7 +598,7 @@ class Gower:
                     data_type=self.data_type,
                 )
             else:
-                transformed_col = col.astype(self.data_type)
+                transformed_col = as_floats(col, self.data_type)
 
             transformed_data[:, col_idx] = transformed_col
 
@@ -677,8 +681,9 @@ class Gower:
             and categories_survive(self, a_arr)
             and categories_survive(self, b_arr)
         ):
-            x = np.ascontiguousarray(a_arr, dtype=self.data_type).reshape(-1)
-            y = np.ascontiguousarray(b_arr, dtype=self.data_type).reshape(-1)
+            with np.errstate(over="ignore"):
+                x = np.ascontiguousarray(a_arr, dtype=self.data_type).reshape(-1)
+                y = np.ascontiguousarray(b_arr, dtype=self.data_type).reshape(-1)
         else:
             with temporary_skip_oor(self):
                 x, y = self._row_cache.encode_pair(a, b, self.transform, self.data_type)

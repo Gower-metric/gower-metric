@@ -6,6 +6,7 @@ from collections.abc import Mapping
 import numpy as np
 
 from gower_metric._typing import FloatArray
+from gower_metric.core.config import Config
 
 
 def get_weights(
@@ -23,13 +24,18 @@ def get_weights(
         FloatArray: Array of weights for each feature.
 
     Raises:
-        ValueError: If config is not None, "uniform", or a dictionary, or if
-            a key is negative or not below n_features.
+        ValueError: If config is not None, "uniform", or a dictionary, if
+            a key is negative or not below n_features, or if a weight is
+            negative or not finite.
 
     """
     w = np.ones(n_features, dtype=float)
 
     if isinstance(config, Mapping):
+        # Config checks weights only when built; they may be set later. Read them
+        # once, so that the weights stored are the weights checked.
+        config = {k: float(v) for k, v in config.items()}
+        Config.check_feature_weights(config)
         for idx, val in config.items():
             if not 0 <= idx < n_features:
                 msg = f"feature_weights index {idx} is out of bounds for {n_features} features."

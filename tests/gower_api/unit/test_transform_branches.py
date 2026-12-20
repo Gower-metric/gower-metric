@@ -3,7 +3,9 @@
 
 """Tests for unique transform branches — NaN passthrough, degenerate columns, dtype variants."""
 
-from typing import Any
+import itertools
+import warnings
+from typing import Any, ClassVar, Literal
 
 import numpy as np
 import numpy.typing as npt
@@ -11,6 +13,8 @@ import pandas as pd
 import pytest
 
 from gower_metric import Config, Gower
+from gower_metric.utils.matrix.distance import calculate_matrix
+from tests.conftest import NUMPY_NUMERIC_TYPES
 
 BINARY_TYPES = ["binary_asymmetric", "binary_symmetric"]
 CATEGORICAL_TYPES = ["categorical_nominal", "categorical_ordinal"]
@@ -108,6 +112,156 @@ class TestDegenerateBinaryColumn:
         assert result.shape == (2, 2)
 
 
+class TestColumnWithNoObservedValue:
+    """A column of only missing values is excluded, and the warning says why."""
+
+    KINDS: ClassVar[list[str]] = [
+        *BINARY_TYPES,
+        *CATEGORICAL_TYPES,
+        "numeric",
+        "ratio_scale_interval",
+    ]
+
+    @staticmethod
+    def _config(kind: str, **extra: Any) -> Config:
+        if kind == "categorical_ordinal":
+            extra["categorical_ordinal_values_order"] = {"e": ["lo", "hi"]}
+        return Config(feature_types={"x": "numeric", "e": kind}, **extra)
+
+    @pytest.mark.parametrize("kind", KINDS)
+    def test_is_excluded_as_empty_not_constant(self, kind: str) -> None:
+        train = pd.DataFrame(
+            {"x": [0.0, 1.0, 3.0], "e": pd.Series([np.nan] * 3, dtype=object)},
+        )
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            gower = Gower(self._config(kind)).fit(train)
+        messages = [str(w.message) for w in caught]
+        assert gower.excluded_features == [1]
+        assert any("no observed value" in m and "'e'" in m for m in messages)
+        assert not any("constant" in m for m in messages)
+
+    @pytest.mark.parametrize("kind", KINDS)
+    def test_counts_for_nothing_under_max_dist(self, kind: str) -> None:
+        alone = pd.DataFrame({"x": [0.0, 1.0, 3.0]})
+        train = alone.assign(e=pd.Series([np.nan] * 3, dtype=object))
+        with pytest.warns(UserWarning, match="no observed value"):
+            gower = Gower(self._config(kind, missing_strategy="max_dist")).fit(train)
+        without = Gower(
+            Config(feature_types={"x": "numeric"}, missing_strategy="max_dist"),
+        ).fit(alone)
+        np.testing.assert_array_equal(
+            calculate_matrix(gower, train),
+            calculate_matrix(without, alone),
+        )
+
+    def test_alone_it_leaves_nothing_to_compare(self) -> None:
+        train = pd.DataFrame({"e": pd.Series([np.nan] * 3, dtype=object)})
+        cfg = Config(feature_types={"e": "categorical_nominal"})
+        with pytest.raises(ValueError, match="no observed value"):
+            Gower(cfg).fit(train)
+
+
+class TestExcludedColumnIsNotRead:
+    """A column excluded at fit is never read, so results are those without it."""
+
+    EMPTY: ClassVar[list[Any]] = [np.nan] * 4
+    WORDS: ClassVar[list[Any]] = ["zz", np.nan, "hi", "lo"]
+    NUMBERS: ClassVar[list[Any]] = [99.0, np.nan, -5.0, "text"]
+    # kind, the column at fit, later values that no check of it would accept
+    CASES: ClassVar[dict[str, tuple[str, list[Any], list[Any]]]] = {
+        "empty nominal": ("categorical_nominal", EMPTY, ["zz", np.nan, 3, "u"]),
+        "empty ordinal": ("categorical_ordinal", EMPTY, WORDS),
+        "constant ordinal": ("categorical_ordinal", ["lo"] * 4, WORDS),
+        "empty symmetric": ("binary_symmetric", EMPTY, [7, np.nan, 0, 1]),
+        "empty asymmetric": ("binary_asymmetric", EMPTY, [7, np.nan, 0, 1]),
+        "empty numeric": ("numeric", EMPTY, NUMBERS),
+        "constant numeric": ("numeric", [2.0] * 4, NUMBERS),
+        "empty ratio": ("ratio_scale_interval", EMPTY, NUMBERS),
+        "constant ratio": ("ratio_scale_interval", [2.0] * 4, NUMBERS),
+    }
+
+    @staticmethod
+    def _results(model: Gower, table: pd.DataFrame, codes: Any) -> list[Any]:
+        rows = [table.iloc[i] for i in range(len(table))]
+        native = codes.astype(model.data_type)
+        return [
+            calculate_matrix(model, table),
+            calculate_matrix(model, table, Y=table.iloc[::-1]),
+            calculate_matrix(model, codes),
+            calculate_matrix(model, codes, Y=codes[::-1]),
+            [model(a, b) for a in rows for b in rows],
+            [model(a, b) for a in native for b in native],
+        ]
+
+    def _assert_same(self, case: str, dtype: type[np.floating], **extra: Any) -> None:
+        kind, fitted, later = self.CASES[case]
+        order = {"e": ["lo", "hi"]} if kind == "categorical_ordinal" else None
+        train = pd.DataFrame(
+            {
+                "x": [0.0, 1.0, 2.0, 4.0],
+                "e": pd.Series(fitted, dtype=object),
+                "c": ["u", "v", "u", "w"],
+            },
+        )
+        new = pd.DataFrame(
+            {
+                "x": [0.5, 3.0, 1.0, 2.0],
+                "e": pd.Series(later, dtype=object),
+                "c": ["u", "w", "v", "u"],
+            },
+        )
+        types = {"x": "numeric", "e": kind, "c": "categorical_nominal"}
+        cfg = Config(
+            feature_types=types,
+            data_type=dtype,
+            categorical_ordinal_values_order=order,
+            **extra,
+        )
+        with pytest.warns(UserWarning, match="Excluded"):
+            gower = Gower(cfg).fit(train)
+        del types["e"]
+        without = Gower(Config(feature_types=types, data_type=dtype, **extra))
+        alone = new.drop(columns="e")
+        without.fit(train.drop(columns="e"))
+        encoded_alone = np.asarray(without.transform(alone), dtype=np.float64)
+        encoded = np.insert(encoded_alone, 1, [7, np.nan, 0.1, -5], axis=1)
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            got = self._results(gower, new, encoded)
+            want = self._results(without, alone, encoded_alone)
+            transformed = np.asarray(gower.transform(new))
+        for one, other in zip(got, want, strict=True):
+            np.testing.assert_array_equal(one, other)
+        np.testing.assert_array_equal(transformed[:, [0, 2]], without.transform(alone))
+        assert (transformed[:, 1] == 0).all()  # finite, so scikit-learn accepts it
+
+    @pytest.mark.parametrize("dtype", NUMPY_NUMERIC_TYPES, ids=lambda t: t.__name__)
+    @pytest.mark.parametrize("unseen", ["error", "warning", "missing"])
+    @pytest.mark.parametrize("strategy", ["ignore", "max_dist", "raise_error"])
+    @pytest.mark.parametrize("case", CASES)
+    def test_gives_the_results_without_it(
+        self,
+        case: str,
+        strategy: str,
+        unseen: str,
+        dtype: type[np.floating],
+    ) -> None:
+        kinds = [*BINARY_TYPES, *CATEGORICAL_TYPES]
+        handle = {f"handle_unseen_{kind}": unseen for kind in kinds}
+        self._assert_same(case, dtype, missing_strategy=strategy, **handle)
+
+    @pytest.mark.parametrize("dtype", NUMPY_NUMERIC_TYPES, ids=lambda t: t.__name__)
+    @pytest.mark.parametrize("case", CASES)
+    def test_does_not_count_in_the_conditional_threshold(
+        self,
+        case: str,
+        dtype: type[np.floating],
+    ) -> None:
+        self._assert_same(case, dtype, conditional_distances=True)
+
+
 class TestCategoricalNaNTransform:
     """NaN in categorical columns produces NaN output."""
 
@@ -176,3 +330,52 @@ class TestTransformDtypeVariants:
         result = Gower(cfg).fit(train).transform(train)
         assert isinstance(result, pd.DataFrame)
         assert (result.dtypes == self.dtype).all()
+
+
+class TestEncodedTableInAnotherFloatType:
+    """Encoded data with missing values gives the same result in any float type."""
+
+    @pytest.mark.parametrize("unseen", ["error", "missing"])
+    @pytest.mark.parametrize(
+        ("data_type", "copy_type"),
+        list(itertools.permutations(NUMPY_NUMERIC_TYPES, 2)),
+        ids=lambda t: t.__name__,
+    )
+    def test_is_not_encoded_again(
+        self,
+        data_type: type[np.floating],
+        copy_type: type[np.floating],
+        unseen: Literal["error", "missing"],
+    ) -> None:
+        df = pd.DataFrame(
+            {
+                "x": [0.0, 1.0, 3.0, 4.0],
+                "c": pd.Series(["a", None, "b", "a"], dtype=object),
+                "b": pd.Series([1.0, 0.0, np.nan, 1.0], dtype=object),
+            },
+        )
+        cfg = Config(
+            feature_types={
+                "x": "numeric",
+                "c": "categorical_nominal",
+                "b": "binary_symmetric",
+            },
+            data_type=data_type,
+            handle_unseen_categorical_nominal=unseen,
+        )
+        gower = Gower(cfg).fit(df)
+        encoded = np.asarray(gower.transform(df))
+        copy = encoded.astype(copy_type)
+
+        np.testing.assert_array_equal(
+            calculate_matrix(gower, copy),
+            calculate_matrix(gower, encoded),
+        )
+        np.testing.assert_array_equal(
+            calculate_matrix(gower, copy, Y=copy),
+            calculate_matrix(gower, encoded, Y=encoded),
+        )
+        np.testing.assert_array_equal(
+            [[gower(a, b) for b in copy] for a in copy],
+            [[gower(a, b) for b in encoded] for a in encoded],
+        )

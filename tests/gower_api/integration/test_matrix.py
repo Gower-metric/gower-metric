@@ -9,6 +9,7 @@ import numpy.typing as npt
 from gower_metric import Config, Gower
 from gower_metric.utils.discretization_types import silverman
 from gower_metric.utils.matrix.distance import calculate_matrix
+from gower_metric.utils.similarity import calculate_similarity
 from tests.conftest import generate_adult_like_df
 
 
@@ -87,7 +88,7 @@ def test_gower_matrix_endpoint_similarity() -> None:
     matrix_custom = np.zeros((n_rows, n_rows), dtype=np.float32)
     for i in range(n_rows):
         for j in range(n_rows):
-            matrix_custom[i, j] = gower.similarity(X[i], X[j])
+            matrix_custom[i, j] = calculate_similarity(gower, X[i], X[j])
 
     assert np.allclose(
         cast("npt.NDArray[np.generic]", similarity_matrix),
@@ -236,7 +237,7 @@ def test_matrix_endpoint_podani_if_symmetrical_similarity() -> None:
 
     for i in range(n):
         for j in range(n):
-            custom_matrix[i, j] = gower.similarity(data[i], data[j])
+            custom_matrix[i, j] = calculate_similarity(gower, data[i], data[j])
 
     assert np.allclose(
         cast("npt.NDArray[np.generic]", dist_matrix),

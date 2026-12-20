@@ -100,11 +100,16 @@ def build_cpp_config(self: "Gower") -> CppConfig | CppConfigF | CppConfigH:
         lower[indices] = low
         upper[indices] = high
 
+    # C++ never reads a removed column
+    lower[self.excluded_features] = -np.inf
+    upper[self.excluded_features] = np.inf
+
     data = data_cls()
     data.feature_types = [self.feature_types[i] for i in range(self.n_feats)]
     weights = np.array(self.weights, dtype=float)
     first = [*self.binary_symmetric_indices, *self.binary_asymmetric_indices]
     first += self.categorical_nominal_indices
+    first = [j for j in first if weights[j] > 0]
     if self.conditional_distances and len(set(weights[first])) == 1:
         weights[first] = 1.0
     data.feature_weights = np.ascontiguousarray(weights, dtype=self.data_type)
@@ -128,9 +133,14 @@ def build_cpp_config(self: "Gower") -> CppConfig | CppConfigF | CppConfigH:
     data.ordinal_counts = {
         int(j): self.cat_ord_metadata[j]["counts"].tolist()
         for j in self.categorical_ordinal_indices
+        if j not in self.excluded_features
     }
     data.excluded_features = [int(j) for j in self.excluded_features]
-    data.category_values = {j: [*c.values()] for j, c in fitted_codes(self).items()}
+    data.category_values = {
+        j: [*c.values()]
+        for j, c in fitted_codes(self).items()
+        if j not in self.excluded_features
+    }
 
     cfg = config_cls()
     cfg.configure_arguments(data)  # type: ignore[arg-type]

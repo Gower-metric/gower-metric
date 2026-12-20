@@ -225,7 +225,7 @@ class TestRaiseErrorMessage(BaseTest):
 
     def test_raise_error_message_content(self) -> None:
         data = np.array(
-            [[1.0, "A"], [np.nan, "B"]],
+            [[1.0, "A"], [2.0, "A"], [np.nan, "B"]],
             dtype=object,
         )
         cfg = Config(
@@ -235,7 +235,7 @@ class TestRaiseErrorMessage(BaseTest):
         )
         gower = Gower(cfg).fit(data)
         with pytest.raises(ValueError, match="Missing values detected"):
-            gower(data[0], data[1])
+            gower(data[0], data[2])
 
 
 class TestPodaniNaN(BaseTest):

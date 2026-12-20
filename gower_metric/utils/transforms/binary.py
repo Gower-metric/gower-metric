@@ -73,7 +73,11 @@ def _transform_binary(
     transformed_col = np.full(col.shape[0], np.nan, dtype=float)
     matched = ~non_null_mask
     for v, code in (own_codes(mapping) or mapping).items():
-        value_mask = non_null_mask & (col == v)
+        try:
+            value_mask = non_null_mask & (col == v)
+        except TypeError:  # col == v raises on pd.NA; compare the present values only
+            value_mask = non_null_mask.copy()
+            value_mask[non_null_mask] = col[non_null_mask] == v
         transformed_col[value_mask] = code
         matched |= value_mask
 

@@ -28,13 +28,25 @@ inline auto may_start_team() -> bool {
 }
 
 template <typename T>
+inline auto row_has_missing(const CppConfig<T>& cfg, const T* row) -> bool {
+  for (int f = 0; f < cfg.n_features; ++f) {
+    if (cfg.excluded[f] == 0 && !gower_detail::is_present(row[f])) return true;
+  }
+  return false;
+}
+
+template <typename T>
 inline void raise_if_missing(const CppConfig<T>& cfg, const T* data,
                              const std::size_t count) {
   if (cfg.missing_strategy != MissingStrategy::RAISE_ERROR) return;
   if (!gower_blocked::has_missing(data, count)) return;
-  throw std::invalid_argument(
-      "Missing values detected in data. Set missing_strategy='ignore' or "
-      "'max_dist' to handle them.");
+  const auto nf = static_cast<std::size_t>(cfg.n_features);
+  for (std::size_t r = 0; r < count; r += nf) {
+    if (!row_has_missing(cfg, data + r)) continue;
+    throw std::invalid_argument(
+        "Missing values detected in data. Set missing_strategy='ignore' or "
+        "'max_dist' to handle them.");
+  }
 }
 
 template <typename Layout, typename T, typename TOut>
@@ -47,7 +59,7 @@ inline void mark_undefined_diagonal(const CppConfig<T>& cfg, const T* data,
         static_cast<TOut>(std::numeric_limits<double>::quiet_NaN());
     for (std::size_t i = 0; i < n_rows; ++i) {
       const T* row = data + (i * nf);
-      if (raises && gower_blocked::has_missing(row, nf)) continue;
+      if (raises && row_has_missing(cfg, row)) continue;
       if (!gower_detail::is_present(cfg.calculate_distance(row, row))) {
         Layout::set_diagonal(out, n_rows, i, nan);
       }
@@ -145,6 +157,8 @@ void compute_gower_upper(const CppConfig<T>& cfg, const T* data, TOut* out,
   if (blocked) {
     gower_blocked::transpose(data, n_rows, nf, soa);
     gower_blocked::mark_clean_columns(soa.data(), n_rows, nf, clean);
+    // a removed column is never read, so it cannot block the fast path
+    for (std::size_t f = 0; f < nf; ++f) clean[f] |= cfg.excluded[f];
     gower_blocked::mark_level_columns(cfg, soa.data(), n_rows, nf, level_flags);
     fast.nan_free =
         std::all_of(clean.begin(), clean.end(),
@@ -237,6 +251,7 @@ void compute_gower_matrix_xy(const CppConfig<T>& cfg, const T* x_data,
     gower_blocked::transpose(y_data, n_y, nf, y_soa);
     gower_blocked::mark_clean_columns(x_soa.data(), n_x, nf, clean);
     gower_blocked::intersect_clean_columns(y_soa.data(), n_y, nf, clean);
+    for (std::size_t f = 0; f < nf; ++f) clean[f] |= cfg.excluded[f];
     gower_blocked::mark_level_columns(cfg, x_soa.data(), n_x, nf, level_flags);
     gower_blocked::intersect_level_columns(cfg, y_soa.data(), n_y, level_flags);
     fast.nan_free =
