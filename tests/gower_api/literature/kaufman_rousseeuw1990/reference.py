@@ -95,9 +95,14 @@ FLOWER_DISTANCES = """
 """
 
 
-def distances(table: pd.DataFrame, kind: str) -> npt.NDArray[np.floating]:
+def distances(
+    table: pd.DataFrame,
+    kind: str,
+    weights: dict[int, float] | None = None,
+) -> npt.NDArray[np.floating]:
     """Return the package's distances; the matrix and the single calls must agree."""
-    gower = Gower(Config(feature_types=dict.fromkeys(table, kind))).fit(table)
+    config = Config(feature_types=dict.fromkeys(table, kind), feature_weights=weights)
+    gower = Gower(config).fit(table)
     d = calculate_matrix(gower, table)
     rows = table.to_numpy()
     pairs = [[gower(a, b) for b in rows] for a in rows]

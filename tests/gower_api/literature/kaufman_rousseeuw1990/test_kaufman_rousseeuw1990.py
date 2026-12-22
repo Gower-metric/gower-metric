@@ -86,6 +86,18 @@ class TestKaufmanRousseeuw1990BinaryVariables:
         for recoded in np.tri(11, 10, k=-1, dtype=int):
             assert (distances(PEOPLE ^ recoded, kind) == d).all()
 
+    @pytest.mark.parametrize(
+        "kind",
+        ["binary_symmetric", "binary_asymmetric", "categorical_nominal", "numeric"],
+    )
+    def test_weights_2_and_0(self, kind: str) -> None:
+        """Weight 2 is the same as using a variable twice, weight 0 as deleting it."""
+        for k, variable in enumerate(PEOPLE):
+            twice = distances(PEOPLE.assign(again=PEOPLE[variable]), kind)
+            assert (distances(PEOPLE, kind, {k: 2.0}) == twice).all()
+            deleted = distances(PEOPLE.drop(columns=variable), kind)
+            assert (distances(PEOPLE, kind, {k: 0.0}) == deleted).all()
+
 
 class TestKaufmanRousseeuw1990MixedVariables:
     """The published variables of mixed types for eighteen garden flowers."""
