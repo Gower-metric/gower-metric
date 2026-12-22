@@ -197,6 +197,15 @@ class TestBinaryValueOrderValidation(BaseTest):
         cfg_kw.update(kw)
         return Config(**cfg_kw)
 
+    @pytest.mark.parametrize("order", [[None, "No"], ["Yes", np.nan], [pd.NA, "No"]])
+    def test_validation_missing_value(self, order: list[object]) -> None:
+        """A missing value cannot be one of the two levels."""
+        with pytest.raises(ValidationError, match="not missing"):
+            self._config(
+                feature_types={0: self.binary_type},
+                **{f"{self.binary_type}_value_order": {0: order}},
+            )
+
     def test_validation_wrong_number_of_values(self) -> None:
         with pytest.raises(ValidationError, match=r"must have exactly 2 values"):
             self._config(

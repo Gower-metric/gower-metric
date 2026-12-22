@@ -7,6 +7,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any, Literal, get_args
 
 import numpy as np
+import pandas as pd
 from pydantic import (
     BaseModel,
     Field,
@@ -348,8 +349,8 @@ class Config(BaseModel, extra="forbid"):
                 )
                 raise ValueError(msg)
 
-            if len(set(values)) != expected_binary_values:
-                msg = f"Binary {binary_type} values for column {col_idx} must be unique, got {values}"
+            if len(set(values)) != expected_binary_values or any(map(pd.isna, values)):
+                msg = f"Binary {binary_type} values for column {col_idx} must be unique and not missing, got {values}"
                 raise ValueError(msg)
 
         extra_cols = set(v.keys()) - binary_cols if binary_cols else set(v.keys())
