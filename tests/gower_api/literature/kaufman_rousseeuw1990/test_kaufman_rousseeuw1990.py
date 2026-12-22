@@ -8,6 +8,7 @@ import pytest
 
 from gower_metric import Config, Gower
 from gower_metric.utils.matrix.distance import calculate_matrix
+from gower_metric.utils.similarity import calculate_similarity
 from tests.conftest import NUMPY_NUMERIC_TYPES
 from tests.gower_api.literature.kaufman_rousseeuw1990.reference import (
     FLOWER_DISTANCES,
@@ -45,7 +46,7 @@ class TestKaufmanRousseeuw1990BinaryVariables:
         published: dict[tuple[str, str], float],
         dtype: type[np.floating],
     ) -> None:
-        """The distances; 0 <= d <= 1, d(i, i) = 0 and d(i, j) = d(j, i)."""
+        """The distances; 0 <= d <= 1, d(i, i) = 0, d(i, j) = d(j, i) and s = 1 - d."""
         config = Config(feature_types=dict.fromkeys(PEOPLE, kind), data_type=dtype)
         gower = Gower(config).fit(PEOPLE)
         d = calculate_matrix(gower, PEOPLE)
@@ -66,6 +67,13 @@ class TestKaufmanRousseeuw1990BinaryVariables:
         # and for Talia and Tina, who are also equally far from everybody else.
         assert ((d == 0) == (people[:, None] == people).all(axis=2)).all()
         assert (d[row("Talia")] == d[row("Tina")]).all()
+
+        # s = 1 - d, so 0 <= s <= 1, s(i, i) = 1 and s(i, j) = s(j, i) follow.
+        s = calculate_matrix(gower, PEOPLE, matrix_type="similarity")
+        assert s.dtype == dtype
+        assert (s == 1 - d).all()
+        pairs = [[calculate_similarity(gower, a, b) for b in people] for a in people]
+        assert (np.array(pairs) == s).all()
 
     @pytest.mark.parametrize(
         "kind",
