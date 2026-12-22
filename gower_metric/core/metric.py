@@ -54,6 +54,7 @@ from gower_metric.utils.ranges import (
     get_numeric_ranges,
 )
 from gower_metric.utils.row_cache import RowEncodeCache
+from gower_metric.utils.to_array import as_array
 from gower_metric.utils.transforms import (
     transform_binary_asymmetric,
     transform_binary_symmetric,
@@ -527,7 +528,6 @@ class Gower:
         X_arr: AnyArray
         if isinstance(X, pd.DataFrame):
             df: pd.DataFrame = X
-            X_arr = df.to_numpy()
         else:
             X_arr = np.asarray(X, dtype=object)
 
@@ -670,8 +670,8 @@ class Gower:
                 return self.data_type(kernel.calculate_distance(a, b))  # type: ignore[arg-type]
         except (AttributeError, TypeError):
             pass
-        a_arr = a.to_numpy() if isinstance(a, pd.Series) else np.asarray(a)
-        b_arr = b.to_numpy() if isinstance(b, pd.Series) else np.asarray(b)
+        a_arr = a.to_numpy() if isinstance(a, pd.Series) else as_array(a)
+        b_arr = b.to_numpy() if isinstance(b, pd.Series) else as_array(b)
 
         x: FloatArray
         y: FloatArray

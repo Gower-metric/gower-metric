@@ -53,7 +53,9 @@ def _transform_binary(
     if not is_explicit:
         values = col[non_null_mask]
         hashable = values.dtype == object and infer_dtype(values) in _HASHABLE_KINDS
-        unique_transform_vals = set(pd.unique(values) if hashable else np.unique(values))
+        unique_transform_vals = set(
+            pd.unique(values) if hashable else np.unique(values),
+        )
         fitted_vals = set(mapping.keys())
         unseen_vals = unique_transform_vals - fitted_vals
         total_unique = len(fitted_vals) + len(unseen_vals)

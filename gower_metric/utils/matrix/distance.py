@@ -23,6 +23,7 @@ from gower_metric.utils.cpp_middleware.config_builder import (
     CLASSES_BY_ITEMSIZE,
     build_cpp_config,
 )
+from gower_metric.utils.to_array import as_array
 
 if TYPE_CHECKING:
     from gower_metric import Gower
@@ -61,7 +62,7 @@ def _as_native_matrix(model: "Gower", X: DataFrameOrArray) -> FloatArray:
         FloatArray: contiguous numeric array ready for the native kernel.
 
     """
-    arr = X.to_numpy() if isinstance(X, pd.DataFrame) else np.asarray(X)
+    arr = as_array(X)
 
     if not np.issubdtype(arr.dtype, np.number) or not categories_survive(model, arr):
         with temporary_skip_oor(model):  # the kernel checks the range
@@ -221,11 +222,10 @@ def calculate_matrix(
     similarity = matrix_type == "similarity"
 
     if Y is not None and not any(
-        np.issubdtype(np.asarray(Z).dtype, np.number)
-        and categories_survive(gower, np.asarray(Z))
-        for Z in (X, Y)
+        np.issubdtype(Z.dtype, np.number) and categories_survive(gower, Z)
+        for Z in map(as_array, (X, Y))
     ):
-        raw = np.vstack([np.asarray(Z, dtype=object) for Z in (X, Y)])
+        raw = np.vstack([as_array(Z, object) for Z in (X, Y)])
         both = _as_native_matrix(gower, raw)
         data = both[: len(X)]
         data_y: FloatArray | None = both[len(X) :]

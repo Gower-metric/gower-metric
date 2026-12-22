@@ -1,6 +1,8 @@
 # Copyright (c) 2025 - 2026 the gower-metric developers
 # SPDX-License-Identifier: MIT
 
+from typing import Any
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -54,6 +56,37 @@ def test_pd_na_is_a_missing_binary_value(kind: str, given_as: str) -> None:
     rows = [data[i] if given_as == "array" else df.iloc[i] for i in range(3)]
     pairs = [[calculate_similarity(gower, a, b) for b in rows] for a in rows]
     np.testing.assert_allclose(pairs, want, rtol=0, atol=eps)
+
+
+@pytest.mark.filterwarnings("error::RuntimeWarning")
+@pytest.mark.parametrize("dtype", [int, np.uint8, bool])
+def test_a_gap_in_a_categorical_column_is_a_missing_value(dtype: type) -> None:
+    """Gower (1971), the missing value in a column of integer or bool categories."""
+    df = pd.DataFrame([[0, 0, 1], [1, 1, 1], [1, 1, 1]], dtype=dtype)
+    df[3] = pd.Categorical([dtype(1), None, dtype(1)], [dtype(0), dtype(1)])
+    kinds = dict.fromkeys(range(4), "binary_asymmetric")
+    gower = Gower(Config(feature_types=kinds)).fit(df)
+    # The similarities Gower prints for this table.
+    want = np.array([[1, 1 / 3, 1 / 2], [1 / 3, 1, 1], [1 / 2, 1, 1]])
+    eps = float(np.finfo(np.float32).eps)
+    rows: list[Any] = [df.iloc[[i]] for i in range(3)]
+    for similarity in (
+        calculate_matrix(gower, df, matrix_type="similarity"),
+        calculate_matrix(gower, df, Y=df, matrix_type="similarity"),
+        [[calculate_similarity(gower, a, b) for b in rows] for a in rows],
+    ):
+        np.testing.assert_allclose(similarity, want, rtol=0, atol=eps)
+
+
+@pytest.mark.filterwarnings("error::RuntimeWarning")
+def test_a_gap_stays_missing_when_x_and_y_are_encoded_together() -> None:
+    """A gap is still missing when a category of X and Y does not fit float32."""
+    df = pd.DataFrame({0: [2**24 + 1, 5, 2**24 + 1], 1: [0, 1, 1]})
+    df[2] = pd.Categorical([1, None, 0], [0, 1])
+    kinds = {0: "categorical_nominal", 1: "binary_symmetric", 2: "binary_symmetric"}
+    gower = Gower(Config(feature_types=kinds)).fit(df)
+    cross = calculate_matrix(gower, df, Y=df.iloc[[0, 2]])
+    np.testing.assert_array_equal(cross, calculate_matrix(gower, df)[:, [0, 2]])
 
 
 @pytest.mark.parametrize("given_as", ["object", "Float64", "array"])
