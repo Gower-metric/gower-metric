@@ -225,7 +225,7 @@ def calculate_matrix(
         np.issubdtype(Z.dtype, np.number) and categories_survive(gower, Z)
         for Z in map(as_array, (X, Y))
     ):
-        raw = np.vstack([as_array(Z, object) for Z in (X, Y)])
+        raw = np.concatenate([as_array(X, object), np.atleast_2d(as_array(Y, object))])
         both = _as_native_matrix(gower, raw)
         data = both[: len(X)]
         data_y: FloatArray | None = both[len(X) :]

@@ -79,3 +79,16 @@ class TestMatrixCompute:
             calculate_matrix(gower, table)
         with pytest.raises(ValueError, match="2 columns"):
             gower(table[0], table[1])
+
+    def test_a_row_as_x_beside_a_table_has_to_be_a_table(self) -> None:
+        """A 1-D ``X`` is refused beside a table; ``iloc[[i]]`` gives its distances."""
+        X = pd.DataFrame({"n": [0.0, 1.0, 4.0], "c": ["x", "y", "x"]})
+        config = Config(feature_types={"n": "numeric", "c": "categorical_nominal"})
+        gower = Gower(config).fit(X)
+        square = calculate_matrix(gower, X)
+        with pytest.raises(ValueError, match="dimensions"):
+            calculate_matrix(gower, X.to_numpy()[2], Y=X)
+        row = calculate_matrix(gower, X.iloc[[2]], Y=X)
+        np.testing.assert_array_equal(row, square[[2]])
+        column = calculate_matrix(gower, X, Y=X.to_numpy()[2])
+        np.testing.assert_array_equal(column, square[:, [2]])
