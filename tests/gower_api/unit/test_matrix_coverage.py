@@ -6,6 +6,7 @@
 import numpy as np
 import numpy.typing as npt
 import pandas as pd
+import pytest
 
 from gower_metric import Config, Gower
 from gower_metric.utils.matrix.distance import calculate_matrix
@@ -65,3 +66,16 @@ class TestMatrixCompute:
         gower = Gower(cfg).fit(data)
         mat = calculate_matrix(gower, data)
         assert mat.dtype == np.float64
+
+    @pytest.mark.parametrize("width", [1, 3])
+    def test_a_table_of_another_width_is_refused(self, width: int) -> None:
+        """A model of two columns does not leave out a third one."""
+        config = Config(feature_types={0: "numeric", 1: "numeric"})
+        gower = Gower(config).fit(np.eye(2))
+        table = np.eye(3, dtype=object)[:, :width]
+        with pytest.raises(ValueError, match="2 columns"):
+            gower.transform(table)
+        with pytest.raises(ValueError, match="2 columns"):
+            calculate_matrix(gower, table)
+        with pytest.raises(ValueError, match="2 columns"):
+            gower(table[0], table[1])

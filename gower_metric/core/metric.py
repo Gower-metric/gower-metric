@@ -534,6 +534,11 @@ class Gower:
         else:
             X_arr = np.asarray(X, dtype=object)
 
+        shape = df.shape if is_df else X_arr.shape
+        if shape[1:] != (self.n_feats,):
+            msg = f"The model was fitted on {self.n_feats} columns, got shape {shape}."
+            raise ValueError(msg)
+
         if not (self.skip_oor or SKIPPING_OOR.get() is self):
             enforce_oor_policy(
                 X,
@@ -548,11 +553,7 @@ class Gower:
                 stacklevel=2,
             )
 
-        n_rows = df.shape[0] if is_df else X_arr.shape[0]
-        transformed_data: FloatArray = np.empty(
-            (n_rows, self.n_feats),
-            dtype=self.data_type,
-        )
+        transformed_data: FloatArray = np.empty(shape, dtype=self.data_type)
 
         for col_idx_raw, ftype in sorted(self.feature_types.items()):
             col_idx = int(col_idx_raw)
