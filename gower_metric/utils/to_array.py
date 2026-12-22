@@ -21,6 +21,6 @@ def to_array(
     """
     if isinstance(record, np.ndarray):
         return np.asarray(record.flatten(), dtype=object)
-    if isinstance(record, pd.Series):
-        return np.asarray(record.to_numpy(dtype=object))
+    if isinstance(record, (pd.Series, pd.DataFrame)):
+        return np.asarray(record.to_numpy(dtype=object)).ravel()
     return np.asarray(record, dtype=object)

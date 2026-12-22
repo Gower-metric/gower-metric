@@ -22,10 +22,11 @@ MAXSIZE_WIDTH = 256
 
 
 def _record_key(record: Record) -> RecordKey:
-    """Build a hashable key from a raw record without converting it.
+    """Build a hashable key from a raw record, converting only a DataFrame.
 
     Args:
-        record (Record): Raw record: array, Series, or sequence of feature values.
+        record (Record): Raw record: array, Series, one-row DataFrame, or sequence
+            of feature values.
 
     Returns:
         RecordKey: Key identifying the record by value.
@@ -40,6 +41,8 @@ def _record_key(record: Record) -> RecordKey:
         return tuple(flat.tolist())
     if isinstance(record, pd.Series):
         return tuple(record.tolist())
+    if isinstance(record, pd.DataFrame):
+        return tuple(to_array(record).tolist())
     return tuple(record)
 
 

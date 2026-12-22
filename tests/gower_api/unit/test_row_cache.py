@@ -154,6 +154,21 @@ class TestFastPathsStayEquivalent:
 
         assert float(gower(wrapped_a, wrapped_b)) == expected
 
+    def test_one_row_frames_give_the_distances_of_their_rows(self) -> None:
+        """Frames of one row differ in their values, not in their labels."""
+        data = _data()
+        data[1::2, 0] = data[::2, 0]  # the first value alone is not enough either
+        frame = pd.DataFrame(data)
+        gower = Gower(Config(feature_types=FEATURE_TYPES)).fit(frame)
+        rows: list[Any] = [
+            frame.iloc[[i]].reset_index(drop=True) for i in range(len(frame))
+        ]
+
+        pairs = [[gower(a, b) for b in rows] for a in rows]
+
+        np.testing.assert_array_equal(pairs, calculate_matrix(gower, frame))
+        assert len(gower._row_cache) > 0
+
 
 class TestCacheLifecycle:
     def test_cache_populates(self) -> None:
