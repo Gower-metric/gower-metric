@@ -9,7 +9,11 @@ import pytest
 from gower_metric import Config, Gower
 from gower_metric.utils.matrix.distance import calculate_matrix
 from tests.conftest import NUMPY_NUMERIC_TYPES
-from tests.gower_api.literature.kaufman_rousseeuw1990.reference import PEOPLE
+from tests.gower_api.literature.kaufman_rousseeuw1990.reference import (
+    FLOWER_DISTANCES,
+    FLOWERS,
+    PEOPLE,
+)
 
 
 class TestKaufmanRousseeuw1990BinaryVariables:
@@ -61,3 +65,43 @@ class TestKaufmanRousseeuw1990BinaryVariables:
         # and for Talia and Tina, who are also equally far from everybody else.
         assert ((d == 0) == (people[:, None] == people).all(axis=2)).all()
         assert (d[row("Talia")] == d[row("Tina")]).all()
+
+
+class TestKaufmanRousseeuw1990MixedVariables:
+    """The published variables of mixed types for eighteen garden flowers."""
+
+    @pytest.mark.parametrize("dtype", NUMPY_NUMERIC_TYPES, ids=lambda t: t.__name__)
+    def test_the_published_distances_between_flowers(
+        self,
+        dtype: type[np.floating],
+    ) -> None:
+        """The distances from six of the eight variables; the other two weigh 0."""
+        winters, shadow, tubers, color, soil, preference, height, planting = FLOWERS
+        config = Config(
+            feature_types={
+                winters: "binary_symmetric",
+                shadow: "binary_symmetric",
+                tubers: "binary_asymmetric",
+                color: "categorical_nominal",
+                soil: "categorical_ordinal",
+                preference: "categorical_ordinal",
+                height: "numeric",
+                planting: "numeric",
+            },
+            feature_weights={0: 0.0, 7: 0.0},
+            categorical_ordinal_values_order={
+                soil: ["1", "2", "3"],
+                preference: [str(rank) for rank in range(1, 19)],
+            },
+            data_type=dtype,
+        )
+        flowers = FLOWERS.astype({soil: str, preference: str})
+        gower = Gower(config).fit(flowers)
+        d = calculate_matrix(gower, flowers)
+        assert d.dtype == dtype
+        # The published distances have three decimals; the dtype adds its own rounding.
+        published = np.array(FLOWER_DISTANCES.split(), dtype=np.float64)
+        error = np.abs(d[np.tril_indices(18, k=-1)] - published)
+        assert (error <= 0.0005 + np.finfo(dtype).eps / 2).all()
+        rows = flowers.to_numpy()
+        assert (np.array([[gower(a, b) for b in rows] for a in rows]) == d).all()
