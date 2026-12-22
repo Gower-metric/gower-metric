@@ -261,6 +261,16 @@ class TestRaiseErrorStrategyReachesPython:
         with pytest.raises(ValueError, match=r"Missing values detected"):
             calculate_matrix(gower, data, Y=data[:50])
 
+    @pytest.mark.parametrize("rows", [1, 2])
+    def test_a_missing_value_raises_and_leaves_out_alone(self, rows: int) -> None:
+        gower, data = self._fitted_with_missing()
+        out = np.full((rows, rows), 7, dtype=np.float32)
+
+        with pytest.raises(ValueError, match=r"Missing values detected"):
+            calculate_matrix(gower, data[8 - rows : 8], out=out)
+
+        assert (out == 7).all()
+
     def test_clean_data_still_computes(self) -> None:
         gower, data = self._fitted_with_missing()
         clean = np.nan_to_num(data)

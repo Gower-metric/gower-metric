@@ -62,12 +62,10 @@ inline void mark_undefined_diagonal(const CppConfig<T>& cfg, const T* data,
                                     TOut* out, const std::size_t n_rows) {
   if constexpr (Layout::kHasDiagonal) {
     const auto nf = static_cast<std::size_t>(cfg.n_features);
-    const bool raises = cfg.missing_strategy == MissingStrategy::RAISE_ERROR;
     const auto nan =
         static_cast<TOut>(std::numeric_limits<double>::quiet_NaN());
     for (std::size_t i = 0; i < n_rows; ++i) {
       const T* row = data + (i * nf);
-      if (raises && row_has_missing(cfg, row)) continue;
       if (!gower_detail::is_present(cfg.calculate_distance(row, row))) {
         Layout::set_diagonal(out, n_rows, i, nan);
       }
@@ -148,11 +146,11 @@ template <typename Layout, typename T, typename TOut = T>
 void compute_gower_upper(const CppConfig<T>& cfg, const T* data, TOut* out,
                          const std::size_t n_rows, bool similarity) {
   const auto nf = static_cast<std::size_t>(cfg.n_features);
+  gower_detail::raise_if_missing(cfg, data, n_rows * nf);
   Layout::fill_diagonal(out, n_rows, similarity ? TOut(1) : TOut(0));
   gower_detail::mark_undefined_diagonal<Layout>(cfg, data, out, n_rows);
 
   if (n_rows < 2) return;
-  gower_detail::raise_if_missing(cfg, data, n_rows * nf);
 
   const bool parallel = static_cast<double>(n_rows) *
                                 static_cast<double>(n_rows) *
