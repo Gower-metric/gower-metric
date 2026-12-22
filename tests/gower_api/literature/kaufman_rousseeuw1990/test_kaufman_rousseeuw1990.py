@@ -1,7 +1,13 @@
 # Copyright (c) 2025 - 2026 the gower-metric developers
 # SPDX-License-Identifier: MIT
 
-"""Kaufman & Rousseeuw (1990), https://doi.org/10.1002/9780470316801."""
+"""Kaufman & Rousseeuw (1990), https://doi.org/10.1002/9780470316801.
+
+Not checked, as the package does not implement them: Euclidean, Manhattan and
+Minkowski distances of raw measurements or z-scores, correlations between variables,
+coefficients for binary and nominal variables other than simple matching and Jaccard,
+and converting ratio variables to logarithms or ranks.
+"""
 
 import numpy as np
 import pytest
@@ -145,3 +151,14 @@ class TestKaufmanRousseeuw1990MixedVariables:
         differ = color.to_numpy() != color.to_numpy().T
         for coded in (color, color - 1, color.replace(names)):
             assert (distances(coded, "categorical_nominal") == differ).all()
+
+    def test_tubers_alone_cannot_compare_two_plants_without_tubers(self) -> None:
+        """An asymmetric variable alone gives no distance for a 0-0 match."""
+        tubers = FLOWERS.iloc[:, [2]]
+        config = Config(feature_types={tubers.columns[0]: "binary_asymmetric"})
+        d = calculate_matrix(Gower(config).fit(tubers), tubers)
+        absent = tubers.to_numpy() == 0
+        # The book then sets a conventional value or removes a plant; the package gives
+        # nan, also for d(i, i), which the book usually takes as 0, so i = j is skipped.
+        pairs = ~np.eye(18, dtype=bool)
+        assert (np.isnan(d) == (absent & absent.T))[pairs].all()
