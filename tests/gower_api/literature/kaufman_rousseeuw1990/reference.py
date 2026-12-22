@@ -1,9 +1,14 @@
 # Copyright (c) 2025 - 2026 the gower-metric developers
 # SPDX-License-Identifier: MIT
 
-"""Tables of Kaufman & Rousseeuw (1990), https://doi.org/10.1002/9780470316801."""
+"""Reference for Kaufman & Rousseeuw (1990), https://doi.org/10.1002/9780470316801."""
 
+import numpy as np
+import numpy.typing as npt
 import pandas as pd
+
+from gower_metric import Config, Gower
+from gower_metric.utils.matrix.distance import calculate_matrix
 
 # Binary variables for eight people.
 PEOPLE = pd.DataFrame.from_dict(
@@ -88,3 +93,13 @@ FLOWER_DISTANCES = """
 .719 .265 .688 .366 .721 .670 .469 .311 .792 .491 .769 .634 .674 .624 .405 .267
 .598 .302 .822 .450 .617 .758 .592 .172 .510 .741 .548 .516 .598 .526 .480 .706 .483
 """
+
+
+def distances(table: pd.DataFrame, kind: str) -> npt.NDArray[np.floating]:
+    """Return the package's distances; the matrix and the single calls must agree."""
+    gower = Gower(Config(feature_types=dict.fromkeys(table, kind))).fit(table)
+    d = calculate_matrix(gower, table)
+    rows = table.to_numpy()
+    pairs = [[gower(a, b) for b in rows] for a in rows]
+    np.testing.assert_array_equal(pairs, d)
+    return d

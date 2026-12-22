@@ -13,6 +13,7 @@ from tests.gower_api.literature.kaufman_rousseeuw1990.reference import (
     FLOWER_DISTANCES,
     FLOWERS,
     PEOPLE,
+    distances,
 )
 
 
@@ -66,6 +67,17 @@ class TestKaufmanRousseeuw1990BinaryVariables:
         assert ((d == 0) == (people[:, None] == people).all(axis=2)).all()
         assert (d[row("Talia")] == d[row("Tina")]).all()
 
+    @pytest.mark.parametrize(
+        "kind",
+        ["binary_symmetric", "categorical_nominal", "numeric"],
+    )
+    def test_the_codes_0_and_1_can_be_interchanged(self, kind: str) -> None:
+        """Any 0-1 coding gives the same d, as symmetric, nominal or numeric."""
+        d = distances(PEOPLE, "binary_symmetric")
+        # Interchange no variable, the first, the first two and so on up to all ten.
+        for recoded in np.tri(11, 10, k=-1, dtype=int):
+            assert (distances(PEOPLE ^ recoded, kind) == d).all()
+
 
 class TestKaufmanRousseeuw1990MixedVariables:
     """The published variables of mixed types for eighteen garden flowers."""
@@ -105,3 +117,11 @@ class TestKaufmanRousseeuw1990MixedVariables:
         assert (error <= 0.0005 + np.finfo(dtype).eps / 2).all()
         rows = flowers.to_numpy()
         assert (np.array([[gower(a, b) for b in rows] for a in rows]) == d).all()
+
+    def test_colors_can_have_other_codes_or_names(self) -> None:
+        """The distances do not depend on the coding of a nominal variable."""
+        color = FLOWERS.iloc[:, [3]]
+        names = {1: "White", 2: "Yellow", 3: "Pink", 4: "Red", 5: "Blue"}
+        differ = color.to_numpy() != color.to_numpy().T
+        for coded in (color, color - 1, color.replace(names)):
+            assert (distances(coded, "categorical_nominal") == differ).all()
