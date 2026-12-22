@@ -284,7 +284,7 @@ class TestConfigFieldsCarried:
         ).fit(df)
         rows = _encoded_rows(kauf, df, dtype)
         assert _cpp(kauf).calculate_distance(rows[0], rows[1]) == pytest.approx(0.5)
-        assert _cpp(pod).calculate_distance(rows[0], rows[1]) == pytest.approx(0.0)
+        assert _cpp(pod).calculate_distance(rows[0], rows[1]) == pytest.approx(0.25)
 
     def test_missing_strategy_carried(self, dtype: type[np.floating]) -> None:
         df = pd.DataFrame({"a": [1.0, 2.0, 3.0], "b": ["x", "x", "z"]})
@@ -444,13 +444,6 @@ class TestBlockedMatrixMatchesScalarKernel:
             pytest.param(
                 {"categorical_ordinal_calculation_type": "podani"},
                 id="podani",
-                # The shared fixture's Education distribution makes the Podani
-                # denominator negative, so fitting legitimately falls back to
-                # Kaufman. That warning is asserted in its own test; here it is
-                # incidental to the blocked-vs-scalar comparison.
-                marks=pytest.mark.filterwarnings(
-                    "ignore:Podani denominator:UserWarning",
-                ),
             ),
             pytest.param({"conditional_distances": True}, id="conditional"),
         ],

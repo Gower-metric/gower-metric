@@ -55,7 +55,7 @@ class TestCategoricalOrdinal(BaseTest):
         np.testing.assert_array_equal(d, want)
 
     def test_categorical_ordinal_podani_uniform_ndarray(self) -> None:
-        data = np.array([["low"], ["medium"], ["high"], ["low"]], dtype=object)
+        data = np.array([["low"], ["medium"], ["medium"], ["high"]], dtype=object)
         categorical_ordinal_values_order: dict[int | str, list[str]] | None = {
             0: ["low", "medium", "high"],
         }
@@ -68,12 +68,13 @@ class TestCategoricalOrdinal(BaseTest):
         )
         gower = Gower(cfg).fit(data)
 
+        # The ranks are 1, 2.5, 2.5 and 4: one move between neighbours, three at most.
         PODANI_EXPECTED_RESULTS = np.array(
             [
-                [0.0, 1 / 3, 1.0, 0.0],
-                [1 / 3, 0.0, 2 / 3, 1 / 3],
-                [1.0, 2 / 3, 0.0, 1.0],
-                [0.0, 1 / 3, 1.0, 0.0],
+                [0.0, 1 / 3, 1 / 3, 1.0],
+                [1 / 3, 0.0, 0.0, 1 / 3],
+                [1 / 3, 0.0, 0.0, 1 / 3],
+                [1.0, 1 / 3, 1 / 3, 0.0],
             ],
             dtype=self.dtype,
         )
@@ -85,7 +86,7 @@ class TestCategoricalOrdinal(BaseTest):
 
     def test_categorical_ordinal_podani_uniform_df(self) -> None:
         data = pd.DataFrame(
-            np.array([["low"], ["medium"], ["high"], ["low"]], dtype=object),
+            np.array([["low"], ["medium"], ["medium"], ["high"]], dtype=object),
             columns=["level"],
         )
         categorical_ordinal_values_order: dict[int | str, list[str]] | None = {
@@ -104,12 +105,13 @@ class TestCategoricalOrdinal(BaseTest):
         if isinstance(transformed_data, pd.DataFrame):
             assert (transformed_data.dtypes == self.dtype).all()
 
+        # The ranks are 1, 2.5, 2.5 and 4: one move between neighbours, three at most.
         PODANI_EXPECTED_RESULTS = np.array(
             [
-                [0.0, 1 / 3, 1.0, 0.0],
-                [1 / 3, 0.0, 2 / 3, 1 / 3],
-                [1.0, 2 / 3, 0.0, 1.0],
-                [0.0, 1 / 3, 1.0, 0.0],
+                [0.0, 1 / 3, 1 / 3, 1.0],
+                [1 / 3, 0.0, 0.0, 1 / 3],
+                [1 / 3, 0.0, 0.0, 1 / 3],
+                [1.0, 1 / 3, 1 / 3, 0.0],
             ],
             dtype=self.dtype,
         )
