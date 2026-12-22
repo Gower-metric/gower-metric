@@ -57,6 +57,7 @@ class Config(BaseModel, extra="forbid"):
             the columns of type 'categorical_ordinal'. Must contain values for all such columns.
         categorical_ordinal_calculation_type (str): Optional calculation type for categorical
             ordinal features. Can be 'kaufman' or 'podani'. Default is 'kaufman' if omitted.
+            'kaufman' ranks only the levels that occur in the fitted data, so each rank occurs at least once (Kaufman & Rousseeuw, 1990).
         k_neighbors (int | None): Optional number of nearest neighbors for 'knn' discretization.
             Default is None if omitted. If k_neighbors is None, it will be set to the square root of the number of points.
         conditional_distances (bool): Default to False. If set to True, two-step approach will be
@@ -78,7 +79,7 @@ class Config(BaseModel, extra="forbid"):
         handle_unseen_categorical_nominal (UnseenStrategy): Strategy for handling unseen categories in categorical nominal features. Can be 'warning', 'error' or 'missing'.
             Default is 'error' if omitted.
         handle_unseen_categorical_ordinal (UnseenStrategy): Strategy for handling unseen categories in categorical ordinal features. Can be 'warning', 'error' or 'missing'.
-            Default is 'error' if omitted.
+            Default is 'error' if omitted. With 'kaufman', a declared level that does not occur in the fitted data is unseen too (package extension).
         out_of_range (OutOfRangeStrategy): Strategy for handling numeric values outside the fitted range. Default is 'error' if omitted.
             Can be: 'clip' silently clips normalized distances to [0, 1], 'warning' emits a UserWarning and clips, 'error' raises ValueError.
         skip_out_of_range_validation (bool): If True, skips validation of out-of-range values.

@@ -23,7 +23,7 @@ def _fit_encoder(
         data_type (FloatDType): Data type for the encoder output.
         handle_unseen (str): 'error' makes an unseen category an error; any
             other strategy encodes it as NaN for the caller to deal with.
-        categories (list[Sequence[object]] | None): The declared levels in
+        categories (list[Sequence[object]] | None): The levels to code, in
             order, or None to learn the categories from the data.
 
     Returns:

@@ -16,7 +16,7 @@ struct CategoricalOrdinalParams {
   int i;
   /// Records counted below each level at fit, levels + 1 entries.
   const double* cum;
-  /// Number of declared levels.
+  /// Number of coded levels.
   std::size_t levels;
   /// KAUFMAN: steps from the lowest to the highest observed level.
   T denom;
@@ -26,7 +26,7 @@ struct CategoricalOrdinalParams {
 };
 
 /// Difference of two levels, from 0 to 1.
-/// KAUFMAN compares the declared positions of the levels, PODANI the ranks of
+/// KAUFMAN compares the ranks of the levels that occur, PODANI the ranks of
 /// the records, corrected for ties.
 template <typename T>
 auto compute_categorical_ordinal_diff(const CategoricalOrdinalParams<T>& params)

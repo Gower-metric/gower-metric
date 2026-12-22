@@ -70,6 +70,7 @@ Each feature type has its own toggle:
 - ``handle_unseen_binary_symmetric (str)`` - Strategy for handling unseen values in binary symmetric features. Defaults to ``"error"``.
 - ``handle_unseen_categorical_nominal (str)`` - Strategy for handling unseen values in categorical nominal features. Defaults to ``"error"``.
 - ``handle_unseen_categorical_ordinal (str)`` - Strategy for handling unseen values in categorical ordinal features. Defaults to ``"error"``.
+  With `kaufman`, a declared level that does not occur in the fitted data is unseen too; the :doc:`metric description </metric_description>` page says why.
 
 .. code-block:: python
 

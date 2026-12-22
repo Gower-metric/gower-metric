@@ -15,7 +15,7 @@
 #include "../utils/enums.hpp"
 #include "../utils/half_float.hpp"
 
-/// Records counted at fit on each declared level, by feature index.
+/// Records counted at fit on each coded level, by feature index.
 using OrdinalCounts = std::map<int, std::vector<double>>;
 /// Codes known at fit, by feature index.
 using CategoryValues = std::map<int, std::vector<double>>;
@@ -57,7 +57,7 @@ template <typename T>
 struct OrdinalRankMeta {
   /// Records counted below each level, levels + 1 entries.
   std::vector<double> cum;
-  /// Number of declared levels.
+  /// Number of coded levels.
   std::size_t levels = 0;
   /// True when at least two levels were observed.
   bool varies = false;

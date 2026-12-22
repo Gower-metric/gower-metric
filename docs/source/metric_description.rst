@@ -74,8 +74,8 @@ Below are listed implemented enhancements.
 
 The basic implementation of Gower’s distance does not account for ordinal variables.
 
-*Kaufman and Rousseeuw (1990)* suggest replacing ordinal categories with their position index
-:math:`o_{ik}` (:math:`1 \leq o_{ik} \leq C_k`, where :math:`C_k` is the number of categories for variable *k*) and normalizing to a ratio scale (this is the default ``calculation_type="kaufman"``):
+*Kaufman and Rousseeuw (1990)* suggest replacing ordinal categories with their rank
+:math:`o_{ik}` (:math:`1 \leq o_{ik} \leq C_k`, where :math:`C_k` is the number of categories of variable *k* that occur in the data: in their program DAISY each rank occurs at least once) and rescaling the ranks to the range 0-1 (this is the default ``categorical_ordinal_calculation_type="kaufman"``):
 
 .. math::
 
@@ -83,7 +83,17 @@ The basic implementation of Gower’s distance does not account for ordinal vari
 
 The similarity is then computed as for ratio-scale variables: :math:`s_{ijk} = 1 - |z_{ik} - z_{jk}|`.
 
-*Podani (1999)* extends this with a correction for tied ranks (``calculation_type="podani"``):
+For example, if ``categorical_ordinal_values_order`` gives the order A, B, C, D and only A, B and D occur in the data
+passed to ``fit()``, their ranks are 1, 2 and 3, so A and B are 1/2 apart. ``transform()`` returns these ranks minus 1
+(0, 1 and 2). Numeric data passed to ``calculate_matrix`` or ``Gower.__call__`` are read as these codes, so make them
+with ``transform()`` of the same fitted ``Gower``, not from the declared positions.
+
+The book works on one data set, so it does not say what to do with C in later data. This part is a package extension:
+C has no rank, so it is an unseen value, handled as ``handle_unseen_categorical_ordinal`` says (an error by default). To
+compare records with C, fit on data that contain it. With ``categorical_ordinal_calculation_type="podani"`` every declared
+level keeps its place, so later data may contain C; how it is scored then is the package's choice too.
+
+*Podani (1999)* extends this with a correction for tied ranks (``categorical_ordinal_calculation_type="podani"``):
 
 .. math::
 

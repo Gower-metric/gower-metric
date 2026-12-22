@@ -139,13 +139,36 @@ class TestHandleUnseenCategorical:
 class TestHandleUnseenCategoricalOrdinalSpecific:
     """Ordinal-specific unseen value tests."""
 
-    def test_expected_but_unseen_ordinal_value_works(self) -> None:
-        """Value in ordinal order but not in training data works fine."""
+    def test_declared_level_absent_at_fit_is_unseen(self) -> None:
+        """A level in the order but not in the training data is an unseen value."""
+        X_train = np.array([["medium"], ["high"]], dtype=object)
+        X_test = np.array([["low"]], dtype=object)
+
+        gower = Gower(_config("categorical_ordinal")).fit(X_train)
+        with pytest.raises(ValueError, match="unknown categories"):
+            gower.transform(X_test)
+
+        gower.fit(np.vstack([X_train, X_test]))
+        assert gower.transform(X_test)[0, 0] == 0.0
+
+    def test_level_declared_twice_is_refused(self) -> None:
+        """A repeated level is an error, also when the training data lack it."""
+        cfg = _config(
+            "categorical_ordinal",
+            values_order={0: ["low", "medium", "high", "high"]},
+        )
+        with pytest.raises(ValueError, match="duplicate"):
+            Gower(cfg).fit(np.array([["low"], ["medium"]], dtype=object))
+
+    def test_podani_keeps_a_declared_level_absent_at_fit(self) -> None:
+        """Podani's mode codes every declared level by its position."""
         X_train = np.array([["low"], ["medium"]], dtype=object)
         X_test = np.array([["high"]], dtype=object)
 
-        cfg = _config("categorical_ordinal")
+        cfg = _config(
+            "categorical_ordinal",
+            categorical_ordinal_calculation_type="podani",
+        )
         gower = Gower(cfg).fit(X_train)
-
-        result = gower.transform(X_test)
-        assert result[0, 0] == 2.0
+        assert gower.transform(X_test)[0, 0] == 2.0
+        assert gower.cat_ord_metadata[0]["counts"].tolist() == [1, 1, 0]

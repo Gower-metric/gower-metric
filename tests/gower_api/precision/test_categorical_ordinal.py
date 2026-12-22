@@ -7,6 +7,7 @@ import pytest
 from pydantic import ValidationError
 
 from gower_metric import Config, Gower
+from gower_metric.utils.matrix.distance import calculate_matrix
 from tests.gower_api.precision.base import BaseTest
 
 
@@ -38,6 +39,20 @@ class TestCategoricalOrdinal(BaseTest):
             for j in range(data.shape[0]):
                 dist = gower(data[i], data[j])
                 assert pytest.approx(dist, rel=1e-6) == expected[i, j]
+
+    def test_kaufman_ranks_only_the_levels_that_occur(self) -> None:
+        """Without "C" in the data, "A", "B" and "D" have ranks 1, 2 and 3."""
+        data = np.array([["B", "z"], ["A", "x"], ["D", "y"]], dtype=object)
+        config = Config(
+            feature_types=dict.fromkeys(range(2), "categorical_ordinal"),
+            data_type=self.dtype,
+            categorical_ordinal_values_order={0: list("ABCD"), 1: list("xvyz")},
+        )
+
+        d = calculate_matrix(Gower(config).fit(data), data)
+
+        want = [[0, 0.75, 0.5], [0.75, 0, 0.75], [0.5, 0.75, 0]]
+        np.testing.assert_array_equal(d, want)
 
     def test_categorical_ordinal_podani_uniform_ndarray(self) -> None:
         data = np.array([["low"], ["medium"], ["high"], ["low"]], dtype=object)

@@ -416,17 +416,20 @@ class Gower:
             self._h_numeric = np.empty(0)
 
         self.cat_ord_metadata: dict[int | str, OrdinalMetadata] = {}
+        levels: dict[int | str, Sequence[str]] = {}
         for j in self.categorical_ordinal_indices:
             col = arr[:, j]
             if self.categorical_ordinal_values_order is None:
                 msg = "Categorical ordinal values order is missing"
                 raise ValueError(msg)
             counts_map, _ = get_cardinalities_mapping(col)
+            levels[j] = self.categorical_ordinal_values_order[j]
+            twice = len(set(levels[j])) < len(levels[j])  # the encoder refuses these
+            if self.categorical_ordinal_calculation_type == "kaufman" and not twice:
+                # each rank occurs at least once (Kaufman & Rousseeuw, 1990)
+                levels[j] = [v for v in levels[j] if v in counts_map] or levels[j]
             counts_arr = np.asarray(
-                [
-                    counts_map.get(v, 0)
-                    for v in self.categorical_ordinal_values_order[j]
-                ],
+                [counts_map.get(v, 0) for v in levels[j]],
                 dtype=float,
             )
 
@@ -461,7 +464,7 @@ class Gower:
         self.ordinal_metadata = fit_ordinal_features(
             arr,
             self.categorical_ordinal_indices,
-            self.categorical_ordinal_values_order,
+            levels,
             self.data_type,
             handle_unseen=self.handle_unseen_categorical_ordinal,
         )

@@ -51,7 +51,7 @@ class TestOrdinalConsistency:
 
         Order is defined in config: ['low', 'medium', 'high'].
         Fit on ['low', 'medium'].
-        Transform on ['high'] -> should work (2.0).
+        Transform on ['high'] -> should be NaN (declared, but absent at fit).
         Transform on ['extra'] -> should be NaN (unseen/invalid).
         """
         X_train = pd.DataFrame({"ord": ["low", "medium"]})
@@ -71,11 +71,10 @@ class TestOrdinalConsistency:
 
         np.testing.assert_array_equal(res_train, [0.0, 1.0])
 
-        # high->2, extra->NaN
         t_test = gower.transform(X_test)
         res_test = t_test["ord"].to_numpy()  # type: ignore[call-overload]
 
-        np.testing.assert_array_equal(res_test, [2.0, np.nan])
+        np.testing.assert_array_equal(res_test, [np.nan, np.nan])
 
 
 class TestBinaryTooManyValues:

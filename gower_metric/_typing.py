@@ -46,7 +46,7 @@ class BinaryMetadata(TypedDict):
 
 
 class OrdinalMetadata(TypedDict):
-    """What ``fit`` learns about one ordinal column: the count of each level."""
+    """What ``fit`` learns about one ordinal column: the count of each coded level."""
 
     counts: FloatArray
 
