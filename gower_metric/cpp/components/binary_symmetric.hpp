@@ -3,14 +3,17 @@
 
 #pragma once
 
+/// Two records and the binary symmetric feature to compare.
 template <typename T>
 struct BinarySymmetricParams {
   const T* x;
   const T* y;
   int i;
+  /// One of the two codes; which one does not change the result.
   T positive;
 };
 
+/// 0 if the two records agree, 1 if they differ.
 template <typename T>
 auto compute_binary_symmetric_diff(const BinarySymmetricParams<T>& params)
     -> T {

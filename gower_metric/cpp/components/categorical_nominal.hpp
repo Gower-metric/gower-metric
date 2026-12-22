@@ -3,6 +3,7 @@
 
 #pragma once
 
+/// Two records and the nominal feature to compare.
 template <typename T>
 struct CategoricalNominalParams {
   const T* x;
@@ -10,6 +11,7 @@ struct CategoricalNominalParams {
   int i;
 };
 
+/// 0 if the two records share the category, 1 if they do not.
 template <typename T>
 auto compute_categorical_nominal_diff(const CategoricalNominalParams<T>& params)
     -> T {

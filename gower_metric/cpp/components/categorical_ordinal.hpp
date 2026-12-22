@@ -8,18 +8,26 @@
 #include "../utils/arith.hpp"
 #include "../utils/enums.hpp"
 
+/// Two records, the ordinal feature to compare and its fitted ranks.
 template <typename T>
 struct CategoricalOrdinalParams {
   const T* x;
   const T* y;
   int i;
+  /// Records counted below each level at fit, levels + 1 entries.
   const double* cum;
+  /// Number of declared levels.
   std::size_t levels;
+  /// KAUFMAN: steps from the lowest to the highest observed level.
   T denom;
+  /// PODANI: 1 + the records strictly between those two levels.
   double podani_denom;
   CategoricalOrdinalCalculationTypes mode;
 };
 
+/// Difference of two levels, from 0 to 1.
+/// KAUFMAN compares the declared positions of the levels, PODANI the ranks of
+/// the records, corrected for ties.
 template <typename T>
 auto compute_categorical_ordinal_diff(const CategoricalOrdinalParams<T>& params)
     -> T {

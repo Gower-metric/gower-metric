@@ -14,19 +14,25 @@
 #include "../engine.hpp"
 #include "blocked.hpp"
 
+/// Rows x columns x features from which a matrix uses several threads.
 constexpr double GOWER_MATRIX_PARALLEL_WORK = 1U << 19;
 
 namespace gower_detail {
 
+/// True once this process has started OpenMP threads.
 inline std::atomic<bool> team_started{false};
+/// True where OpenMP must not start: it can hang in a child process forked
+/// after the parent has used it.
 inline std::atomic<bool> forked_child{false};
 
+/// Whether OpenMP threads may start here. If not, one thread does the work.
 inline auto may_start_team() -> bool {
   if (forked_child) return false;
   team_started = true;
   return true;
 }
 
+/// True when a record misses a value the model reads.
 template <typename T>
 inline auto row_has_missing(const CppConfig<T>& cfg, const T* row) -> bool {
   for (int f = 0; f < cfg.n_features; ++f) {
@@ -35,6 +41,7 @@ inline auto row_has_missing(const CppConfig<T>& cfg, const T* row) -> bool {
   return false;
 }
 
+/// Throws on a missing value when missing_strategy is "raise_error".
 template <typename T>
 inline void raise_if_missing(const CppConfig<T>& cfg, const T* data,
                              const std::size_t count) {
@@ -49,6 +56,7 @@ inline void raise_if_missing(const CppConfig<T>& cfg, const T* data,
   }
 }
 
+/// Writes NaN for each record that cannot be compared even with itself.
 template <typename Layout, typename T, typename TOut>
 inline void mark_undefined_diagonal(const CppConfig<T>& cfg, const T* data,
                                     TOut* out, const std::size_t n_rows) {
@@ -67,6 +75,7 @@ inline void mark_undefined_diagonal(const CppConfig<T>& cfg, const T* data,
   }
 }
 
+/// One computed tile: rows from i0 against len columns from j0.
 template <typename T>
 struct TileView {
   const T* data;
@@ -75,9 +84,11 @@ struct TileView {
   std::size_t rows;
   std::size_t j0;
   std::size_t len;
+  /// True when the tile touches the diagonal, so part of it is not used.
   bool diagonal;
 };
 
+/// Writes the upper triangle and its mirror image into an n x n matrix.
 struct SquareLayout {
   template <typename T, typename TOut>
   static void scatter(const TileView<T>& tile, TOut* out, const std::size_t n) {
@@ -132,6 +143,7 @@ struct SquareLayout {
 
 }  // namespace gower_detail
 
+/// Computes each pair of records once; Layout decides where it is written.
 template <typename Layout, typename T, typename TOut = T>
 void compute_gower_upper(const CppConfig<T>& cfg, const T* data, TOut* out,
                          const std::size_t n_rows, bool similarity) {
@@ -217,6 +229,7 @@ void compute_gower_upper(const CppConfig<T>& cfg, const T* data, TOut* out,
   }
 }
 
+/// Fills an n_rows x n_rows matrix with distances, or similarities (1 - d).
 template <typename T, typename TOut = T>
 void compute_gower_matrix(const CppConfig<T>& cfg, const T* data, TOut* out,
                           const std::size_t n_rows, bool similarity) {
@@ -224,6 +237,7 @@ void compute_gower_matrix(const CppConfig<T>& cfg, const T* data, TOut* out,
                                                   similarity);
 }
 
+/// Fills an n_x x n_y matrix: every record of x against every record of y.
 template <typename T, typename TOut = T>
 void compute_gower_matrix_xy(const CppConfig<T>& cfg, const T* x_data,
                              const std::size_t n_x, const T* y_data,

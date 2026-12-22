@@ -15,14 +15,18 @@
 #include "../utils/enums.hpp"
 #include "../utils/half_float.hpp"
 
+/// Records counted at fit on each declared level, by feature index.
 using OrdinalCounts = std::map<int, std::vector<double>>;
+/// Codes known at fit, by feature index.
 using CategoryValues = std::map<int, std::vector<double>>;
 
+/// Read-only view of a NumPy vector with one entry per feature.
 template <typename T>
 using ConfigVector =
     nanobind::ndarray<const T, nanobind::ndim<1>, nanobind::c_contig,
                       nanobind::device::cpu>;
 
+/// The fitted model as Python hands it over, before CppConfig copies it.
 template <typename T>
 struct CppConfigData {
   std::vector<std::string> feature_types;
@@ -48,24 +52,38 @@ struct CppConfigData {
   CategoryValues category_values;
 };
 
+/// What fit knows about the ranks of one ordinal feature.
 template <typename T>
 struct OrdinalRankMeta {
+  /// Records counted below each level, levels + 1 entries.
   std::vector<double> cum;
+  /// Number of declared levels.
   std::size_t levels = 0;
+  /// True when at least two levels were observed.
   bool varies = false;
+  /// Steps from the lowest to the highest observed level.
   T denom = 0;
+  /// 1 + the records strictly between those two levels.
   double podani_denom = 1;
 };
 
+/// The codes a categorical or binary feature may hold.
 template <typename T>
 struct FeatureDomain {
+  /// Known codes, sorted.
   std::vector<T> values;
+  /// True when the codes are 0, 1, 2, ..., so no search is needed.
   bool positions = true;
+  /// What to do with any other code.
   UnseenStrategy strategy = UnseenStrategy::ERROR;
+  /// Binary features: the code that means present.
   T positive = 1;
+  /// Binary features: how many new codes still fit; -1 means no limit.
   std::size_t room = -1;
 };
 
+/// The fitted model the kernel reads.
+/// configure_arguments() fills it once, then any number of threads may compute.
 template <typename T>
 struct CppConfig {
   std::vector<FeatureTypes> feature_types;
@@ -83,7 +101,10 @@ struct CppConfig {
   std::vector<int> binary_asymmetric_group;
 
   int n_features = 0;
+  /// Features in step one of the conditional distance: not excluded and with a
+  /// weight above 0.
   int p_cat = 0;
+  /// True when every weight is 1.
   bool uniform_weights = false;
   MissingStrategy missing_strategy = MissingStrategy::IGNORE;
   OutOfRangeStrategy out_of_range = OutOfRangeStrategy::CLIP;
@@ -97,16 +118,23 @@ struct CppConfig {
   UnseenStrategy handle_unseen_categorical_ordinal = UnseenStrategy::ERROR;
   std::vector<OrdinalRankMeta<T>> ordinal_meta;
   std::vector<FeatureDomain<T>> domains;
+  /// Features whose codes are checked against their domain.
   std::vector<int> checked_features;
 
   // 1 for a column removed at fit
   std::vector<unsigned char> excluded;
 
+  /// Held exclusively while configuring and shared while computing.
   mutable std::shared_mutex configuring;
 
+  /// Checks and copies a fitted model. Arrays of the wrong length are refused
+  /// and change nothing; a later failure leaves the config empty.
   void configure_arguments(const CppConfigData<T>& data);
+  /// The copying part of configure_arguments(), which holds the lock.
   void configure_locked(const CppConfigData<T>& data);
 
+  /// Gower distance of two records, NaN when there is nothing to compare; with
+  /// conditional distances, when a step it needs has nothing to compare.
   auto calculate_distance(const T* x, const T* y) const -> T;
 };
 
