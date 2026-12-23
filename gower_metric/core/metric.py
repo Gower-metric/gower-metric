@@ -438,6 +438,7 @@ class Gower:
         self.weights = get_weights(
             n_features=self.n_feats,
             config=self.feature_weights,
+            col_names=col_names,
         )
 
         self.binary_symmetric_metadata = fit_binary_features(

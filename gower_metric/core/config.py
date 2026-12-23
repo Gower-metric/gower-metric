@@ -27,7 +27,7 @@ FeatureType = Literal[
 ]
 UnseenStrategy = Literal["warning", "error", "missing"]
 OutOfRangeStrategy = Literal["clip", "warning", "error"]
-WeightsType = Literal["uniform"] | Mapping[int, float]
+WeightsType = Literal["uniform"] | Mapping[Any, float]
 FeatureTypes = Mapping[Any, str]
 OrdinalValueOrders = Mapping[Any, Sequence[str]]
 BinaryValueOrders = Mapping[Any, Sequence[object]]
@@ -39,10 +39,10 @@ class Config(BaseModel, extra="forbid"):
     Args:
         feature_types (dict[int | str, str]): Mapping of column indices (or DataFrame column names) to
             specific type.
-        feature_weights (dict[int, float] | str | None): Optional mapping of column indices to a float weight.
+        feature_weights (dict[int | str, float] | str | None): Optional mapping of column indices
+            (or DataFrame column names) to a float weight.
             If None or "uniform", all features will have equal weight of 1. Otherwise,
-            the weights must be a dictionary mapping feature indices to weights, i.e.
-            {0: 1.0, 1: 2.0}.
+            the weights must be a dictionary, i.e. {0: 1.0, 1: 2.0} or {"age": 2.0}.
         data_type (type[np.floating] | None): Optional data type required for __call__, transformation and matrix method.
             If omitted, np.float32 will be used.
         scale_method (str): Optional scaling method for numeric features. Can be 'range' or 'iqr'.
@@ -264,21 +264,25 @@ class Config(BaseModel, extra="forbid"):
         cls,
         v: "WeightsType | None",
     ) -> "WeightsType | None":
-        """Reject negative feature weights.
+        """Reject negative feature weights and keys that are no column.
 
         Args:
             v (WeightsType | None): The weights to check.
 
         Returns:
-            v (WeightsType | None): The validated weights.
+            v (WeightsType | None): The validated weights, numpy keys made int or str.
 
         Raises:
-            ValueError: If any weight is negative or not finite.
+            ValueError: If a key is not a str or an integer, or any weight is
+                negative or not finite.
 
         """
         if not isinstance(v, Mapping):
             return v
 
+        # the keys follow the rules for the keys of feature_types
+        check = Config.check_feature_types
+        v = {c: w for k, w in v.items() for c in check({k: "numeric"})}
         bad = {k: w for k, w in v.items() if not math.isfinite(w) or w < 0}
         if bad:
             msg = (

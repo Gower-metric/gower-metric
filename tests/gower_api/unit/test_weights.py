@@ -6,6 +6,7 @@
 from typing import Literal
 
 import numpy as np
+import pandas as pd
 import pytest
 
 from gower_metric import Config, Gower
@@ -25,7 +26,7 @@ def test_weights_uniform_string_returns_ones() -> None:
 
 
 def test_weights_dict_applies_values() -> None:
-    w = get_weights(4, config={0: 2.0, 2: 0.5})
+    w = get_weights(4, config={0: 2.0, 2.0: 0.5})
     assert w[0] == 2.0
     assert w[1] == 1.0
     assert w[2] == 0.5
@@ -40,6 +41,43 @@ def test_weights_invalid_config_raises() -> None:
 def test_weights_index_out_of_bounds_raises() -> None:
     with pytest.raises(ValueError, match=r"out of bounds for 3 features"):
         get_weights(3, config={5: 2.0})
+
+
+def test_a_text_key_is_a_column_name() -> None:
+    """A weight goes to the column its key names, also when the name is a number."""
+    data = pd.DataFrame({"1": [0, 1], "0": [0, 2], "b": [0, 3]})
+    config = Config(
+        feature_types=dict.fromkeys(data, "numeric"),
+        feature_weights={"0": 3.0, "b": 2.0},
+    )
+    gower = Gower(config).fit(data)
+    np.testing.assert_array_equal(gower.weights, [1, 3, 2])
+    gower.fit(data[["b", "1", "0"]])
+    np.testing.assert_array_equal(gower.weights, [2, 1, 3])
+
+
+def test_a_text_key_finds_a_column_named_by_a_number() -> None:
+    """Weights read from JSON have text keys, an array or a plain table has numbers."""
+    np.testing.assert_array_equal(get_weights(2, {"0": 3.0}), [3, 1])
+    np.testing.assert_array_equal(get_weights(2, {"0": 3.0}, [1, 0]), [1, 3])
+
+
+@pytest.mark.parametrize(
+    ("weights", "names", "message"),
+    [
+        ({"a": 1.0}, ["1", "0"], "'a' is the name of 0 columns"),
+        ({"0": 1.0}, ["0", 0], "'0' is the name of 2 columns"),
+        ({"0": 1.0, 1: 2.0}, ["1", "0"], "column 1 two weights"),
+        ({None: 1.0}, None, "Invalid key None"),
+    ],
+)
+def test_weights_key_without_a_column_of_its_own_raises(
+    weights: dict[object, float],
+    names: list[object] | None,
+    message: str,
+) -> None:
+    with pytest.raises(ValueError, match=message):
+        get_weights(2, config=weights, col_names=names)
 
 
 @pytest.mark.parametrize("target", ["Config", "Gower"])
