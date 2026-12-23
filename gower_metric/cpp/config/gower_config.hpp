@@ -112,10 +112,6 @@ struct CppConfig {
       CategoricalOrdinalCalculationTypes::KAUFMAN;
   bool conditional_distances = false;
   int conditional_distances_threshold_coeff = 1;
-  UnseenStrategy handle_unseen_binary_asymmetric = UnseenStrategy::ERROR;
-  UnseenStrategy handle_unseen_binary_symmetric = UnseenStrategy::ERROR;
-  UnseenStrategy handle_unseen_categorical_nominal = UnseenStrategy::ERROR;
-  UnseenStrategy handle_unseen_categorical_ordinal = UnseenStrategy::ERROR;
   std::vector<OrdinalRankMeta<T>> ordinal_meta;
   std::vector<FeatureDomain<T>> domains;
   /// Features whose codes are checked against their domain.

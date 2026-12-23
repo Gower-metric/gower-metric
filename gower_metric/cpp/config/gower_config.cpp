@@ -143,13 +143,13 @@ void CppConfig<T>::configure_locked(const CppConfigData<T>& data) {
   conditional_distances = data.conditional_distances;
   conditional_distances_threshold_coeff =
       data.conditional_distances_threshold_coeff;
-  handle_unseen_binary_asymmetric =
+  const auto handle_unseen_binary_asymmetric =
       string_to_handle_unseen(data.handle_unseen_binary_asymmetric);
-  handle_unseen_binary_symmetric =
+  const auto handle_unseen_binary_symmetric =
       string_to_handle_unseen(data.handle_unseen_binary_symmetric);
-  handle_unseen_categorical_nominal =
+  const auto handle_unseen_categorical_nominal =
       string_to_handle_unseen(data.handle_unseen_categorical_nominal);
-  handle_unseen_categorical_ordinal =
+  const auto handle_unseen_categorical_ordinal =
       string_to_handle_unseen(data.handle_unseen_categorical_ordinal);
 
   ordinal_meta.assign(n, OrdinalRankMeta<T>{});
