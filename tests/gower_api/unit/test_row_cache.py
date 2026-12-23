@@ -3,7 +3,10 @@
 
 """Behaviour tests for the per-record encode cache used by ``Gower.__call__``."""
 
+import multiprocessing
+import os
 import pickle
+import signal
 import warnings
 from collections.abc import Callable
 from typing import Any
@@ -42,6 +45,19 @@ def _object_array(values: list[object]) -> npt.NDArray[np.object_]:
 
 def _fitted(data: npt.NDArray[np.generic]) -> Gower:
     return Gower(Config(feature_types=FEATURE_TYPES)).fit(data)
+
+
+def _call_in_forked_child() -> None:
+    data = _data()
+    gower = Gower(Config(feature_types=FEATURE_TYPES)).fit(data)
+    for model in (gower, pickle.loads(pickle.dumps(gower))):  # noqa: S301
+        with model._row_cache._lock:  # stands for a thread in the middle of a call
+            pid = os.fork()
+            if pid == 0:
+                signal.alarm(20)  # ends a child that hangs
+                model(data[0], data[1])
+                os._exit(0)
+        assert os.waitpid(pid, 0)[1] == 0
 
 
 class TestCacheIsInvisible:
@@ -189,6 +205,16 @@ class TestCacheLifecycle:
         assert len(gower._row_cache) == 0
         gower(data[0], data[1])
         assert len(gower._row_cache) == 2
+
+    @pytest.mark.skipif(not hasattr(os, "fork"), reason="needs os.fork")
+    def test_a_forked_child_does_not_wait_for_a_lost_thread(self) -> None:
+        """A lock that a thread held during the fork is free in the child."""
+        process = multiprocessing.get_context("spawn").Process(
+            target=_call_in_forked_child,
+        )
+        process.start()
+        process.join()
+        assert process.exitcode == 0
 
     def test_refit_clears_cache(self) -> None:
         data = _data()

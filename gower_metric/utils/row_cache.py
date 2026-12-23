@@ -1,7 +1,9 @@
 # Copyright (c) 2025 - 2026 the gower-metric developers
 # SPDX-License-Identifier: MIT
 
+import os
 import threading
+import weakref
 from collections import OrderedDict
 from typing import cast
 
@@ -65,6 +67,7 @@ class RowEncodeCache:
         self.maxsize: int = maxsize
         self._entries: OrderedDict[RecordKey, FloatArray] = OrderedDict()
         self._lock = threading.Lock()
+        _caches.add(self)
 
     def __len__(self) -> int:
         """Return the number of memorized records.
@@ -94,6 +97,7 @@ class RowEncodeCache:
         self.maxsize = int(cast("int", state["maxsize"]))
         self._entries = OrderedDict()
         self._lock = threading.Lock()
+        _caches.add(self)
 
     def encode_pair(
         self,
@@ -169,3 +173,16 @@ class RowEncodeCache:
         width = max(row.size, MAXSIZE_WIDTH)
         while len(self._entries) * width > self.maxsize * MAXSIZE_WIDTH:
             self._entries.popitem(last=False)
+
+
+_caches: weakref.WeakSet[RowEncodeCache] = weakref.WeakSet()
+
+
+def _renew_locks() -> None:
+    """Renew the locks in a forked child: a thread that held one is gone there."""
+    for cache in _caches:
+        cache._lock = threading.Lock()
+
+
+if hasattr(os, "register_at_fork"):  # not on Windows
+    os.register_at_fork(after_in_child=_renew_locks)
