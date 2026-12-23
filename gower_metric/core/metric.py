@@ -399,14 +399,22 @@ class Gower:
         elif self.discretization == knn.NAME:
             self._h_ratio = np.array(
                 [
-                    knn.bandwidth(as_floats(arr[:, j]), k=self.k_neighbors)
+                    knn.bandwidth(
+                        as_floats(arr[:, j]),
+                        k=self.k_neighbors,
+                        dtype=self.data_type,
+                    )
                     for j in self.ratio_scale_indices
                 ],
                 dtype=float,
             )
             self._h_numeric = np.array(
                 [
-                    knn.bandwidth(as_floats(arr[:, j]), k=self.k_neighbors)
+                    knn.bandwidth(
+                        as_floats(arr[:, j]),
+                        k=self.k_neighbors,
+                        dtype=self.data_type,
+                    )
                     for j in self.numeric_indices
                 ],
                 dtype=float,
