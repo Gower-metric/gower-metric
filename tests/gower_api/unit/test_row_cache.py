@@ -169,6 +169,17 @@ class TestFastPathsStayEquivalent:
         np.testing.assert_array_equal(pairs, calculate_matrix(gower, frame))
         assert len(gower._row_cache) > 0
 
+    @pytest.mark.parametrize("read", [list, tuple])
+    def test_a_label_in_a_list_may_be_a_tuple(self, read: Callable[..., Any]) -> None:
+        """A record given as a list works like the same object array."""
+        rows: list[object] = [[("a", "b"), 1.0], [("a", "b", "c"), 3.0]]
+        table = _object_array(rows)
+        types = {0: "categorical_nominal", 1: "numeric"}
+        gower = Gower(Config(feature_types=types)).fit(table)
+
+        assert gower(read(rows[0]), read(rows[1])) == gower(table[0], table[1]) == 1.0
+        assert gower(read(rows[0]), table[0]) == 0.0
+
 
 class TestCacheLifecycle:
     def test_cache_populates(self) -> None:

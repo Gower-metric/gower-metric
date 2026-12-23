@@ -28,7 +28,10 @@ def as_array(
             return X.to_numpy(dtype=dtype or float)
         if dtype in (None, arr.dtype):
             return arr
-    return np.asarray(X, dtype=dtype)
+    try:
+        return np.asarray(X, dtype=dtype)
+    except ValueError:  # a label may be a tuple
+        return np.asarray(X, dtype=object)
 
 
 def to_array(
