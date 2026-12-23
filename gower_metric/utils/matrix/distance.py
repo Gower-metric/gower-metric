@@ -19,6 +19,7 @@ from gower_metric._typing import (
     MatrixType,
     NativeKernel,
 )
+from gower_metric.core.exceptions import SharedMemoryError
 from gower_metric.utils.cpp_middleware.config_builder import (
     CLASSES_BY_ITEMSIZE,
     build_cpp_config,
@@ -80,12 +81,14 @@ def _as_native_matrix(model: "Gower", X: DataFrameOrArray) -> FloatArray:
 def _validate_out(
     out: FloatArray,
     shape: tuple[int, ...],
+    *tables: DataFrameOrArray | None,
 ) -> FloatArray:
     """Validate a user-supplied output buffer for zero-copy native writes.
 
     Args:
         out (FloatArray): user-supplied output buffer.
         shape (tuple[int, ...]): expected shape ``(rows, cols)``.
+        *tables (DataFrameOrArray | None): the caller's ``X`` and ``Y``.
 
     Returns:
         FloatArray: the validated ``out`` (unchanged).
@@ -93,6 +96,7 @@ def _validate_out(
     Raises:
         TypeError: If ``out`` is not a NumPy array.
         ValueError: If shape, dtype, contiguity, or writability is wrong.
+        SharedMemoryError: If ``out`` shares memory with ``X`` or ``Y``.
 
     """
     if not isinstance(out, np.ndarray):
@@ -110,6 +114,9 @@ def _validate_out(
     if not out.flags["WRITEABLE"]:
         msg = "out must be writable"
         raise ValueError(msg)
+    if any(t is not None and np.shares_memory(out, as_array(t)) for t in tables):
+        msg = "out shares memory with X or Y, pass a separate buffer"
+        raise SharedMemoryError(msg)
     return out
 
 
@@ -164,7 +171,8 @@ def calculate_matrix(
         out (FloatArray | None): optional preallocated output buffer, written
             zero-copy. Its dtype may be any width the native kernel writes and
             need not match the model's ``data_type``; when given, it overrides
-            the ``data_type`` argument. Default None.
+            the ``data_type`` argument. It must not share memory with ``X`` or
+            ``Y``. Default None.
         Y (DataFrameOrArray | None): optional second set; when given,
             returns the cross matrix X-vs-Y of shape (len(X), len(Y)). Default None.
 
@@ -196,6 +204,7 @@ def calculate_matrix(
 
     Raises:
         ValueError: If ``X`` is a scipy sparse matrix or ``matrix_type`` is unknown.
+        SharedMemoryError: If ``out`` shares memory with ``X`` or ``Y``.
 
     """
     sparse = sys.modules.get("scipy.sparse")
@@ -238,7 +247,11 @@ def calculate_matrix(
     if target not in _OUT_DTYPES:
         target = np.dtype(gower.data_type)
 
-    result = np.empty(shape, dtype=target) if out is None else _validate_out(out, shape)
+    result = (
+        np.empty(shape, dtype=target)
+        if out is None
+        else _validate_out(out, shape, X, Y)
+    )
 
     if gower.cpp_config is None:
         gower.cpp_config = build_cpp_config(gower)

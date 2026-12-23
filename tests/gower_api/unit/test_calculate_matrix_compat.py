@@ -11,8 +11,9 @@ import numpy as np
 import numpy.typing as npt
 import pytest
 import scipy.sparse as sp
+from numpy.testing import assert_array_equal
 
-from gower_metric import Config, Gower
+from gower_metric import Config, Gower, SharedMemoryError
 from gower_metric._typing import MatrixType
 from gower_metric.utils.matrix.distance import calculate_matrix, temporary_skip_oor
 from gower_metric.utils.similarity import calculate_similarity
@@ -204,6 +205,22 @@ class TestOutBufferValidation:
 
         with pytest.raises(ValueError, match=r"out must be writable"):
             calculate_matrix(gower, _data(), out=buffer)
+
+    def test_memory_of_the_data_is_rejected(self) -> None:
+        """Writing the matrix over the rows it is computed from would spoil it."""
+        assert issubclass(SharedMemoryError, ValueError)
+        memory = np.arange(18.0)  # the model computes on a float32 copy of it
+        X, Y = memory[:9].reshape(3, 3), memory[9:].reshape(3, 3)
+        gower = Gower(Config(feature_types=dict.fromkeys(range(3), "numeric"))).fit(X)
+        expected = calculate_matrix(gower, X)
+
+        shifted, narrow = memory[5:14], memory.view(np.float32)[:9]
+        for Z, out in ((None, X), (Y, X), (Y, Y), (None, shifted), (None, narrow)):
+            with pytest.raises(SharedMemoryError, match=r"out shares memory with"):
+                calculate_matrix(gower, X, Y=Z, out=out.reshape(3, 3))
+
+        assert_array_equal(memory, np.arange(18))
+        assert_array_equal(calculate_matrix(gower, X, out=Y), expected)
 
 
 class TestNativeConfigLifecycle:
