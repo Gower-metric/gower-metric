@@ -32,16 +32,6 @@ struct nanobind::detail::type_caster<float16> {
   // NOLINTNEXTLINE(modernize-use-trailing-return-type)
   NB_TYPE_CASTER(float16, const_name("float"))
 
-  auto from_python(const handle src, const uint32_t flags,
-                   cleanup_list* cleanup) noexcept -> bool {
-    make_caster<double> caster;
-    if (!caster.from_python(src, flags, cleanup)) {
-      return false;
-    }
-    value = static_cast<float16>(caster.value);
-    return true;
-  }
-
   static auto from_cpp(const float16 src, const rv_policy policy,
                        cleanup_list* cleanup) noexcept -> handle {
     return make_caster<double>::from_cpp(src, policy, cleanup);
