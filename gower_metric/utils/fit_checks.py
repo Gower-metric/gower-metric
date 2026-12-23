@@ -75,7 +75,7 @@ def check_precision(model: "Gower", col_names: Sequence[object] | None) -> None:
                 f"Column {name!r}: {precision} stores its values {loss}. "
                 "Use a wider data_type."
             )
-            warnings.warn(msg, UserWarning, stacklevel=3)
+            warnings.warn(msg, UserWarning, stacklevel=4)
 
 
 def _comparable(name: Any) -> Any:
@@ -199,7 +199,7 @@ def report_constant_features(
             + ". They are left out of every comparison, so the result is what "
             "you get without the column."
         )
-        warnings.warn(msg, UserWarning, stacklevel=3)
+        warnings.warn(msg, UserWarning, stacklevel=4)
     constant = [name for j, name in named if j not in empty]
     if not constant:
         return
@@ -211,4 +211,4 @@ def report_constant_features(
         "dropped from both the numerator and the denominator, so the "
         "result is what you get without the column."
     )
-    warnings.warn(msg, UserWarning, stacklevel=3)
+    warnings.warn(msg, UserWarning, stacklevel=4)

@@ -75,6 +75,14 @@ if TYPE_CHECKING:
 _NUMERIC_DTYPE_KINDS = "iufcm"
 """Dtype kind codes that ``np.issubdtype(dtype, np.number)`` accepts."""
 
+_KEYED_BY_COLUMN = {
+    "feature_types": "",
+    "categorical_ordinal_values_order": " specified for categorical ordinal values",
+    "binary_asymmetric_value_order": " specified for binary asymmetric values",
+    "binary_symmetric_value_order": " specified for binary symmetric values",
+}
+"""Settings whose keys are column names or positions, with their part in an error."""
+
 
 class Gower:
     """Compute Gower distance for mixed data types."""
@@ -177,6 +185,8 @@ class Gower:
         self.skip_oor: bool = config.skip_out_of_range_validation
 
         self._is_fitted: bool = False
+        self._names: dict[object, str] = {}
+        self._placed: dict[str, dict[object, object] | None] = {}
         self._row_cache = RowEncodeCache()
         self.cpp_config: CppConfig | CppConfigF | CppConfigH | None = None
         self.binary_symmetric_metadata: dict[int, BinaryMetadata] = {}
@@ -208,7 +218,7 @@ class Gower:
         """
         state = self.__dict__.copy()
         state["cpp_config"] = None
-        names = self.fitted_columns
+        names = state["fitted_columns"]
         if names is not None:  # plain names, which every pandas can read
             plain = [*map(plain_name, names.tolist())]
             names = pd.Index(plain, dtype=object, tupleize_cols=False)
@@ -225,9 +235,11 @@ class Gower:
         self.__dict__.update(state)
         self.__dict__.setdefault("cpp_config", None)
         self.__dict__.setdefault("fitted_columns", None)
+        self.__dict__.setdefault("_names", {})
+        self.__dict__.setdefault("_placed", {})
         self.__dict__.setdefault("_row_cache", RowEncodeCache())
 
-    def fit(self, X: DataFrameOrArray) -> "Self":  # noqa: PLR0912, PLR0915
+    def fit(self, X: DataFrameOrArray) -> "Self":
         """Fit the Gower model by computing numeric feature ranges.
 
         Args:
@@ -271,40 +283,60 @@ class Gower:
             msg = "Sparse matrices are currently not supported as direct input. Please convert to dense."
             raise ValueError(msg)
 
-        self._is_fitted = False  # a refit that fails below leaves no stale model
-        self.cpp_config = None
+        # fit a copy, so that an error leaves the settings of this model as they were
+        # (object.__setattr__, since a subclass may have its own)
+        new = object.__new__(type(self))
+        unfitted = {"_is_fitted": False, "cpp_config": None}
+        object.__setattr__(new, "__dict__", {**self.__dict__, **unfitted})
+        try:
+            Gower._fit(new, X)
+        except BaseException:  # and no stale model
+            object.__setattr__(self, "__dict__", {**self.__dict__, **unfitted})
+            raise
+        object.__setattr__(self, "__dict__", new.__dict__)
+        return self
 
+    def _fit(self, X: DataFrameOrArray) -> None:  # noqa: PLR0912, PLR0915
+        """Do the work of ``fit`` on this instance itself."""
         col_names: Sequence[object] | None = None
         if isinstance(X, pd.DataFrame):
             cols = col_names = list(X.columns)
 
-            ft: dict[int | str, str] = {}
-            for k, t in self.feature_types.items():
-                if isinstance(k, str):
-                    if k not in cols:
-                        msg = f"Column name '{k}' not found in DataFrame."
-                        raise ValueError(msg)
-                    ft[cols.index(k)] = t
-                else:
-                    ft[k] = t
-            self.feature_types = ft
-
-            for name, order_name in [
-                ("categorical_ordinal_values_order", "categorical ordinal"),
-                ("binary_asymmetric_value_order", "binary asymmetric"),
-                ("binary_symmetric_value_order", "binary symmetric"),
-            ]:
-                order_dict = getattr(self, name)
-                if order_dict:
-                    order_dict = dict(order_dict)
-                    setattr(self, name, order_dict)
-                    for k in list(order_dict.keys()):
-                        if isinstance(k, str):
-                            if k not in cols:  # pragma: no cover
-                                msg = f"Column name '{k}' specified for {order_name} values not found in DataFrame."
-                                raise ValueError(msg)
-                            values = order_dict.pop(k)
-                            order_dict[cols.index(k)] = values
+            last, types = self._placed, self.feature_types
+            kept = types is last.get("feature_types")
+            names: dict[object, str] = {}
+            placed: dict[str, dict[object, object] | None] = {}
+            for setting, purpose in _KEYED_BY_COLUMN.items():
+                given = getattr(self, setting)
+                same = kept or given is last.get(setting)
+                keyed: dict[object, object] = {}
+                items = [*(given or {}).items()]
+                if purpose:  # in an order a name wins over a position, so it comes last
+                    items.sort(key=lambda item: isinstance(item[0], str))
+                for key, value in items:
+                    k = key
+                    if same or key not in types:
+                        # a position the last fit gave a name still means that column
+                        k = self._names.get(("feature_types", key), key)
+                        k = self._names.get((setting, key), k)
+                    if isinstance(k, str):
+                        if k not in cols:
+                            if purpose and k != key:
+                                continue  # an old order whose column is gone
+                            msg = f"Column name '{k}'{purpose} not found in DataFrame."
+                            raise ValueError(msg)
+                        i = cols.index(k)
+                        names[setting, i], keyed[i] = k, value
+                    else:
+                        keyed[k] = value
+                placed[setting] = keyed if given else given
+            self._names, self._placed = names, placed
+            for setting, value in placed.items():
+                setattr(self, setting, value)
+        else:
+            if self.feature_types is not self._placed.get("feature_types"):
+                self._names = {}
+            self._placed = {s: getattr(self, s) for s in _KEYED_BY_COLUMN}
 
         self.numeric_indices = [
             i
@@ -434,14 +466,15 @@ class Gower:
             self._h_numeric = np.empty(0)
 
         self.cat_ord_metadata: dict[int | str, OrdinalMetadata] = {}
+        orders = self.categorical_ordinal_values_order or {}
         levels: dict[int | str, Sequence[str]] = {}
         for j in self.categorical_ordinal_indices:
             col = arr[:, j]
-            if self.categorical_ordinal_values_order is None:
+            if j not in orders:
                 msg = "Categorical ordinal values order is missing"
                 raise ValueError(msg)
             counts_map, _ = get_cardinalities_mapping(col)
-            levels[j] = self.categorical_ordinal_values_order[j]
+            levels[j] = orders[j]
             twice = len(set(levels[j])) < len(levels[j])  # the encoder refuses these
             if self.categorical_ordinal_calculation_type == "kaufman" and not twice:
                 # each rank occurs at least once (Kaufman & Rousseeuw, 1990)
@@ -498,7 +531,6 @@ class Gower:
         self._row_cache = RowEncodeCache(self._row_cache.maxsize)
 
         self._is_fitted = True
-        return self
 
     def transform(self, X: DataFrameOrArray) -> pd.DataFrame | FloatArray:
         """Transform the input DataFrame or ndarray to contain only floats.

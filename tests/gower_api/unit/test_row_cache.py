@@ -252,7 +252,10 @@ class TestCacheLifecycle:
         assert len(restored._row_cache) == 0
         assert float(restored(data[0], data[1])) == expected
 
-    @pytest.mark.parametrize("missing", ["cpp_config", "_row_cache"])
+    @pytest.mark.parametrize(
+        "missing",
+        ["cpp_config", "fitted_columns", "_names", "_placed", "_row_cache"],
+    )
     def test_state_predating_a_derived_field_is_restored(self, missing: str) -> None:
         """A pickle from before a derived field existed must still be usable."""
         data = _data()
@@ -264,6 +267,7 @@ class TestCacheLifecycle:
         restored.__setstate__(legacy_state)
 
         assert float(restored(data[0], data[1])) == expected
+        assert float(restored.fit(pd.DataFrame(data))(data[0], data[1])) == expected
 
     def test_cache_is_bounded(self) -> None:
         data = _data(n=40)

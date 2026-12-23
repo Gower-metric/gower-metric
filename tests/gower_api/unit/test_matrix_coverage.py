@@ -256,3 +256,126 @@ class TestMatrixCompute:
             assert model.transform(X).shape == X.shape
             with pytest.raises(ValueError, match="order they had in fit"):
                 model.transform(X.iloc[:, ::-1])
+
+    @pytest.mark.parametrize("change", ["position", "name", "order", "names", "types"])
+    def test_a_second_fit_reads_the_column_names_again(self, change: str) -> None:
+        """A refit on reordered columns is a fresh fit with the present settings."""
+        X = pd.DataFrame(
+            {"o": list("cab"), "s": list("yny"), "a": list("nyy"), "n": [1, 2, 4]}
+        )
+
+        def model(levels: list[str]) -> Gower:
+            config = Config(
+                feature_types={
+                    "o": "categorical_ordinal",
+                    "s": "binary_symmetric",
+                    "a": "binary_asymmetric",
+                    3: "numeric",
+                },
+                categorical_ordinal_values_order={"o": levels},
+                binary_symmetric_value_order={"s": ["y", "n"]},
+                binary_asymmetric_value_order={"a": ["y", "n"]},
+            )
+            return Gower(config)
+
+        first = X[["s", "a", "o", "n"]]
+        fitted = model(["a", "b", "c"]).fit(first).fit(first.to_numpy()).fit(X)
+        other = X[["a", "o", "s", "n"]]
+        for bad in (pd.Timestamp("2020-01-01"), "x"):  # a TypeError and a ValueError
+            gower = pickle.loads(pickle.dumps(fitted))  # noqa: S301
+            with pytest.raises((TypeError, ValueError), match="Timestamp|convert"):
+                gower.fit(other.assign(n=bad))  # changes no setting
+            assert not gower.is_fitted
+        order = ["b", "a", "c"]
+        if change == "types":
+            gower.feature_types = {
+                0: "binary_asymmetric",
+                1: "categorical_ordinal",
+                2: "binary_symmetric",
+                3: "numeric",
+            }
+            gower.categorical_ordinal_values_order = {1: order}
+        elif change == "position":
+            gower.categorical_ordinal_values_order[0] = order
+        elif change == "name":
+            old = gower.categorical_ordinal_values_order
+            gower.categorical_ordinal_values_order = {"o": order, **old}
+        else:
+            gower.categorical_ordinal_values_order = {0: order}
+        if change == "names":
+            gower.feature_types = model(order).feature_types
+        np.testing.assert_array_equal(
+            gower.fit(other).fit(other).transform(other),
+            model(order).fit(other).transform(other),
+        )
+        gower.feature_types = {"n": "numeric"}  # the orders left over are not needed
+        assert gower.fit(X[["n"]]).n_feats == 1
+
+    def test_a_warning_at_fit_names_the_line_of_the_user(self) -> None:
+        """An empty, a constant and a rounded column each point at the ``fit`` call."""
+        X = np.array([[np.nan, 1, 2**25 + i] for i in range(3)])
+        config = Config(feature_types=dict.fromkeys(range(3), "numeric"))
+        with pytest.warns(UserWarning) as record:
+            Gower(config).fit(X)
+        assert [w.filename for w in record] == [__file__] * 3
+
+    def test_a_named_order_leaves_the_types_given_by_position(self) -> None:
+        """The name of one setting says nothing about the columns of another."""
+        X = pd.DataFrame({"s": [0, 1, 1], "a": [1, 0, 1], "n": [1, 2, 4]})
+        types = {0: "binary_symmetric", 1: "binary_asymmetric", 2: "numeric"}
+        gower = Gower(Config(feature_types=types))
+        gower.binary_asymmetric_value_order = {"a": [0, 1]}
+        assert gower.fit(X).fit(X[["a", "s", "n"]]).feature_types == types
+        assert gower.binary_asymmetric_value_order == {0: [0, 1]}
+
+    def test_an_order_given_by_position_after_a_fit(self) -> None:
+        """The position means the column that had it in the last fitted table."""
+        X = pd.DataFrame({"s": [0, 1, 1], "a": [1, 0, 1], "n": [1, 2, 4]})
+        other = X[["a", "s", "n"]]
+        names = {"s": "binary_asymmetric", "a": "binary_asymmetric", "n": "numeric"}
+        gower = Gower(Config(feature_types=names)).fit(X)
+        gower.binary_asymmetric_value_order = {1: [1, 0]}
+        assert gower.fit(other).binary_asymmetric_value_order == {0: [1, 0]}
+        gower.binary_asymmetric_value_order = {1: [1, 0]}
+        gower.fit(other.to_numpy())  # a fit on an array uses the order as well
+        gower.feature_types = {**gower.feature_types}
+        assert gower.fit(X).binary_asymmetric_value_order == {0: [1, 0]}
+        gower.binary_asymmetric_value_order = {"typo": [1, 0]}
+        with pytest.raises(ValueError, match="'typo' specified for binary asymmetric"):
+            gower.fit(X)
+
+    def test_types_given_by_position_for_an_array(self) -> None:
+        """They keep their positions, as an array has no names to follow."""
+        X = pd.DataFrame({"s": [0, 1, 1], "a": [1, 0, 1], "n": [1, 2, 4]})
+        names = {"s": "binary_symmetric", "a": "binary_asymmetric", "n": "numeric"}
+        types: dict[int | str, str] = dict(enumerate(names.values()))
+        gower = Gower(Config(feature_types=names)).fit(X)
+        gower.feature_types = types
+        gower.fit(X.to_numpy())
+        assert gower.fit(X[["a", "s", "n"]]).feature_types == types
+
+    def test_a_subclass_with_its_own_setattr_and_fit(self) -> None:
+        """``fit`` sets the attributes of a subclass in the usual way."""
+
+        class Model(Gower):
+            def __init__(self, config: Config) -> None:
+                self.changes: list[str] = []
+                super().__init__(config)
+
+            def __setattr__(self, name: str, value: object) -> None:
+                super().__setattr__(name, value)
+                self.changes.append(name)
+
+            def fit(self, X: Any) -> "Model":
+                self._fit(X)
+                return self
+
+            def _fit(self, X: Any) -> None:
+                super().fit(X)
+
+        X = pd.DataFrame({"n": [1, 2, 4]})
+        config = Config(feature_types={"n": "numeric"})
+        model = Model(config)
+        model.changes.clear()
+        assert model.fit(X)([1], [2]) == Gower(config).fit(X)([1], [2])
+        assert "feature_types" in model.changes
