@@ -324,9 +324,8 @@ NB_MODULE(cpp_engine, m) {
   m.doc() = "Gower metric C++ core (nanobind bindings)";
 #if defined(_OPENMP) && !defined(_WIN32)
   // Only OpenMP builds start a team. Registered once per process.
-  static const int error = pthread_atfork(nullptr, nullptr, []() -> void {
-    if (gower_detail::team_started) gower_detail::forked_child = true;
-  });
+  static const int error = pthread_atfork(
+      nullptr, nullptr, []() -> void { gower_detail::forked_child = true; });
   // Without the handler a forked child cannot tell, so never start a team.
   if (error != 0) gower_detail::forked_child = true;
 #endif

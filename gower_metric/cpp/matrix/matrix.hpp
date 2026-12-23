@@ -19,18 +19,12 @@ constexpr double GOWER_MATRIX_PARALLEL_WORK = 1U << 19;
 
 namespace gower_detail {
 
-/// True once this process has started OpenMP threads.
-inline std::atomic<bool> team_started{false};
-/// True where OpenMP must not start: it can hang in a child process forked
-/// after the parent has used it.
+/// True where OpenMP must not start: in a forked child it can hang if the
+/// parent has used it, and another library may have done that.
 inline std::atomic<bool> forked_child{false};
 
 /// Whether OpenMP threads may start here. If not, one thread does the work.
-inline auto may_start_team() -> bool {
-  if (forked_child) return false;
-  team_started = true;
-  return true;
-}
+inline auto may_start_team() -> bool { return !forked_child; }
 
 /// True when a record misses a value the model reads.
 template <typename T>
