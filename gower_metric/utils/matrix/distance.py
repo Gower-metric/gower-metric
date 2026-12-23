@@ -23,7 +23,7 @@ from gower_metric._typing import (
 from gower_metric.core.exceptions import SharedMemoryError
 from gower_metric.utils.cpp_middleware.config_builder import (
     CLASSES_BY_ITEMSIZE,
-    build_cpp_config,
+    as_fitted,
 )
 from gower_metric.utils.fit_checks import check_column_order
 from gower_metric.utils.to_array import as_array
@@ -243,6 +243,7 @@ def calculate_matrix(
         msg = "Calling .fit(X) inside .matrix(X)."
         warnings.warn(msg, UserWarning, stacklevel=2)
 
+    gower = as_fitted(gower)
     check_column_order(gower, X, Y)
 
     if data_type is None:
@@ -278,9 +279,6 @@ def calculate_matrix(
         if out is None
         else _validate_out(out, shape, X, Y)
     )
-
-    if gower.cpp_config is None:
-        gower.cpp_config = build_cpp_config(gower)
 
     kernel = cast("NativeKernel", gower.cpp_config)
     if data_y is None:

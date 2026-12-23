@@ -31,7 +31,7 @@ from gower_metric.utils.categorical_ut import (
     fit_nominal_features,
     fit_ordinal_features,
 )
-from gower_metric.utils.cpp_middleware.config_builder import build_cpp_config
+from gower_metric.utils.cpp_middleware.config_builder import as_fitted, build_cpp_config
 from gower_metric.utils.discretization_types import (
     knn,
     silverman,
@@ -574,9 +574,8 @@ class Gower:
             >>> data_transformed = gower.transform(data)
 
         """
-        if not self._is_fitted:
-            msg = "Operation not allowed: model is not fitted"
-            raise IllegalStateError(msg)
+        skip_oor = self.skip_oor or SKIPPING_OOR.get() is self
+        self = as_fitted(self)  # noqa: PLW0642
 
         is_df = isinstance(X, pd.DataFrame)
         X_arr: AnyArray
@@ -591,7 +590,7 @@ class Gower:
             msg = f"The model was fitted on {self.n_feats} columns, got shape {shape}."
             raise ValueError(msg)
 
-        if not (self.skip_oor or SKIPPING_OOR.get() is self):
+        if not skip_oor:
             enforce_oor_policy(
                 X,
                 strategy=self.out_of_range,
@@ -726,15 +725,14 @@ class Gower:
             msg = "Must call .fit(X) before computing distances."
             raise IllegalStateError(msg)
 
-        if self.cpp_config is None:
-            self.cpp_config = build_cpp_config(self)
-
         kernel = cast("NativeKernel", self.cpp_config)
         try:
             if a.dtype.type is b.dtype.type is self.data_type:  # type: ignore[union-attr]
                 return self.data_type(kernel.calculate_distance(a, b))  # type: ignore[arg-type]
         except (AttributeError, TypeError):
             pass
+        self = as_fitted(self)  # noqa: PLW0642
+        kernel = cast("NativeKernel", self.cpp_config)
         check_column_order(self, a, b)
         a_arr = a.to_numpy() if isinstance(a, pd.Series) else as_array(a)
         b_arr = b.to_numpy() if isinstance(b, pd.Series) else as_array(b)

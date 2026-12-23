@@ -5,6 +5,7 @@
 
 import pickle
 from collections.abc import Callable
+from contextlib import suppress
 from enum import Flag, IntEnum
 from typing import Any
 
@@ -379,3 +380,47 @@ class TestMatrixCompute:
         model.changes.clear()
         assert model.fit(X)([1], [2]) == Gower(config).fit(X)([1], [2])
         assert "feature_types" in model.changes
+
+    @pytest.mark.parametrize("bad", [False, True])
+    @pytest.mark.parametrize("call", ["transform", "matrix", "pair"])
+    def test_a_refit_in_another_thread_leaves_a_running_call_alone(
+        self,
+        call: str,
+        bad: bool,  # noqa: FBT001
+    ) -> None:
+        """A call reads one model from start to end, not half of the next one."""
+        rows = [["a", 0, "a"], ["b", 1, "b"], ["c", 9, "c"]]
+
+        def result(query: list[list[object]]) -> npt.NDArray[np.floating]:
+            gower.fit(np.array(rows, dtype=object))
+            table = np.array(query, dtype=object)
+            if call == "pair":
+                return np.asarray(gower(table[0], table[1]))
+            return np.asarray(
+                gower.transform(table)
+                if call == "transform"
+                else calculate_matrix(gower, table)
+            )
+
+        class Refit(float):
+            def __float__(self) -> float:
+                with suppress(ValueError):  # a fit that fails must not show either
+                    gower.fit(np.array([["a", "x", "a"]] if bad else rows[::2]))
+                return 5.0
+
+            def __hash__(self) -> int:  # the pair call looks into its cache first
+                return hash(float(self))
+
+        gower = Gower(
+            Config(
+                feature_types={
+                    0: "categorical_ordinal",
+                    1: "numeric",
+                    2: "categorical_ordinal",
+                },
+                categorical_ordinal_values_order={0: list("abc"), 2: list("abc")},
+            )
+        )
+        expected = result([["b", 5.0, "b"], ["a", 5.0, "a"]])
+        actual = result([["b", Refit(), "b"], ["a", 5.0, "a"]])
+        np.testing.assert_array_equal(actual, expected)

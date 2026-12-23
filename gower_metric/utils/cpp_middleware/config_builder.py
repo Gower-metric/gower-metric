@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
+from gower_metric.core.exceptions import IllegalStateError
 from gower_metric.cpp import (
     HAS_FLOAT16,
     CppConfig,
@@ -42,6 +43,18 @@ _NO_FLOAT16 = (
     "numpy.float32 or numpy.float64 instead. See the compatibility matrix in "
     "the README."
 )
+
+
+def as_fitted(model: "Gower") -> "Gower":
+    """Return the model as it is now, which a ``fit`` in another thread leaves alone."""
+    view = object.__new__(type(model))
+    object.__setattr__(view, "__dict__", model.__dict__)  # fit makes a new one
+    if not view.is_fitted:
+        msg = "Operation not allowed: model is not fitted"
+        raise IllegalStateError(msg)
+    if view.cpp_config is None:  # after unpickling
+        view.cpp_config = build_cpp_config(view)
+    return view
 
 
 def build_cpp_config(self: "Gower") -> CppConfig | CppConfigF | CppConfigH:
