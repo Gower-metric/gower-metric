@@ -85,10 +85,9 @@ def make_gower(
 
     def _make(
         *,
-        n: int = 32,
         discretization: Literal["silverman", "knn"] | None = None,
     ) -> Gower:
-        df = generate_mixed_df(n, rng)
+        df = generate_mixed_df(32, rng)
         cfg = Config(
             feature_types=dict(MIXED_FEATURE_TYPES),
             feature_weights={i: float(i + 1) for i in range(len(MIXED_FEATURE_TYPES))},
@@ -108,37 +107,25 @@ def make_config_data(dtype: type[np.floating]) -> Callable[..., NativeConfigData
     def _make(
         feature_types: tuple[str, ...] = ("numeric", "numeric"),
         *,
-        calculation_type: str = "kaufman",
-        ordinal_counts: dict[int, list[float]] | None = None,
-        missing_strategy: str = "ignore",
         conditional_distances: bool = False,
-        conditional_distances_threshold_coeff: int = 1,
-        feature_weights: list[float] | None = None,
     ) -> NativeConfigData:
         data = DTYPE_TO_CONFIG_DATA[dtype]()
         n = len(feature_types)
         data.feature_types = list(feature_types)
-        data.feature_weights = np.asarray(
-            [1.0] * n if feature_weights is None else feature_weights,
-            dtype=dtype,
-        )
+        data.feature_weights = np.ones(n, dtype=dtype)
         data.ranges = np.ones(n, dtype=dtype)
         data.bandwidths = np.zeros(n, dtype=dtype)
         data.lower = np.full(n, -np.inf, dtype=dtype)
         data.upper = np.full(n, np.inf, dtype=dtype)
-        data.missing_strategy = missing_strategy
-        data.categorical_ordinal_calculation_type = calculation_type
+        data.missing_strategy = "ignore"
+        data.categorical_ordinal_calculation_type = "kaufman"
         data.conditional_distances = conditional_distances
-        data.conditional_distances_threshold_coeff = (
-            conditional_distances_threshold_coeff
-        )
+        data.conditional_distances_threshold_coeff = 1
         data.handle_unseen_binary_asymmetric = "error"
         data.handle_unseen_binary_symmetric = "error"
         data.handle_unseen_categorical_nominal = "error"
         data.handle_unseen_categorical_ordinal = "error"
         data.out_of_range = "error"
-        if ordinal_counts is not None:
-            data.ordinal_counts = ordinal_counts
         return data
 
     return _make
