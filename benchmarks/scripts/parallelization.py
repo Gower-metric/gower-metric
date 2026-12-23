@@ -53,8 +53,6 @@ def gower_joblib_upper(
     gower = Gower(cfg).fit(data)
     data = data.to_numpy()
 
-    matrix = np.zeros((len(data), len(data)), dtype=np.float32)
-
     start_time = time.perf_counter()
     rows = Parallel(n_jobs=cpu_count(), backend="multiprocessing", verbose=0)(
         delayed(row_upper)(i, data, gower) for i in range(len(data))

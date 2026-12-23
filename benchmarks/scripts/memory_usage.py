@@ -54,8 +54,6 @@ def gower_joblib_upper(
     gower = Gower(cfg).fit(data)
     data = data.to_numpy()
 
-    matrix = np.zeros((len(data), len(data)), dtype=np.float32)
-
     tracemalloc.start()
     rows = Parallel(n_jobs=cpu_count(), backend="multiprocessing", verbose=0)(
         delayed(row_upper)(i, data, gower) for i in range(len(data))
@@ -75,15 +73,10 @@ def gower_joblib_upper(
 def gower_onehot_enc(
     DATASET_ID: int,
     n_rows: int,
-    feature_types: dict,
 ) -> tuple[np.ndarray, float]:
     gc.collect()
     data: pd.DataFrame = _load_data(DATASET_ID)
     data = data.head(n_rows)
-    cfg = Config(
-        feature_types=feature_types,
-    )
-    gower = Gower(cfg).fit(data)
     data = data.to_numpy()
 
     tracemalloc.start()
@@ -93,7 +86,7 @@ def gower_onehot_enc(
     _, peak = tracemalloc.get_traced_memory()
     tracemalloc.stop()
 
-    del data, gower, data_enc
+    del data, data_enc
 
     return matrix, peak
 
@@ -259,7 +252,6 @@ def main() -> None:
                 gower_onehot, mem_gower_onehot = gower_onehot_enc(
                     DATASET_ID,
                     n_rows,
-                    feature_types,
                 )
                 all_memory.setdefault("OneHot encoding (Euclidean)", {}).setdefault(
                     n_rows,

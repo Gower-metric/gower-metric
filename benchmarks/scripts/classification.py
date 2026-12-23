@@ -148,7 +148,6 @@ def compute_gower_train(i, X_train_np, gower):
 
 
 def _get_gower_matrix_train(
-    train_matrix: np.ndarray,
     gower: Gower,
     X_train: pd.DataFrame,
     backend: str = "loky",
@@ -176,7 +175,6 @@ def compute_gower_test(i, X_test_np, X_train_np, gower):
 
 
 def _get_gower_matrix_test(
-    test_matrix: np.ndarray,
     gower: Gower,
     X_train: pd.DataFrame,
     X_test: pd.DataFrame,
@@ -194,16 +192,11 @@ def _get_gower_matrix_test(
 
 def main() -> None:
     suite = openml.study.get_suite(99)
-    tasks = suite.tasks
 
     N_ROWS_TO_USE = 100_000
     joblib_backend = "loky"
 
     strategies = ["onehotencoding", "gower"]
-    results_enc = []
-    results_f1_enc = []
-    results_gower = []
-    results_f1_gower = []
     classification_report_enc: list[dict] = []
     classification_report_gower: list[dict] = []
 
@@ -232,10 +225,6 @@ def main() -> None:
                 if strategy == "gower":
                     gower_features = _get_gower_features(X_train)
 
-                    if type(gower_features) is not dict:
-                        msg = "gower_features must be a dictionary"
-                        raise ValueError(msg)
-
                     cfg = Config(
                         feature_types=gower_features,
                     )
@@ -248,23 +237,12 @@ def main() -> None:
                     X_test.columns = X_test.columns.astype(str)
 
                 if strategy == "gower":
-                    train_matrix = np.zeros(
-                        (X_train.shape[0], X_train.shape[0]),
-                        dtype=np.float32,
-                    )
-                    test_matrix = np.zeros(
-                        (X_test.shape[0], X_train.shape[0]),
-                        dtype=np.float32,
-                    )
-
                     train_matrix = _get_gower_matrix_train(
-                        train_matrix,
                         gower,
                         X_train,
                         joblib_backend,
                     )
                     test_matrix = _get_gower_matrix_test(
-                        test_matrix,
                         gower,
                         X_train,
                         X_test,
@@ -280,10 +258,8 @@ def main() -> None:
 
                     prefictions = knn.predict(test_matrix)
                     accuracy = accuracy_score(y_test, prefictions)
-                    results_gower.append(accuracy)
 
                     f1 = f1_score(y_test, prefictions, average="weighted")
-                    results_f1_gower.append(f1)
 
                     classification_report_gower.append(
                         classification_report(y_test, prefictions, output_dict=True),
@@ -316,10 +292,8 @@ def main() -> None:
 
                     prefictions = knn.predict(X_test)
                     accuracy = accuracy_score(y_test, prefictions)
-                    results_enc.append(accuracy)
 
                     f1 = f1_score(y_test, prefictions, average="weighted")
-                    results_f1_enc.append(f1)
 
                     classification_report_enc.append(
                         classification_report(y_test, prefictions, output_dict=True),

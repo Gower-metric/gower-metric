@@ -88,8 +88,6 @@ def _compute_gower_row(i, X: np.ndarray, gower: Gower):
 def _get_gower_matrix(X: pd.DataFrame, gower: Gower) -> np.ndarray:
     X = X.to_numpy()
 
-    matrix = np.zeros((len(X), len(X)), dtype=np.float32)
-
     _matrix_rows = Parallel(n_jobs=-1, backend="multiprocessing")(
         delayed(_compute_gower_row)(i, X, gower) for i in range(X.shape[0])
     )
@@ -119,10 +117,6 @@ def _print_results(df: pd.DataFrame) -> None:
 
     sns.scatterplot(data=df_clean, x="OHE", y="Gower", ax=ax2, s=100, alpha=0.7)
 
-    [
-        max(ax2.get_xlim()[0], ax2.get_ylim()[0]),
-        min(ax2.get_xlim()[1], ax2.get_ylim()[1]),
-    ]
     ax2.plot(
         [-1, 1],
         [-1, 1],
