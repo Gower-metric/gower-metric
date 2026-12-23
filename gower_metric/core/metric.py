@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 
 import sys
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
 import pandas as pd
@@ -37,9 +37,11 @@ from gower_metric.utils.discretization_types import (
     silverman,
 )
 from gower_metric.utils.fit_checks import (
+    check_column_order,
     check_precision,
     constant_features,
     empty_features,
+    plain_name,
     report_constant_features,
 )
 from gower_metric.utils.matrix.distance import (
@@ -183,6 +185,7 @@ class Gower:
         self.ordinal_metadata: dict[int, FittedEncoder] = {}
         self.excluded_features: list[int] = []
         self.n_feats: int = 0
+        self.fitted_columns: pd.Index[Any] | None = None
         self.weights: FloatArray = np.array([])
 
     @property
@@ -205,6 +208,11 @@ class Gower:
         """
         state = self.__dict__.copy()
         state["cpp_config"] = None
+        names = self.fitted_columns
+        if names is not None:  # plain names, which every pandas can read
+            plain = [*map(plain_name, names.tolist())]
+            names = pd.Index(plain, dtype=object, tupleize_cols=False)
+            state["fitted_columns"] = names
         return state
 
     def __setstate__(self, state: dict[str, object]) -> None:
@@ -216,6 +224,7 @@ class Gower:
         """
         self.__dict__.update(state)
         self.__dict__.setdefault("cpp_config", None)
+        self.__dict__.setdefault("fitted_columns", None)
         self.__dict__.setdefault("_row_cache", RowEncodeCache())
 
     def fit(self, X: DataFrameOrArray) -> "Self":  # noqa: PLR0912, PLR0915
@@ -334,6 +343,7 @@ class Gower:
         )
 
         self.n_feats = arr.shape[1]
+        self.fitted_columns = X.columns if isinstance(X, pd.DataFrame) else None
 
         int_keys = [k for k in self.feature_types if isinstance(k, int)]
         if int_keys:
@@ -503,7 +513,7 @@ class Gower:
 
         Args:
             X (DataFrameOrArray): shape of (n_samples, n_features).
-                For DataFrame inputs, column names in feature_types are converted to indices.
+                A DataFrame needs its columns in the order they had in ``fit``.
 
         Returns:
             X_new: Transformed input data.
@@ -543,6 +553,7 @@ class Gower:
         else:
             X_arr = np.asarray(X, dtype=object)
 
+        check_column_order(self, X)
         shape = df.shape if is_df else X_arr.shape
         if shape[1:] != (self.n_feats,):
             msg = f"The model was fitted on {self.n_feats} columns, got shape {shape}."
@@ -659,6 +670,7 @@ class Gower:
 
         Raises:
             IllegalStateError: If fit(X) was not called before computing distance.
+            ValueError: If a record has the columns of ``fit`` in another order.
 
         Example:
             >>> import pandas as pd
@@ -691,6 +703,7 @@ class Gower:
                 return self.data_type(kernel.calculate_distance(a, b))  # type: ignore[arg-type]
         except (AttributeError, TypeError):
             pass
+        check_column_order(self, a, b)
         a_arr = a.to_numpy() if isinstance(a, pd.Series) else as_array(a)
         b_arr = b.to_numpy() if isinstance(b, pd.Series) else as_array(b)
 

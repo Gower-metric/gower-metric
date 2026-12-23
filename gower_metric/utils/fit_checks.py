@@ -2,8 +2,10 @@
 # SPDX-License-Identifier: MIT
 
 import warnings
+from collections import Counter
 from collections.abc import Sequence
-from typing import TYPE_CHECKING
+from datetime import UTC, datetime
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import pandas as pd
@@ -74,6 +76,52 @@ def check_precision(model: "Gower", col_names: Sequence[object] | None) -> None:
                 "Use a wider data_type."
             )
             warnings.warn(msg, UserWarning, stacklevel=3)
+
+
+def _comparable(name: Any) -> Any:
+    """Return a column name with None for a missing part, as NaN does not equal NaN."""
+    if isinstance(name, (str, int)):
+        return name
+    if isinstance(name, tuple):
+        return tuple(map(_comparable, name))
+    return None if pd.isna(name) else plain_name(name)
+
+
+def plain_name(name: Any) -> Any:
+    """Return a column name in a form that every pandas can read from a pickle."""
+    if isinstance(name, tuple):
+        return tuple(map(plain_name, name))
+    if isinstance(name, datetime) and name.tzinfo is not None:
+        return name.astimezone(UTC)
+    return np.nan if name is pd.NaT else name
+
+
+def check_column_order(model: "Gower", *tables: object) -> None:
+    """Refuse a table or record with the columns of ``fit`` in another order."""
+    cache = model._row_cache  # noqa: SLF001
+    for table in tables:
+        fitted = model.fitted_columns
+        if fitted is None or not isinstance(table, (pd.DataFrame, pd.Series)):
+            continue
+        columns = table.axes[-1]
+        if (
+            columns.is_(fitted)
+            or cache.passed.get(id(columns)) is columns
+            or any(map(columns.is_, cache.columns))  # a row of a table has a view
+        ):
+            continue
+        if columns.dtype != fitted.dtype or not columns.equals(fitted):
+            names, known = columns.tolist(), fitted.tolist()
+            if isinstance(known[0], tuple) or not set(names).isdisjoint(known):
+                names, known = [*map(_comparable, names)], [*map(_comparable, known)]
+                if names != known and Counter(names) == Counter(known):
+                    msg = (
+                        "The columns are not in the order they had in fit. "
+                        "Reorder them, e.g. X[gower.fitted_columns]."
+                    )
+                    raise ValueError(msg)
+        cache.columns = (columns, *cache.columns[:7])
+        cache.passed[id(columns)] = columns
 
 
 def constant_features(model: "Gower") -> list[int]:

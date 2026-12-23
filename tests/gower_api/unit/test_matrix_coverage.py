@@ -3,6 +3,7 @@
 
 """Tests for matrix calculation and sparse conversion edge cases."""
 
+import pickle
 from collections.abc import Callable
 from enum import Flag, IntEnum
 from typing import Any
@@ -159,3 +160,99 @@ class TestMatrixCompute:
             record = [*table[0]]
             column = calculate_matrix(Gower(config).fit(table), table, Y=record)
             np.testing.assert_array_equal(column, [[0.0], [0.5]])
+
+    def test_columns_in_another_order_are_refused(self) -> None:
+        """A table with the columns of ``fit`` reordered is not read by position."""
+        X = pd.DataFrame({"n": [0, 1, 0, 1], "b": [0, 0, 1, 1]})
+        config = Config(feature_types={"n": "numeric", "b": "binary_asymmetric"})
+        gower = Gower(config).fit(X)
+        other = X[["b", "n"]]
+        with pytest.raises(ValueError, match="order they had in fit"):
+            gower.transform(other)
+        with pytest.raises(ValueError, match="order they had in fit"):
+            calculate_matrix(gower, other)
+        with pytest.raises(ValueError, match="order they had in fit"):
+            calculate_matrix(gower, X.to_numpy(), Y=other)
+        with (
+            pytest.warns(UserWarning, match="Calling"),
+            pytest.raises(ValueError, match="order they had in fit"),
+        ):
+            calculate_matrix(Gower(config), X, Y=other)
+        with pytest.raises(ValueError, match="order they had in fit"):
+            gower(X.iloc[0], other.iloc[1])
+        with pytest.raises(ValueError, match="order they had in fit"):
+            gower(other.iloc[1], X.iloc[0])
+        with pytest.raises(ValueError, match="2 columns"):
+            gower.transform(X[["n", "b", "b"]])
+        renamed = X.set_axis(["x", "y"], axis=1)  # still read by position
+        np.testing.assert_array_equal(
+            calculate_matrix(gower, renamed), calculate_matrix(gower, X)
+        )
+        equal = X.set_axis(["n", "b"], axis=1)  # the same names in another index
+        assert gower.transform(equal).shape == equal.shape
+        gower.fit(other)
+        with pytest.raises(ValueError, match="order they had in fit"):
+            gower.transform(equal)
+        gower.fit(X.to_numpy())  # no names to compare with
+        assert gower.transform(equal).shape == equal.shape
+
+    def test_a_row_index_is_checked_once(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """This holds for the rows of a table and for rows built one by one."""
+        X = pd.DataFrame({"n": range(20), "b": [0, 1] * 10})
+        config = Config(feature_types={"n": "numeric", "b": "binary_asymmetric"})
+        gower = Gower(config).fit(X)
+        own = [pd.Series(record) for record in X.to_dict("records")]
+        table = X.set_axis(["n", "b"], axis=1)
+        views = [table.iloc[i] for i in range(20)]
+        checked: list[object] = []
+        equals = pd.Index.equals
+
+        def counted(index: pd.Index, other: object) -> bool:
+            checked.append(index)
+            return equals(index, other)
+
+        monkeypatch.setattr(pd.Index, "equals", counted)
+        gower._row_cache.maxsize = 5  # far fewer than the rows
+        for rows, indexes in ((own, 20), (views, 1)):
+            checked.clear()
+            for a in rows:
+                for b in rows:
+                    gower(a, b)
+            assert len(checked) == indexes
+        kept = len(gower._row_cache.passed)
+        for record in own:
+            gower(pd.Series(record.to_dict()), own[0])
+        checked.clear()
+        assert len(gower._row_cache.passed) <= kept + 8  # lost rows are forgotten
+
+    @pytest.mark.parametrize(
+        "names",
+        [
+            ["n", "b"],
+            ["n", None],
+            [2020.0, np.nan],
+            pd.DatetimeIndex(["2020-01-01", None]),
+            pd.to_datetime([0, 3600], unit="s", utc=True).tz_convert("Europe/Warsaw"),
+            pd.to_datetime([1603584000, 1603587600], unit="s", utc=True).tz_convert(
+                "Europe/Warsaw",  # the second one is in the hour that comes twice
+            ),
+            pd.MultiIndex.from_product([["n"], ["min", "max"]]),
+            pd.MultiIndex.from_tuples([("n", np.nan), ("b", np.nan)]),
+            pd.MultiIndex.from_tuples([("n", pd.NaT), ("b", pd.NaT)]),
+        ],
+    )
+    def test_a_restored_model_knows_the_column_order(self, names: Any) -> None:
+        """Every pandas can read the stored names, and a missing name counts."""
+        X = pd.DataFrame([[0, 0], [1, 0], [0, 1]], columns=names)
+        config = Config(feature_types={0: "numeric", 1: "binary_asymmetric"})
+        gower = Gower(config).fit(X)
+        pickled = pickle.dumps(gower)
+        assert b"nat_unpickle" not in pickled  # its name depends on the pandas version
+        assert b"Warsaw" not in pickled  # some versions need pytz to read it
+        restored = pickle.loads(pickled)  # noqa: S301
+        assert type(restored.fitted_columns) is pd.Index
+        assert restored.fitted_columns.dtype == object
+        for model in (gower, restored):
+            assert model.transform(X).shape == X.shape
+            with pytest.raises(ValueError, match="order they had in fit"):
+                model.transform(X.iloc[:, ::-1])

@@ -25,6 +25,7 @@ from gower_metric.utils.cpp_middleware.config_builder import (
     CLASSES_BY_ITEMSIZE,
     build_cpp_config,
 )
+from gower_metric.utils.fit_checks import check_column_order
 from gower_metric.utils.to_array import as_array
 
 if TYPE_CHECKING:
@@ -223,8 +224,9 @@ def calculate_matrix(
             >>> similarity_matrix = calculate_matrix(gower, data, matrix_type='similarity')
 
     Raises:
-        ValueError: If ``X`` is a scipy sparse matrix, ``matrix_type`` is unknown
-            or ``X`` or ``Y`` has a wrong number of columns.
+        ValueError: If ``X`` is a scipy sparse matrix, ``matrix_type`` is unknown,
+            ``X`` or ``Y`` has a wrong number of columns or a DataFrame has the
+            columns of ``fit`` in another order.
         SharedMemoryError: If ``out`` shares memory with ``X`` or ``Y``.
 
     """
@@ -240,6 +242,8 @@ def calculate_matrix(
         gower.fit(X)
         msg = "Calling .fit(X) inside .matrix(X)."
         warnings.warn(msg, UserWarning, stacklevel=2)
+
+    check_column_order(gower, X, Y)
 
     if data_type is None:
         data_type = gower.data_type

@@ -66,6 +66,9 @@ class RowEncodeCache:
 
         """
         self.maxsize: int = maxsize
+        self.columns: tuple[object, ...] = ()  # the last ones that passed the check
+        # and all of them that are still in use, by their id
+        self.passed = weakref.WeakValueDictionary[int, object]()
         self._entries: OrderedDict[RecordKey, FloatArray] = OrderedDict()
         self._lock = threading.Lock()
         _caches.add(self)
@@ -96,6 +99,8 @@ class RowEncodeCache:
 
         """
         self.maxsize = int(cast("int", state["maxsize"]))
+        self.columns = ()
+        self.passed = weakref.WeakValueDictionary()
         self._entries = OrderedDict()
         self._lock = threading.Lock()
         _caches.add(self)
