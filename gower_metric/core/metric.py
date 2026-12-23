@@ -555,6 +555,7 @@ class Gower:
             )
 
         transformed_data: FloatArray = np.empty(shape, dtype=self.data_type)
+        numbers: list[int] = []
 
         for col_idx_raw, ftype in sorted(self.feature_types.items()):
             col_idx = int(col_idx_raw)
@@ -602,10 +603,17 @@ class Gower:
                     handle_unseen=self.handle_unseen_categorical_nominal,
                     data_type=self.data_type,
                 )
-            else:
+            elif is_df:
                 transformed_col = as_floats(col, self.data_type)
+            else:  # an array holds one type, so its columns are read together
+                numbers.append(col_idx)
+                continue
 
             transformed_data[:, col_idx] = transformed_col
+
+        for i in range(0, shape[0], 1024) if numbers else ():
+            block = X_arr[i : i + 1024, numbers]
+            transformed_data[i : i + 1024, numbers] = as_floats(block, self.data_type)
 
         if is_df:
             return pd.DataFrame(

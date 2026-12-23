@@ -11,7 +11,7 @@ from gower_metric.core.config import OutOfRangeStrategy
 
 
 def as_floats(values: AnyArray, dtype: FloatDType = np.float64) -> FloatArray:
-    """Return ``values`` as ``dtype``, reading ``pd.NA`` as NaN.
+    """Return ``values`` as ``dtype``, reading a missing value as NaN.
 
     Args:
         values (AnyArray): array of numbers and missing values.
@@ -21,10 +21,14 @@ def as_floats(values: AnyArray, dtype: FloatDType = np.float64) -> FloatArray:
         FloatArray: ``values`` as ``dtype``.
 
     """
-    try:
-        return values.astype(dtype)
-    except TypeError:
+    try:  # objects and dates as float64 first: float16 cannot hold the -2**63 of a NaT
+        floats = values.astype(np.float64 if values.dtype.kind in "OMm" else dtype)
+    except TypeError:  # the cast refuses pd.NA
         return np.where(pd.isna(values), np.nan, values).astype(dtype)
+    kind = values.dtype.kind
+    if kind in "Mm" or (kind == "O" and (floats < -9e18).any()):
+        floats[pd.isna(values)] = np.nan
+    return floats.astype(dtype, copy=False)
 
 
 def scale_span(valid: FloatArray, method: str) -> float:
@@ -118,10 +122,13 @@ def _extract_float_columns(
 ) -> FloatArray:
     """Return the selected columns as a (n_samples, len(indices)) float64 array."""
     if isinstance(X, pd.DataFrame):
-        try:
-            return np.asarray(X.iloc[:, indices].to_numpy(dtype=np.float64))
-        except TypeError:  # pd.NA in an object column
-            return as_floats(X.iloc[:, indices].to_numpy(dtype=object))
+        part = X.iloc[:, indices]
+        if not any(t.kind in "OMm" for t in part.dtypes):
+            return np.asarray(part.to_numpy(dtype=np.float64))
+        floats = np.empty(part.shape, order="F")
+        for i, (_, col) in enumerate(part.items()):
+            floats[:, i] = as_floats(col.to_numpy())
+        return floats
     arr = np.asarray(X)
     return as_floats(arr[:, indices])
 

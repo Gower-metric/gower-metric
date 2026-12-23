@@ -1,6 +1,7 @@
 # Copyright (c) 2025 - 2026 the gower-metric developers
 # SPDX-License-Identifier: MIT
 
+import warnings
 from typing import Any
 
 import numpy as np
@@ -9,6 +10,7 @@ import pytest
 
 from gower_metric import Config, Gower
 from gower_metric.utils.matrix.distance import calculate_matrix
+from gower_metric.utils.ranges import as_floats
 from gower_metric.utils.similarity import calculate_similarity
 
 
@@ -113,3 +115,28 @@ def test_pd_na_is_a_missing_numeric_value(kind: str, given_as: str) -> None:
     rows = [data[i] if given_as == "array" else frame.iloc[i] for i in range(12)]
     pairs = [[gower(a, b) for b in rows] for a in rows]
     np.testing.assert_allclose(pairs, want, rtol=0, atol=eps)
+
+
+@pytest.mark.parametrize("kind", [np.datetime64, np.timedelta64])
+@pytest.mark.parametrize("given_as", ["frame", "array"])
+def test_numpy_nat_is_a_missing_numeric_value(given_as: str, kind: Any) -> None:
+    """A NumPy NaT in an object column is left out like a NaN."""
+    nat = kind("NaT", "ns")
+    table = np.array([[1, 1], [3, 3], [2, 2], [nat, 1]], dtype=object)
+    data = pd.DataFrame(table).astype({1: float}) if given_as == "frame" else table
+    gower = Gower(Config(feature_types=dict.fromkeys(range(2), "numeric"))).fit(data)
+    want = [[1, 1], [3, 3], [2, 2], [np.nan, 1]]
+    np.testing.assert_array_equal(gower.transform(data), want)
+    long = np.tile(table, (300, 1))
+    np.testing.assert_array_equal(gower.transform(long)[-4:], want)
+    np.testing.assert_array_equal(calculate_matrix(gower, data)[0], [0, 1, 0.5, 0])
+    rows = pd.DataFrame({0: [nat, nat], 1: [1, 3]})  # pandas makes 0 a date column
+    np.testing.assert_array_equal(gower.transform(rows), [[np.nan, 1], [np.nan, 3]])
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")  # float16 cannot hold the integer behind NaT
+        assert np.isnan(as_floats(rows[0].to_numpy(), np.float16)).all()
+    low = np.array([nat, -1e19], dtype=object)
+    np.testing.assert_array_equal(as_floats(low), [np.nan, -1e19])
+    np.testing.assert_array_equal(calculate_matrix(gower, rows), [[0, 1], [1, 0]])
+    low = np.array([nat, -1e19], dtype=object)  # a real number stays
+    np.testing.assert_array_equal(as_floats(low), [np.nan, -1e19])
