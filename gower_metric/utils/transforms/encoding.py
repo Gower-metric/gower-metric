@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MIT
 
 from collections.abc import Iterable
+from itertools import repeat
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -11,9 +12,6 @@ from gower_metric._typing import AnyArray, FittedEncoder, FloatArray, FloatDType
 
 if TYPE_CHECKING:
     from gower_metric.core.metric import Gower
-
-MAP_THRESHOLD = 3000
-"""Row count above which ``pandas.Series.map`` overtakes a Python-level lookup."""
 
 _MAPPING_ATTR = "_gower_code_mapping"
 _NUMBERS = (int, float, np.integer, np.floating, np.bool_)
@@ -79,19 +77,20 @@ def encode_categories(
 
     """
     mapping = _code_mapping(enc)
-    count = values.shape[0]
 
-    codes = (
-        np.fromiter(
-            (mapping.get(value, np.nan) for value in values),
+    if values.dtype.kind in "mM":  # the labels may be pandas or NumPy dates
+        where, dates = pd.factorize(values)
+        pairs = zip(pd.Series(dates).astype(object), dates, strict=True)
+        known = [
+            mapping[b] if b in mapping else mapping.get(a, np.nan) for a, b in pairs
+        ]
+        codes = np.array(known, dtype=data_type)[where]
+    else:
+        codes = np.fromiter(
+            map(mapping.get, values.tolist(), repeat(np.nan)),
             dtype=data_type,
-            count=count,
+            count=len(values),
         )
-        if count < MAP_THRESHOLD
-        else pd.Series(values, dtype=values.dtype)
-        .map(mapping)
-        .to_numpy(dtype=data_type)
-    )
 
     if enc.handle_unknown == "error":
         unknown = np.isnan(codes)

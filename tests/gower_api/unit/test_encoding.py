@@ -8,11 +8,13 @@ from typing import Any
 
 import numpy as np
 import numpy.typing as npt
+import pandas as pd
 import pytest
 from sklearn.preprocessing import OrdinalEncoder
 
+from gower_metric import Config, Gower
+from gower_metric.utils.matrix.distance import calculate_matrix
 from gower_metric.utils.transforms.encoding import (
-    MAP_THRESHOLD,
     _code_mapping,
     encode_categories,
 )
@@ -24,6 +26,9 @@ CATEGORY_SETS: dict[str, tuple[list[Any], list[Any]]] = {
 }
 
 DTYPES = [np.float16, np.float32, np.float64]
+
+MAP_THRESHOLD = 3000
+"""Row count from which labels were once looked up in another way."""
 
 
 def _object(values: list[object]) -> npt.NDArray[np.object_]:
@@ -95,7 +100,7 @@ class TestMatchesScikitLearn:
 
 
 class TestBothStrategiesAgree:
-    """The row count picks between a Python lookup and ``Series.map``."""
+    """The result does not depend on the row count."""
 
     @pytest.mark.parametrize("count", [1, MAP_THRESHOLD - 1, MAP_THRESHOLD + 1])
     def test_result_is_independent_of_the_chosen_strategy(self, count: int) -> None:
@@ -109,6 +114,51 @@ class TestBothStrategiesAgree:
             encode_categories(probe, enc, np.float64, 0),
             expected,
         )
+
+    @pytest.mark.parametrize("dtype", [np.int64, np.float16])
+    @pytest.mark.parametrize("count", [2, MAP_THRESHOLD])
+    def test_numbers_match_labels_fitted_as_bool(self, count: int, dtype: type) -> None:
+        enc = _fit([False, True], np.float64, strict=True)
+        probe = np.arange(count, dtype=np.int64) % 2
+
+        codes = encode_categories(probe.astype(dtype), enc, np.float64, 0)
+
+        np.testing.assert_array_equal(codes, probe)
+
+    @pytest.mark.parametrize("dtype", ["float64", "object", "datetime64[ns]"])
+    def test_a_value_is_not_the_interval_that_holds_it(self, dtype: str) -> None:
+        values = np.arange(3).astype(dtype)
+        low, _, high = pd.Series(values)
+        enc = _fit([pd.Interval(low, high)], np.float64, strict=True)
+
+        with pytest.raises(ValueError, match="unknown categories"):
+            encode_categories(values[[1] * MAP_THRESHOLD], enc, np.float64, 0)
+
+    @pytest.mark.parametrize("count", [2, MAP_THRESHOLD])
+    def test_a_date_beyond_nanoseconds_is_a_label(self, count: int) -> None:
+        dates = np.array(["2020-01-01", "9999-12-31"], dtype="datetime64[s]")
+        config = Config(feature_types={0: "categorical_nominal"})
+        gower = Gower(config).fit(pd.DataFrame(dates))
+        near = pd.DataFrame(np.full(count, dates[0], "datetime64[ns]"))
+
+        np.testing.assert_array_equal(gower.transform(near), np.zeros((count, 1)))
+
+    @pytest.mark.parametrize("count", [2, MAP_THRESHOLD])
+    def test_nanoseconds_are_part_of_a_label(self, count: int) -> None:
+        ns = np.arange(count) % 2
+        df = pd.DataFrame({0: pd.to_datetime(ns), 1: pd.to_timedelta(ns)})
+        config = Config(feature_types=dict.fromkeys(df, "categorical_nominal"))
+        gower = Gower(config).fit(df)
+
+        np.testing.assert_array_equal(calculate_matrix(gower, df)[0, :2], [0, 1])
+
+    def test_a_label_may_have_a_unit_pandas_lacks(self) -> None:
+        enc = _fit([np.timedelta64(0, "ps")], np.float64, strict=True)
+        zeros = np.zeros(2, dtype="timedelta64[s]")
+
+        codes = encode_categories(zeros, enc, np.float64, 0)
+
+        np.testing.assert_array_equal(codes, [0, 0])
 
     def test_unknowns_survive_the_large_branch(self) -> None:
         enc = _fit(list("abc"), np.float64, strict=False)
