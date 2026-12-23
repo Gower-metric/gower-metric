@@ -60,13 +60,18 @@ def check_precision(model: "Gower", col_names: Sequence[object] | None) -> None:
             raise ValueError(msg)
         top = model.data_type(max(abs(float(lo)), abs(float(hi))))
         step = float(top - np.nextafter(top, model.data_type(0)))
-        if float(scale) > 0 and step > 0.01 * float(scale):
+        lost = model.data_type(lo) == model.data_type(hi)
+        if lost or (float(scale) > 0 and step > 0.01 * float(scale)):
             name = col_names[j] if col_names is not None else j
+            loss = (
+                "as one number, so they all count as equal"
+                if lost
+                else f"in steps of {step:g} against a scale of {float(scale):g}, "
+                f"so its scores can be off by up to {step / float(scale):.1%}"
+            )
             msg = (
-                f"Column {name!r}: {precision} stores its values in steps of "
-                f"{step:g} against a scale of {float(scale):g}, so its scores "
-                f"can be off by up to {step / float(scale):.1%}. Use a wider "
-                "data_type."
+                f"Column {name!r}: {precision} stores its values {loss}. "
+                "Use a wider data_type."
             )
             warnings.warn(msg, UserWarning, stacklevel=3)
 

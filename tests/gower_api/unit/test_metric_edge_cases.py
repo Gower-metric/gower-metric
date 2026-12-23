@@ -4,6 +4,7 @@
 """Tests for Gower metric edge cases — error branches, call-before-fit, conditional distances."""
 
 import warnings
+from typing import Literal
 
 import numpy as np
 import pandas as pd
@@ -279,11 +280,13 @@ class TestConditionalDistancesEdgeCases:
 
     @pytest.mark.parametrize("dtype", NUMPY_NUMERIC_TYPES)
     def test_calculate_similarity_is_one_minus_distance(
-        self, dtype: type[np.floating]
+        self,
+        dtype: type[np.floating],
     ) -> None:
         data = np.array([[1.0, 0.0], [2.0, 0.0], [4.0, 1.0]])  # d(0, 1) = 1/6
         cfg = Config(
-            feature_types={0: "numeric", 1: "categorical_nominal"}, data_type=dtype
+            feature_types={0: "numeric", 1: "categorical_nominal"},
+            data_type=dtype,
         )
         gower = Gower(cfg).fit(data)
         sim = calculate_similarity(gower, data[0], data[1])
@@ -336,6 +339,25 @@ class TestDtypeEdgeCases:
         gower = Gower(cfg).fit(data)
         mat = calculate_matrix(gower, data)
         assert mat.dtype == np.float64
+
+    @pytest.mark.parametrize(
+        ("column", "scale_method"),
+        [([1e-180, 4e-60, 8e-60], "range"), ([1.7e9] * 4 + [1.7e9 + 60], "iqr")],
+    )
+    def test_a_column_lost_in_float32_gives_a_warning(
+        self,
+        column: list[float],
+        scale_method: Literal["range", "iqr"],
+    ) -> None:
+        """All values of the column are the same number in float32."""
+        config = Config(feature_types={0: "numeric"}, scale_method=scale_method)
+        with pytest.warns(UserWarning, match="as one number"):
+            Gower(config).fit(np.array(column).reshape(-1, 1))
+
+    @pytest.mark.filterwarnings("error")
+    def test_an_exact_column_with_an_iqr_of_zero_gives_no_warning(self) -> None:
+        config = Config(feature_types={0: "numeric"}, scale_method="iqr")
+        Gower(config).fit(np.array([[0.0]] * 5 + [[1.0]]))
 
 
 class TestTransformDoesNotMutateFitMetadata:
