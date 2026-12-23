@@ -15,6 +15,7 @@ from gower_metric import Config, Gower
 from gower_metric.core.exceptions import IllegalStateError
 from gower_metric.utils.matrix.distance import calculate_matrix
 from gower_metric.utils.similarity import calculate_similarity
+from tests.conftest import NUMPY_NUMERIC_TYPES
 
 
 class TestFitErrors:
@@ -276,7 +277,7 @@ class TestConditionalDistancesEdgeCases:
         dist = gower(data.iloc[0], data.iloc[1])
         assert np.isclose(float(sim), 1.0 - float(dist))
 
-    @pytest.mark.parametrize("dtype", [np.float16, np.float32, np.float64])
+    @pytest.mark.parametrize("dtype", NUMPY_NUMERIC_TYPES)
     def test_calculate_similarity_is_one_minus_distance(
         self, dtype: type[np.floating]
     ) -> None:
