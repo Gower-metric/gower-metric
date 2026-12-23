@@ -7,11 +7,13 @@ type: software
 authors:
   - given-names: Bartłomiej
     family-names: Kruczek
+    orcid: "https://orcid.org/0009-0001-0502-2861"
   - given-names: Marcin
     family-names: Wardyński
+    orcid: "https://orcid.org/0009-0002-9232-7299"
 repository-code: 'https://github.com/Gower-metric/gower-metric'
 abstract: >-
   Distance for mixed-type variables derived as the
   complement of the Gower’s similarity coefficient
 license: MIT
-version: 0.1.0
+version: 0.1.0a1
