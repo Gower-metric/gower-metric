@@ -9,7 +9,7 @@ on:
 jobs:
   ci:
     strategy:
-      fail-fast: true
+      fail-fast: false
       matrix:
         python-version: ["3.11", "3.12", "3.13", "3.14", "3.15", "3.14t", "3.15t"]
         os: [macos-latest, ubuntu-latest, windows-latest]
@@ -42,7 +42,7 @@ jobs:
   
   comparison_with_R:
     strategy:
-      fail-fast: true
+      fail-fast: false
       matrix:
         python-version: ["3.11"]
         os: [ubuntu-latest]
