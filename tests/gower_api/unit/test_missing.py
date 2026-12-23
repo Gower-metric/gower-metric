@@ -28,7 +28,8 @@ def test_missing_values_skip_nan() -> None:
     cfg = Config(
         feature_types=feature_types,
     )
-    gower = Gower(cfg).fit(df)
+    with pytest.warns(UserWarning, match="constant in the fitted data"):
+        gower = Gower(cfg).fit(df)
 
     assert pytest.approx(gower(df.iloc[0], df.iloc[1]), rel=1e-6) == 0.0
     assert np.isnan(gower(df.iloc[0], df.iloc[2]))

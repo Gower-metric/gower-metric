@@ -99,7 +99,8 @@ class TestDegenerateBinaryColumn:
     def test_all_nan_fit_numpy(self) -> None:
         train = np.array([[np.nan, 1.0], [np.nan, 2.0]], dtype=object)
         cfg = _binary_config(self.binary_type, {0: self.binary_type, 1: "numeric"})
-        result = Gower(cfg).fit(train).transform(train)
+        with pytest.warns(UserWarning, match="no observed value in the fitted data"):
+            result = Gower(cfg).fit(train).transform(train)
         assert result.shape == (2, 2)
 
     def test_all_nan_fit_pandas(self) -> None:
@@ -108,7 +109,8 @@ class TestDegenerateBinaryColumn:
             self.binary_type,
             {"flag": self.binary_type, "val": "numeric"},
         )
-        result = Gower(cfg).fit(train).transform(train)
+        with pytest.warns(UserWarning, match="no observed value in the fitted data"):
+            result = Gower(cfg).fit(train).transform(train)
         assert result.shape == (2, 2)
 
 

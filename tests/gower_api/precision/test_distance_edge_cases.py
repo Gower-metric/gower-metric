@@ -68,7 +68,8 @@ class TestCategoricalOrdinalEdgeCases(BaseTest):
             categorical_ordinal_values_order={1: ["a"]},
             data_type=self.dtype,
         )
-        gower = Gower(cfg).fit(data)
+        with pytest.warns(UserWarning, match="constant in the fitted data"):
+            gower = Gower(cfg).fit(data)
         dist = gower(data[0], data[1])
         assert 0.0 <= self.dtype(dist) <= 1.0
 
@@ -79,7 +80,8 @@ class TestCategoricalOrdinalEdgeCases(BaseTest):
             categorical_ordinal_values_order={"grade": ["a"]},
             data_type=self.dtype,
         )
-        gower = Gower(cfg).fit(data)
+        with pytest.warns(UserWarning, match="constant in the fitted data"):
+            gower = Gower(cfg).fit(data)
         dist = gower(data.iloc[0], data.iloc[1])
         assert 0.0 <= self.dtype(dist) <= 1.0
 
@@ -99,7 +101,8 @@ class TestRatioScaleZeroRange(BaseTest):
             feature_types={0: "ratio_scale_interval", 1: "categorical_nominal"},
             data_type=self.dtype,
         )
-        gower = Gower(cfg).fit(data)
+        with pytest.warns(UserWarning, match="constant in the fitted data"):
+            gower = Gower(cfg).fit(data)
         dist = gower(data[0], data[1])
         assert 0.0 <= self.dtype(dist) <= 1.0
 
@@ -112,7 +115,8 @@ class TestRatioScaleZeroRange(BaseTest):
             },
             data_type=self.dtype,
         )
-        gower = Gower(cfg).fit(data)
+        with pytest.warns(UserWarning, match="constant in the fitted data"):
+            gower = Gower(cfg).fit(data)
         dist = gower(data.iloc[0], data.iloc[1])
         assert 0.0 <= self.dtype(dist) <= 1.0
 
@@ -192,7 +196,8 @@ class TestMaxDistBounded(BaseTest):
             missing_strategy="max_dist",
             data_type=self.dtype,
         )
-        gower = Gower(cfg).fit(data)
+        with pytest.warns(UserWarning, match="constant in the fitted data"):
+            gower = Gower(cfg).fit(data)
         dist = gower(data[0], data[1])
         assert 0.0 <= self.dtype(dist) <= 1.0
         assert dist == pytest.approx(1.0, rel=1e-6)
@@ -211,7 +216,8 @@ class TestMaxDistBounded(BaseTest):
             missing_strategy="max_dist",
             data_type=self.dtype,
         )
-        gower = Gower(cfg).fit(data)
+        with pytest.warns(UserWarning, match="constant in the fitted data"):
+            gower = Gower(cfg).fit(data)
         dist = gower(data[0], data[1])
         assert 0.0 <= self.dtype(dist) <= 1.0
 
