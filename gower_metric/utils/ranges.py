@@ -54,7 +54,7 @@ def scale_span(valid: FloatArray, method: str) -> float:
         msg = f"Unknown method '{method}' for scaling."
         raise ValueError(msg)
 
-    return span if span > 0 else 0.0
+    return float(span) if span > 0 else 0.0
 
 
 def get_numeric_ranges(

@@ -93,7 +93,7 @@ class TestMatrixWithoutFitIntegration:
             assert any("fit" in str(x.message).lower() for x in user_warnings)
 
         assert result.shape == (3, 3)
-        assert np.allclose(np.diag(result), 0.0)  # type: ignore[arg-type]
+        assert np.allclose(np.diag(result), 0.0)
 
     def test_matrix_without_fit_produces_valid_distances(self) -> None:
         data = np.array(
@@ -109,8 +109,8 @@ class TestMatrixWithoutFitIntegration:
             warnings.simplefilter("ignore", UserWarning)
             result = calculate_matrix(gower, data)
 
-        assert result[0, 1] == result[1, 0]  # type: ignore[index]
-        assert 0.0 <= result[0, 1] <= 1.0  # type: ignore[index]
+        assert result[0, 1] == result[1, 0]
+        assert 0.0 <= result[0, 1] <= 1.0
 
 
 class TestMatrixWithDataType:
@@ -128,7 +128,7 @@ class TestMatrixWithDataType:
         gower = Gower(cfg).fit(data)
         result = calculate_matrix(gower, data)
         assert result.shape == (3, 3)
-        np.testing.assert_almost_equal(result[0, 0], 0.0)  # type: ignore[index]
+        np.testing.assert_almost_equal(result[0, 0], 0.0)
 
     def test_matrix_similarity_n_jobs_1(self) -> None:
         """Similarity matrix has a unit diagonal."""
@@ -136,7 +136,7 @@ class TestMatrixWithDataType:
         cfg = Config(feature_types={0: "numeric"})
         gower = Gower(cfg).fit(data)
         mat = calculate_matrix(gower, data, matrix_type="similarity")
-        np.testing.assert_array_almost_equal(np.diag(mat), [1.0, 1.0, 1.0])  # type: ignore[arg-type]
+        np.testing.assert_array_almost_equal(np.diag(mat), [1.0, 1.0, 1.0])
 
     def test_matrix_with_n_jobs_1_pandas(self) -> None:
         """Matrix with pandas input."""
@@ -152,7 +152,7 @@ class TestMatrixWithDataType:
         cfg = Config(feature_types={"x": "numeric"})
         gower = Gower(cfg).fit(data)
         mat = calculate_matrix(gower, data, matrix_type="similarity")
-        np.testing.assert_array_almost_equal(np.diag(mat), [1.0, 1.0, 1.0])  # type: ignore[arg-type]
+        np.testing.assert_array_almost_equal(np.diag(mat), [1.0, 1.0, 1.0])
 
 
 class TestConditionalDistancesEdgeCases:
@@ -300,14 +300,14 @@ class TestMatrixSimilarity:
         cfg = Config(feature_types={0: "numeric"})
         gower = Gower(cfg).fit(data)
         mat = calculate_matrix(gower, data, matrix_type="similarity")
-        np.testing.assert_array_almost_equal(np.diag(mat), [1.0, 1.0, 1.0])  # type: ignore[arg-type]
+        np.testing.assert_array_almost_equal(np.diag(mat), [1.0, 1.0, 1.0])
 
     def test_similarity_matrix_diagonal_pandas(self) -> None:
         data = pd.DataFrame({"x": [1.0, 2.0, 3.0]})
         cfg = Config(feature_types={"x": "numeric"})
         gower = Gower(cfg).fit(data)
         mat = calculate_matrix(gower, data, matrix_type="similarity")
-        np.testing.assert_array_almost_equal(np.diag(mat), [1.0, 1.0, 1.0])  # type: ignore[arg-type]
+        np.testing.assert_array_almost_equal(np.diag(mat), [1.0, 1.0, 1.0])
 
 
 class TestDtypeEdgeCases:
