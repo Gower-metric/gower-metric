@@ -8,6 +8,7 @@ import pandas as pd
 from sklearn.preprocessing import OrdinalEncoder
 
 from gower_metric._typing import FittedEncoder, FloatDType, ObjectArray, ValueOrder
+from gower_metric.utils.transforms.encoding import _code_mapping
 
 
 def _fit_encoder(
@@ -41,6 +42,7 @@ def _fit_encoder(
     encoder = OrdinalEncoder(**options)  # type: ignore[no-untyped-call]
     encoder.fit(column.reshape(-1, 1))
     fitted: FittedEncoder = encoder
+    _code_mapping(fitted)  # stored now, so that transform changes nothing
     return fitted
 
 

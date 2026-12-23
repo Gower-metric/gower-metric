@@ -203,6 +203,19 @@ class TestMappingMemoisation:
 
         assert _code_mapping(enc) is _code_mapping(enc)
 
+    def test_transform_leaves_a_fitted_model_as_it_is(self) -> None:
+        """Another thread can pickle the model during the first transform."""
+        df = pd.DataFrame({"o": list("abca")})
+        config = Config(
+            feature_types={"o": "categorical_ordinal"},
+            categorical_ordinal_values_order={"o": list("abc")},
+        )
+        gower = Gower(config).fit(df)
+        encoder = gower.ordinal_metadata[0]
+        fitted = set(vars(encoder))
+        gower.transform(df)
+        assert set(vars(encoder)) == fitted
+
     def test_mapping_survives_pickling(self) -> None:
         enc = _fit(list("abc"), np.float64, strict=False)
         _code_mapping(enc)
