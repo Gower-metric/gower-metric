@@ -51,18 +51,15 @@ inline void raise_if_missing(const CppConfig<T>& cfg, const T* data,
 }
 
 /// Writes NaN for each record that cannot be compared even with itself.
-template <typename Layout, typename T, typename TOut>
+template <typename T, typename TOut>
 inline void mark_undefined_diagonal(const CppConfig<T>& cfg, const T* data,
                                     TOut* out, const std::size_t n_rows) {
-  if constexpr (Layout::kHasDiagonal) {
-    const auto nf = static_cast<std::size_t>(cfg.n_features);
-    const auto nan =
-        static_cast<TOut>(std::numeric_limits<double>::quiet_NaN());
-    for (std::size_t i = 0; i < n_rows; ++i) {
-      const T* row = data + (i * nf);
-      if (!gower_detail::is_present(cfg.calculate_distance(row, row))) {
-        Layout::set_diagonal(out, n_rows, i, nan);
-      }
+  const auto nf = static_cast<std::size_t>(cfg.n_features);
+  const auto nan = static_cast<TOut>(std::numeric_limits<double>::quiet_NaN());
+  for (std::size_t i = 0; i < n_rows; ++i) {
+    const T* row = data + (i * nf);
+    if (!gower_detail::is_present(cfg.calculate_distance(row, row))) {
+      out[(i * n_rows) + i] = nan;
     }
   }
 }
@@ -123,26 +120,20 @@ struct SquareLayout {
   static void fill_diagonal(TOut* out, const std::size_t n, const TOut v) {
     for (std::size_t i = 0; i < n; ++i) out[(i * n) + i] = v;
   }
-
-  static constexpr bool kHasDiagonal = true;
-
-  template <typename TOut>
-  static void set_diagonal(TOut* out, const std::size_t n, const std::size_t i,
-                           const TOut v) {
-    out[(i * n) + i] = v;
-  }
 };
 
 }  // namespace gower_detail
 
-/// Computes each pair of records once; Layout decides where it is written.
-template <typename Layout, typename T, typename TOut = T>
-void compute_gower_upper(const CppConfig<T>& cfg, const T* data, TOut* out,
-                         const std::size_t n_rows, bool similarity) {
+/// Fills an n_rows x n_rows matrix with distances, or similarities (1 - d).
+/// The value of each pair of records goes to both (i, j) and (j, i).
+template <typename T, typename TOut = T>
+void compute_gower_matrix(const CppConfig<T>& cfg, const T* data, TOut* out,
+                          const std::size_t n_rows, bool similarity) {
+  using Layout = gower_detail::SquareLayout;
   const auto nf = static_cast<std::size_t>(cfg.n_features);
   gower_detail::raise_if_missing(cfg, data, n_rows * nf);
   Layout::fill_diagonal(out, n_rows, similarity ? TOut(1) : TOut(0));
-  gower_detail::mark_undefined_diagonal<Layout>(cfg, data, out, n_rows);
+  gower_detail::mark_undefined_diagonal(cfg, data, out, n_rows);
 
   if (n_rows < 2) return;
 
@@ -219,14 +210,6 @@ void compute_gower_upper(const CppConfig<T>& cfg, const T* data, TOut* out,
                       out, n_rows);
     }
   }
-}
-
-/// Fills an n_rows x n_rows matrix with distances, or similarities (1 - d).
-template <typename T, typename TOut = T>
-void compute_gower_matrix(const CppConfig<T>& cfg, const T* data, TOut* out,
-                          const std::size_t n_rows, bool similarity) {
-  compute_gower_upper<gower_detail::SquareLayout>(cfg, data, out, n_rows,
-                                                  similarity);
 }
 
 /// Fills an n_x x n_y matrix: every record of x against every record of y.
