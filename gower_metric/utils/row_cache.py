@@ -5,6 +5,7 @@ import os
 import threading
 import weakref
 from collections import OrderedDict
+from contextlib import suppress
 from typing import cast
 
 import numpy as np
@@ -132,7 +133,7 @@ class RowEncodeCache:
             return self._encode(a, b, transform, data_type)
 
         encoded_a, encoded_b = self._encode(a, b, transform, data_type)
-        with self._lock:
+        with suppress(TypeError), self._lock:  # some values refuse ==
             self._store(key_a, encoded_a)
             self._store(key_b, encoded_b)
         return encoded_a, encoded_b

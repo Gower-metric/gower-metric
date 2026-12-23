@@ -9,6 +9,7 @@ import pickle
 import signal
 import warnings
 from collections.abc import Callable
+from decimal import Decimal
 from typing import Any
 
 import numpy as np
@@ -313,6 +314,14 @@ class TestOutOfRangeStillReported:
 
 
 class TestUncacheableRecords:
+    def test_equal_rows_whose_values_do_not_compare(self) -> None:
+        """``Decimal(1)`` and ``np.int64(1)`` have one hash, but ``==`` raises."""
+        config = Config(feature_types={0: "numeric", 1: "categorical_nominal"})
+        gower = Gower(config).fit(np.array([[1, "a"], [2, "b"]], dtype=object))
+        a, b = [Decimal(1), "a"], [np.int64(1), "a"]
+
+        assert gower(a, b) == gower(b, a) == 0.0
+
     def test_unhashable_record_is_encoded_every_time(self) -> None:
         """A list inside a record cannot be keyed; that must not raise."""
         cache = RowEncodeCache()
