@@ -6,6 +6,7 @@ import warnings
 from collections.abc import Generator
 from contextlib import contextmanager
 from contextvars import ContextVar
+from enum import Enum
 from typing import TYPE_CHECKING, cast
 
 import numpy as np
@@ -52,6 +53,25 @@ def categories_survive(model: "Gower", arr: AnyArray) -> bool:
     return bool(((part == part.astype(model.data_type)) | missing).all())
 
 
+def _as_table(model: "Gower", X: DataFrameOrArray) -> AnyArray:
+    """Return ``X`` as an array, which has to have the columns of ``fit``."""
+    arr = as_array(X)
+    if arr.shape[1:] != (model.n_feats,):
+        msg = f"The model was fitted on {model.n_feats} columns, got shape {arr.shape}."
+        raise ValueError(msg)
+    return arr
+
+
+def _is_record(Y: DataFrameOrArray | None) -> bool:
+    """Whether ``Y`` is one record; a list is a table if each of its items is a row."""
+    if isinstance(Y, (list, tuple)):  # converting it to find out would cost too much
+        return any(
+            issubclass(t, (str, bytes, Enum)) or not hasattr(t, "__len__")
+            for t in {*map(type, Y)}
+        )
+    return np.ndim(Y) == 1  # type: ignore[arg-type]
+
+
 def _as_native_matrix(model: "Gower", X: DataFrameOrArray) -> FloatArray:
     """Return a C-contiguous ``(n, n_features)`` array of ``model.data_type``.
 
@@ -63,8 +83,7 @@ def _as_native_matrix(model: "Gower", X: DataFrameOrArray) -> FloatArray:
         FloatArray: contiguous numeric array ready for the native kernel.
 
     """
-    arr = as_array(X)
-
+    arr = _as_table(model, X)
     if not np.issubdtype(arr.dtype, np.number) or not categories_survive(model, arr):
         with temporary_skip_oor(model):  # the kernel checks the range
             transformed = model.transform(X)
@@ -174,7 +193,8 @@ def calculate_matrix(
             the ``data_type`` argument. It must not share memory with ``X`` or
             ``Y``. Default None.
         Y (DataFrameOrArray | None): optional second set; when given,
-            returns the cross matrix X-vs-Y of shape (len(X), len(Y)). Default None.
+            returns the cross matrix X-vs-Y of shape (len(X), len(Y)). A 1-D
+            ``Y`` is one record and gives one column. Default None.
 
     Returns:
         FloatArray:
@@ -203,7 +223,8 @@ def calculate_matrix(
             >>> similarity_matrix = calculate_matrix(gower, data, matrix_type='similarity')
 
     Raises:
-        ValueError: If ``X`` is a scipy sparse matrix or ``matrix_type`` is unknown.
+        ValueError: If ``X`` is a scipy sparse matrix, ``matrix_type`` is unknown
+            or ``X`` or ``Y`` has a wrong number of columns.
         SharedMemoryError: If ``out`` shares memory with ``X`` or ``Y``.
 
     """
@@ -230,17 +251,18 @@ def calculate_matrix(
         raise ValueError(msg)
     similarity = matrix_type == "similarity"
 
+    others = cast("AnyArray", [Y] if _is_record(Y) else Y)
     if Y is not None and not any(
         np.issubdtype(Z.dtype, np.number) and categories_survive(gower, Z)
-        for Z in map(as_array, (X, Y))
+        for Z in (_as_table(gower, table) for table in (X, others))
     ):
-        raw = np.concatenate([as_array(X, object), np.atleast_2d(as_array(Y, object))])
+        raw = np.concatenate([as_array(X, object), as_array(others, object)])
         both = _as_native_matrix(gower, raw)
         data = both[: len(X)]
         data_y: FloatArray | None = both[len(X) :]
     else:
         data = _as_native_matrix(gower, X)
-        data_y = None if Y is None else _as_native_matrix(gower, Y)
+        data_y = None if Y is None else _as_native_matrix(gower, others)
     shape = (len(data), len(data) if data_y is None else len(data_y))
 
     target = np.dtype(data_type)
