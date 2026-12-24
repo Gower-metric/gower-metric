@@ -24,6 +24,16 @@ class TestFeatureTypeValidation:
         assert cfg.feature_types[0] == "numeric"
 
 
+class TestFeatureWeightsValidation:
+    @pytest.mark.parametrize("weight", [-1.0, float("nan"), float("inf")])
+    def test_negative_or_non_finite_weight_raises(self, weight: float) -> None:
+        with pytest.raises(ValidationError, match="finite and non-negative"):
+            Config(
+                feature_types={0: "numeric", 1: "numeric"},
+                feature_weights={0: 1.0, 1: weight},
+            )
+
+
 class TestKNeighborsValidation:
     def test_zero_raises(self) -> None:
         with pytest.raises(ValidationError):

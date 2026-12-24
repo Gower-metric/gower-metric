@@ -12,6 +12,7 @@ import pandas as pd
 import pytest
 
 from gower_metric import Config, Gower
+from gower_metric.utils.cpp_middleware import config_builder
 from gower_metric.utils.matrix.distance import calculate_matrix
 from tests.conftest import EDUCATION_LEVELS, generate_mixed_df
 from tests.cpp.conftest import (
@@ -158,6 +159,58 @@ class TestNativeValidation:
         with pytest.raises(ValueError, match="Invalid missing strategy"):
             expected_config_cls().configure_arguments(data)
 
+    def test_failed_configure_leaves_no_half_written_config(
+        self,
+        dtype: type[np.floating],
+        make_config_data: Callable[..., NativeConfigData],
+        expected_config_cls: type,
+    ) -> None:
+        data = make_config_data()
+        data.missing_strategy = "bogus"  # raised after the feature types are set
+        cfg = expected_config_cls()
+        with pytest.raises(ValueError, match="Invalid missing strategy"):
+            cfg.configure_arguments(data)
+
+        assert cfg.n_features == 0
+        assert (cfg.feature_weights, cfg.ranges, cfg.bandwidths) == ([], [], [])
+        with pytest.raises(ValueError, match="n_features"):
+            cfg.calculate_distance(np.zeros(2, dtype=dtype), np.ones(2, dtype=dtype))
+
+    @pytest.mark.parametrize(
+        ("field", "message"),
+        [
+            ("feature_weights", "feature_weights length"),
+            ("ranges", "ranges length"),
+            ("bandwidths", "bandwidths length"),
+            ("lower", "lower and upper"),
+            ("upper", "lower and upper"),
+            ("conditional_distances_threshold_coeff", "at least 1"),
+        ],
+    )
+    def test_failed_early_check_keeps_the_config(
+        self,
+        field: str,
+        message: str,
+        dtype: type[np.floating],
+        make_config_data: Callable[..., NativeConfigData],
+        expected_config_cls: type,
+    ) -> None:
+        good = make_config_data()
+        good.ranges = np.full(2, 2.0, dtype=dtype)  # so a partial write would show
+        cfg = expected_config_cls()
+        cfg.configure_arguments(good)
+        bad = make_config_data()  # rejected by validate(), before the try that resets
+        if field == "conditional_distances_threshold_coeff":
+            bad.conditional_distances_threshold_coeff = 0
+        else:
+            setattr(bad, field, np.ones(3, dtype=dtype))  # wrong length
+        with pytest.raises(ValueError, match=message):
+            cfg.configure_arguments(bad)
+
+        assert cfg.n_features == 2
+        x, y = np.zeros(2, dtype=dtype), np.ones(2, dtype=dtype)
+        assert cfg.calculate_distance(x, y) == 0.5
+
     def test_weights_length_mismatch_raises(
         self,
         dtype: type[np.floating],
@@ -240,6 +293,47 @@ class TestFeatureWeights:
             np.asarray([weights[i] for i in range(N_MIXED_FEATURES)]),
             rtol=1e-2,
         )
+
+
+class TestExcludedColumnsNotSent:
+    """C++ gets no codes, counts or bounds of a column it never reads."""
+
+    def test_no_codes_counts_or_bounds_of_an_excluded_column(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        df = pd.DataFrame(
+            {
+                "x": [0.0, 1.0, 2.0],
+                "b": pd.Series([np.nan] * 3, dtype=object),
+                "o": ["lo"] * 3,
+                "c": [2.0] * 3,
+            },
+        )
+        cfg = Config(
+            feature_types={
+                "x": "numeric",
+                "b": "binary_symmetric",
+                "o": "categorical_ordinal",
+                "c": "numeric",
+            },
+            categorical_ordinal_values_order={"o": ["lo", "hi"]},
+        )
+        with pytest.warns(UserWarning, match="Excluded"):
+            gower = Gower(cfg).fit(df)
+        sent: list[Any] = []
+
+        class Capture:
+            def configure_arguments(self, data: Any) -> None:
+                sent.append(data)
+
+        size = np.dtype(gower.data_type).itemsize
+        pair = (Capture, config_builder.CLASSES_BY_ITEMSIZE[size][1])
+        monkeypatch.setitem(config_builder.CLASSES_BY_ITEMSIZE, size, pair)
+        config_builder.build_cpp_config(gower)
+        assert gower.excluded_features == [1, 2, 3]
+        assert not {*sent[0].category_values, *sent[0].ordinal_counts} & {1, 2}
+        assert (sent[0].lower[3], sent[0].upper[3]) == (-np.inf, np.inf)
 
 
 class TestConfigFieldsCarried:
@@ -399,6 +493,37 @@ class TestGroupedKernelSemantics:
         x[0] = np.nan
         with pytest.raises(ValueError, match="Missing values detected"):
             _cpp(gower).calculate_distance(x, rows[1])
+
+    @pytest.mark.parametrize("change", ["empty weights", "excluded"])
+    def test_p_cat_of_a_hand_built_config(
+        self,
+        change: str,
+        dtype: type[np.floating],
+        make_config_data: Callable[..., NativeConfigData],
+        expected_config_cls: type,
+    ) -> None:
+        """Empty weights count every step-one variable; excluded ones do not count."""
+        grid = np.mgrid[0:2, 0:2, 0:2, 0:2].reshape(4, -1).T / [1, 1, 1, 2]
+        rows = grid.astype(dtype)
+
+        def distances(n_nominal: int, columns: list[int], **fields: Any) -> list[float]:
+            types = ("categorical_nominal",) * n_nominal + ("numeric",)
+            data = make_config_data(types, conditional_distances=True)
+            for name, value in fields.items():
+                setattr(data, name, value)
+            cfg = expected_config_cls()
+            cfg.configure_arguments(data)
+            x = rows[0, columns]
+            return [float(cfg.calculate_distance(x, y[columns])) for y in rows]
+
+        if change == "empty weights":
+            got = distances(3, [0, 1, 2, 3], feature_weights=np.empty(0, dtype=dtype))
+            assert got == distances(3, [0, 1, 2, 3])
+        else:
+            got = distances(3, [0, 1, 2, 3], excluded_features=[2])
+            assert got == distances(2, [0, 1, 3])
+        # A pair that differs on more than one counted nominal variable gets 1.
+        assert got.count(1.0) == (8 if change == "empty weights" else 4)
 
     @pytest.mark.parametrize("strategy", ["ignore", "max_dist"])
     def test_joint_absence_excluded_under_every_missing_strategy(
