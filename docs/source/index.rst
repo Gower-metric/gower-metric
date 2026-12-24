@@ -43,8 +43,6 @@ We understand that there are still some features missing in the current version 
 
 - Numerical pipeline optimizations.
    Currently, the package is optimized for clarity and correctness, but we plan to enhance its performance using lower-level languages (Cython) or Numba for JIT compilation.
-- GPU parallelization support.
-   Leveraging GPU capabilities can significantly speed up computations, especially for large datasets. We plan to explore libraries like CuPy or RAPIDS for this purpose.
 - Conditional distances support.
    Here is the problem. For now, conditional distances optimization is not being done iteratively. It compares calculated results with set, by user, threshold.
    That's it. It is possible to make it iterative, so the algorithm will keep changing the threshold until it reaches desired state. However,
@@ -52,7 +50,7 @@ We understand that there are still some features missing in the current version 
 - Advanced weights optimization techniques.
    Currently, the package supports basic weight handling methodology. We plan to implement more advanced handling, saving and loading weights to/from files.
 - Kernel density estimator bandwidth selection methods.
-   Currently, the package supports Silverman's rule of thumb for bandwidth selection. We plan to add more methods, such as Scott's rule.
+   Currently, the package supports Silverman's rule of thumb for bandwidth selection. We plan to add more methods.
 
 If you have any suggestions or would like to contribute to these improvements, please feel free to reach out.
 

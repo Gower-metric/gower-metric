@@ -180,7 +180,6 @@ Where:
 - :math:`h_k` – the KDE's bandwidth, estimated using one of:
 
   - **Silverman:** :math:`h_k = \frac{c}{\sqrt[5]{n}} \min(\mathrm{std}_k, \frac{IQR_k}{1.34})`
-  - **Scott:** :math:`h_k = \frac{c}{\sqrt[5]{n}} \mathrm{std}_k`
   - **Sheather-Jones:** minimizes asymptotic MISE  
     :math:`MISE(h) = E \int (\hat{f}(x;h) - f(x))^2 dx`
 
