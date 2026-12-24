@@ -1,0 +1,170 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  wheels:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: linux-x86_64, os: ubuntu-latest, arch: x86_64}
+          - {name: linux-aarch64, os: ubuntu-24.04-arm, arch: aarch64}
+          - name: macos-x86_64
+            os: macos-15-intel
+            arch: x86_64
+            libomp: osx-64/llvm-openmp-23.1.7-h6158462_0.conda
+            libomp-sha256: 127c799086f485fb6d742cd15d6c0645b490d5ceb49da0a007a6822578f38fc1
+          - name: macos-arm64
+            os: macos-latest
+            arch: arm64
+            libomp: osx-arm64/llvm-openmp-23.1.7-ha11b98b_0.conda
+            libomp-sha256: dab8d391ac3e5f1fcc4ed03fa6a15a44063a578a0fc8f6c8b914a506e987239b
+          - {name: windows-x64, os: windows-2025, arch: AMD64}
+          - {name: windows-arm64, os: windows-11-arm, arch: ARM64}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Provide libomp (macOS)
+        if: runner.os == 'macOS'
+        env:
+          LIBOMP: ${{ matrix.libomp }}
+          SHA256: ${{ matrix.libomp-sha256 }}
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSL -o libomp.conda "https://conda.anaconda.org/conda-forge/$LIBOMP"
+          echo "$SHA256  libomp.conda" | shasum -a 256 -c
+          mkdir libomp
+          unzip -p libomp.conda 'pkg-*' | zstd -d | tar -xf - -C libomp
+          echo "OpenMP_ROOT=$RUNNER_TEMP/libomp" >> "$GITHUB_ENV"
+          echo "CMAKE_ARGS=-DCMAKE_INSTALL_RPATH_USE_LINK_PATH=ON" >> "$GITHUB_ENV"
+
+      - name: Set up Visual Studio (Windows)
+        if: runner.os == 'Windows'
+        uses: TheMrMilchmann/setup-msvc-dev@b01428496a7be6ea8716337c299ffccc9fadc0c8  # v4.1.1
+        with:
+          arch: ${{ matrix.arch }}
+
+      - name: Install LLVM 22 (Windows x64)
+        if: matrix.name == 'windows-x64'
+        run: >-
+          choco install llvm --version=22.1.8 --force --checksumtype64=sha256
+          --checksum64=16e5709785fef73c854646241c4a92c5cd574318d1b33c63330dd7721903e55c
+
+      - name: Use clang-cl (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          echo "C:\Program Files\LLVM\bin" >> $env:GITHUB_PATH
+          echo "CC=clang-cl" >> $env:GITHUB_ENV
+          echo "CXX=clang-cl" >> $env:GITHUB_ENV
+          echo "CMAKE_GENERATOR=Ninja" >> $env:GITHUB_ENV
+          echo "OpenMP_ROOT=C:/Program Files/LLVM" >> $env:GITHUB_ENV
+          Copy-Item "C:\Program Files\LLVM\bin\libomp.dll" C:\Windows\System32
+
+      - name: Add the licences of the bundled libraries
+        shell: bash
+        run: cat .github/wheel-licenses/{all,"$RUNNER_OS"}.txt >> LICENSE.txt
+
+      - name: Build and test the wheels
+        uses: pypa/cibuildwheel@c00fd09edf27d24e38c7ca523f71e198115bee93  # v4.4.0
+        env:
+          CIBW_ARCHS: ${{ matrix.arch }}
+          CIBW_SKIP: "*-musllinux_*"
+          MACOSX_DEPLOYMENT_TARGET: "11.0"
+          CIBW_TEST_REQUIRES: pytest pytest-cov
+          CIBW_TEST_COMMAND: >-
+            pytest --no-cov {project}/tests/gower_api {project}/tests/cpp &&
+            python -c "import zipfile; from gower_metric.cpp import HAS_FLOAT16;
+            assert HAS_FLOAT16;
+            assert any('libgomp' in n or 'libomp' in n for n in zipfile.ZipFile(r'{wheel}').namelist())"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: ${{ matrix.name }}
+          path: wheelhouse/*.whl
+
+  sdist:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build the sdist
+        run: pipx run build --sdist
+
+      - name: Check that the tag matches the version in pyproject.toml
+        if: github.ref_type == 'tag'
+        run: test -f "dist/gower_metric-${GITHUB_REF_NAME#v}.tar.gz"
+
+      - name: Install from the sdist
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install dist/*.tar.gz
+          "$RUNNER_TEMP/venv/bin/python" -P -c "import gower_metric.cpp.cpp_engine"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: sdist
+          path: dist/*.tar.gz
+
+  testpypi:
+    name: Publish to TestPyPI
+    if: github.event_name == 'push'
+    needs: [wheels, sdist]
+    runs-on: ubuntu-latest
+    environment: testpypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Check that no file is missing
+        run: test "$(find dist -type f | wc -l)" -eq 43
+
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086  # v1.14.3
+        with:
+          repository-url: https://test.pypi.org/legacy/
+
+  pypi:
+    name: Publish to PyPI
+    needs: testpypi
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          path: dist
+          merge-multiple: true
+
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086  # v1.14.3
+
+  github-release:
+    name: Create the GitHub Release
+    needs: pypi
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PRERELEASE: ${{ contains(github.ref_name, 'a') || contains(github.ref_name, 'b') || contains(github.ref_name, 'rc') }}
+        run: gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes --prerelease="$PRERELEASE"
