@@ -47,8 +47,22 @@ if(OpenMP_CXX_FOUND)
   target_link_libraries(cpp_engine PRIVATE OpenMP::OpenMP_CXX)
 endif()
 
-target_compile_options(cpp_engine PRIVATE
-  $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-ffp-contract=off;-fno-trapping-math>)
+if(MSVC AND CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+  target_compile_options(cpp_engine PRIVATE
+    /clang:-ffp-contract=off /clang:-fno-trapping-math)
+
+  execute_process(
+    COMMAND "${CMAKE_CXX_COMPILER}" /clang:--rtlib=compiler-rt /clang:-print-libgcc-file-name
+    OUTPUT_STRIP_TRAILING_WHITESPACE
+    OUTPUT_VARIABLE COMPILER_RT)
+  file(TO_CMAKE_PATH "${COMPILER_RT}" COMPILER_RT)
+  if(EXISTS "${COMPILER_RT}")
+    target_link_libraries(cpp_engine PRIVATE "${COMPILER_RT}")
+  endif()
+else()
+  target_compile_options(cpp_engine PRIVATE
+    $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-ffp-contract=off;-fno-trapping-math>)
+endif()
 
 install(TARGETS cpp_engine LIBRARY DESTINATION gower_metric/cpp)
 
