@@ -1,5 +1,5 @@
 [build-system]
-requires = ["nanobind>=3.1", "scikit-build-core"]
+requires = ["nanobind>=3.1,<4", "scikit-build-core>=0.11"]
 build-backend = "scikit_build_core.build"
 
 [project]
@@ -24,6 +24,7 @@ maintainers = [
 ]
 description = "A Python implementation of the Gower distance metric for mixed data types."
 readme = "README.md"
+license = "MIT"
 license-files = ["LICENSE.txt"]
 keywords = ["gower", "mixed-data", "machine-learning"]
 classifiers = [
@@ -47,7 +48,7 @@ classifiers = [
 Documentation = "https://gower-metric.readthedocs.io/en/latest/"
 Repository = "https://github.com/Gower-metric/gower-metric"
 Issues = "https://github.com/Gower-metric/gower-metric/issues"
-Changelog = "https://github.com/Gower-metric/gower-metric/blob/master/CHANGELOG.md"
+Changelog = "https://github.com/Gower-metric/gower-metric/blob/main/CHANGELOG.md"
 
 [tool.scikit-build]
 sdist.exclude = [
