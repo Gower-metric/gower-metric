@@ -34,17 +34,19 @@ Implementation of Gower's Metric in Python.
 
 <sup>1)</sup> No wheels: [cibuildwheel v4.0.0](https://cibuildwheel.pypa.io/en/stable/changelog/#v400) removed the experimental free-threaded CPython 3.13 builds. Free-threaded CPython 3.14t and 3.15t are supported.
 
+Wheels are built for x86-64 and ARM64: Linux with glibc 2.28 or newer, macOS 11 or newer and Windows. On ARM Macs, scikit-learn's own wheels need macOS 12.
+
 Supported and tested numerical scalar types:
 
 | Data type | Linux | macOS | Windows |
 |:---:|:---:|:---:|:---:|
-| `numpy.float16` | ✅ | ✅ | ❌<sup>2)</sup> |
-| `numpy.float32` | ✅ | ✅ | ⚠️ |
-| `numpy.float64` | ✅ | ✅ | ⚠️ |
+| `numpy.float16` | ✅ | ✅ | ✅<sup>2)</sup> |
+| `numpy.float32` | ✅ | ✅ | ✅ |
+| `numpy.float64` | ✅ | ✅ | ✅ |
 
-Legend: ✅ - supported and tested, ⚠️ - might work but not tested, ❌ - not supported
+Legend: ✅ - supported and tested, ❌ - not supported
 
-<sup>2)</sup> The Windows wheels are built with MSVC, which has no `_Float16`, so `data_type=numpy.float16` raises `NotImplementedError` there. Use `numpy.float32` or `numpy.float64`.
+<sup>2)</sup> The Windows wheels are built with clang-cl. MSVC has no `_Float16`, so if you build from source with it, `data_type=numpy.float16` raises `NotImplementedError`. Use `numpy.float32` or `numpy.float64` then.
 
 ## Documentation
 
@@ -100,7 +102,7 @@ distance = gower(data[0], data[1])
 ### Transformation
 
 We also provide a way to transform original data into its numerical representation. It can be very useful when working with external libraries, 
-such as scikit-learn and scipy. More about how to use them with gower-metric can be found within [examples](examples) folder and documentation.
+such as scikit-learn and scipy. More about how to use them with gower-metric can be found within [examples](https://github.com/Gower-metric/gower-metric/tree/main/examples) folder and documentation.
 
 ```python
 import numpy as np
@@ -141,11 +143,11 @@ require only numerical input data.
 
 ### Examples
 
-Besides above description and documentation, we provide easy to copy-paste jupyter notebooks under the [examples](examples) folder.
+Besides above description and documentation, we provide easy to copy-paste jupyter notebooks under the [examples](https://github.com/Gower-metric/gower-metric/tree/main/examples) folder.
 
 ## Contribution
 
-Please refer to the [CONTRIBUTING](.github/CONTRIBUTING.md) file.
+Please refer to the [CONTRIBUTING](https://github.com/Gower-metric/gower-metric/blob/main/.github/CONTRIBUTING.md) file.
 
 ## History
 
