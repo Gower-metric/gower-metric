@@ -61,3 +61,10 @@ poetry.lock
 results/
 scripts/
 .license-header.generated.txt
+.claude/
+.superpowers/
+claude-handoff/
+cmake-build-debug/
+sources/
+TODO.md
+graphify-out/
