@@ -53,8 +53,8 @@ Changelog = "https://github.com/Gower-metric/gower-metric/blob/main/CHANGELOG.md
 [tool.scikit-build]
 sdist.exclude = [
     ".*", "/benchmarks", "/comparison", "/data", "/docs", "/examples", "/tests",
-    "/CHANGELOG.md", "/CITATION.cff", "/TODO.md", "/mypy.ini", "/ruff.toml", "/tox.toml",
-    "/uv.lock",
+    "/CHANGELOG.md", "/CITATION.cff", "/ROADMAP.md", "/TODO.md", "/mypy.ini", "/ruff.toml",
+    "/tox.toml", "/uv.lock",
 ]
 wheel.exclude = ["*.cpp", "*.hpp"]
 
