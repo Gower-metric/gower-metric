@@ -14,6 +14,7 @@ from pydantic import ValidationError
 
 from gower_metric import Config, Gower
 from gower_metric.core.exceptions import IllegalStateError
+from gower_metric.cpp import HAS_FLOAT16
 from gower_metric.utils.matrix.distance import calculate_matrix
 from gower_metric.utils.similarity import calculate_similarity
 from tests.conftest import NUMPY_NUMERIC_TYPES
@@ -358,6 +359,33 @@ class TestDtypeEdgeCases:
     def test_an_exact_column_with_an_iqr_of_zero_gives_no_warning(self) -> None:
         config = Config(feature_types={0: "numeric"}, scale_method="iqr")
         Gower(config).fit(np.array([[0.0]] * 5 + [[1.0]]))
+
+    @pytest.mark.skipif(not HAS_FLOAT16, reason="the build lacks float16")
+    @pytest.mark.parametrize("calculation", ["kaufman", "podani"])
+    def test_float16_tells_2049_ordinal_levels_apart(
+        self,
+        calculation: Literal["kaufman", "podani"],
+    ) -> None:
+        """One level more would share its code with another, so fit refuses it."""
+        X = pd.DataFrame({"day": [f"{i:04}" for i in range(2050)], "x": range(2050)})
+        few, many = (
+            Config(
+                feature_types={"day": "categorical_ordinal", "x": "numeric"},
+                categorical_ordinal_values_order={"day": [*X["day"][:n]]},
+                categorical_ordinal_calculation_type=calculation,
+                feature_weights={"day": 1.0, "x": 0.0},
+                data_type=np.float16,
+            )
+            for n in (2049, 2050)
+        )
+        gower = Gower(few).fit(X[:2049])
+        assert gower(X.iloc[2047], X.iloc[2048]) > 0
+        nominal = Config(feature_types={0: "categorical_nominal"}, data_type=np.float16)
+        for config, table in ((many, X), (nominal, X[["day"]])):
+            with pytest.raises(ValueError, match="2048 and 2049, whose codes float"):
+                Gower(config).fit(table)
+        with pytest.warns(UserWarning, match="constant"):  # and drops the column
+            Gower(many).fit(X.assign(day="0000"))
 
 
 class TestTransformDoesNotMutateFitMetadata:

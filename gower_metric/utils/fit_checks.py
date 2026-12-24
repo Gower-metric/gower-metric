@@ -11,7 +11,7 @@ import numpy as np
 import pandas as pd
 
 from gower_metric._typing import ObjectArray
-from gower_metric.utils.transforms.encoding import fitted_codes
+from gower_metric.utils.transforms.encoding import _code_mapping, fitted_codes
 
 if TYPE_CHECKING:
     from gower_metric.core.metric import Gower
@@ -19,7 +19,10 @@ if TYPE_CHECKING:
 
 def check_precision(model: "Gower", col_names: Sequence[object] | None) -> None:
     """Refuse fitted codes or ranges that ``model.data_type`` cannot hold."""
-    for j, codes in fitted_codes(model).items():
+    ordinal = {j: _code_mapping(e) for j, e in model.ordinal_metadata.items()}
+    for j in constant_features(model):  # dropped, so its codes are never read
+        ordinal.pop(j, None)
+    for j, codes in {**fitted_codes(model), **ordinal}.items():
         stored: dict[float, object] = {}
         for value, code in codes.items():
             clash = stored.setdefault(float(model.data_type(code)), value)
