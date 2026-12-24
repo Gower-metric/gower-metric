@@ -76,6 +76,15 @@ class TestSilvermanBandwidth:
         h = silverman.bandwidth(data)
         assert h > 0
 
+    def test_width(self) -> None:
+        """D'Orazio (2021): h = c * min(s, IQR / 1.34) / n^(1/5); here n^(1/5) = 2."""
+        # Both have 32 values and IQR = 2; s, over n - 1, is below IQR / 1.34 in one.
+        even = np.repeat([0.0, 2.0, np.nan], 16)
+        outliers = np.repeat([-100.0, 0.0, 2.0, 100.0], [7, 9, 9, 7])
+        s = np.sqrt(32 / 31)
+        assert silverman.bandwidth(even) == pytest.approx(1.06 * s / 2)
+        assert silverman.bandwidth(outliers, c=0.9) == pytest.approx(0.9 * 2 / 1.34 / 2)
+
 
 class TestKnnBandwidth:
     def test_single_point_returns_zero(self) -> None:
