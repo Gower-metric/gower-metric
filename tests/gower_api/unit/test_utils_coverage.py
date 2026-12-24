@@ -1,14 +1,13 @@
 # Copyright (c) 2025 - 2026 the gower-metric developers
 # SPDX-License-Identifier: MIT
 
-"""Tests for utility functions — aux, cat_ord_ut, ranges, silverman, knn_bandwidth, categorical_ut."""
+"""Tests for utility functions — to_array, auxiliary, ranges, silverman, knn."""
 
 import numpy as np
 import pandas as pd
 import pytest
 
 from gower_metric.utils.auxiliary import all_ones_off_diagonal
-from gower_metric.utils.cat_ord_ut import map_ordered_values
 from gower_metric.utils.discretization_types import knn, silverman
 from gower_metric.utils.ranges import (
     check_out_of_range,
@@ -142,12 +141,3 @@ class TestCheckOutOfRangeEdgeCases:
             )
             == []
         )
-
-
-class TestMapOrderedValuesEdgeCases:
-    def test_empty_order_yields_no_ranks(self) -> None:
-        mapping, min_rank, max_rank = map_ordered_values([])
-
-        assert mapping == {}
-        assert min_rank is None
-        assert max_rank is None
