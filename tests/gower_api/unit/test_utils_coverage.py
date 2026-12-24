@@ -51,9 +51,10 @@ class TestScaleMethod:
         assert scale_span(np.array([]), "range") == 0.0
 
     def test_iqr_method(self) -> None:
-        arr = np.array([1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0])
+        arr = np.array([-100.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 100.0])
         result = scale_span(arr, "iqr")
-        assert result > 0
+        # The quartiles, by linear interpolation, are 3.25 and 7.75.
+        assert result == 4.5
 
     def test_unknown_method_raises(self) -> None:
         with pytest.raises(ValueError, match="Unknown method"):
@@ -102,6 +103,15 @@ class TestKnnBandwidth:
         data = np.arange(20, dtype=float)
         h = knn.bandwidth(data, k=3)
         assert h > 0
+
+    def test_width(self) -> None:
+        """The median distance between values k places apart in sorted order."""
+        x = np.array([100.0, 3.0, np.nan, 0.0, 12.0, 1.0, np.nan, 20.0, 7.0])
+        # Sorted: 0, 1, 3, 7, 12, 20, 100. One place apart: 1, 2, 4, 5, 8, 80.
+        assert knn.bandwidth(x, k=1) == 4.5
+        # By default k is 2, sqrt(7) rounded down. Two places apart: 3, 6, 9, 13, 88.
+        assert knn.bandwidth(x) == 9.0
+        assert knn.bandwidth(x, k=50) == 100.0  # k is at most 6
 
 
 class TestNumericBoundsEdgeCases:
