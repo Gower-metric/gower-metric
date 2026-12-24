@@ -26,7 +26,7 @@ def as_floats(values: AnyArray, dtype: FloatDType = np.float64) -> FloatArray:
     except TypeError:  # the cast refuses pd.NA
         return np.where(pd.isna(values), np.nan, values).astype(dtype)
     kind = values.dtype.kind
-    if kind in "Mm" or (kind == "O" and (floats < -9e18).any()):
+    if kind in "Mm" or (kind == "O" and (floats < -9e18).any()):  # noqa: PLR2004
         floats[pd.isna(values)] = np.nan
     return floats.astype(dtype, copy=False)
 
@@ -199,7 +199,8 @@ def check_out_of_range(
 
 
 def enforce_oor_policy(
-    *arrays: DataFrameOrArray,
+    X: DataFrameOrArray,
+    *,
     strategy: OutOfRangeStrategy,
     numeric_indices: list[int],
     numeric_mins: FloatArray,
@@ -212,13 +213,11 @@ def enforce_oor_policy(
 ) -> None:
     """Enforce the out-of-range policy for numeric and ratio-scale columns.
 
-    Accepts one or more arrays (like scikit-learn's X, y pattern) and checks
-    all of them for values outside the fitted [min, max]. Collects violations
-    across all arrays into a single warning or error.
-    Does nothing when strategy is 'clip'.
+    Checks for values outside the fitted [min, max] and collects the violations
+    into a single warning or error. Does nothing when strategy is 'clip'.
 
     Args:
-        *arrays (DataFrameOrArray): one or more inputs of shape (n_samples, n_features).
+        X (DataFrameOrArray): input of shape (n_samples, n_features).
         strategy (OutOfRangeStrategy): 'clip', 'warning', or 'error'.
         numeric_indices (list[int]): fitted numeric column indices.
         numeric_mins (FloatArray): fitted minimums for numeric columns.
@@ -237,29 +236,28 @@ def enforce_oor_policy(
         return
 
     oor_details: list[str] = []
-    for arr in arrays:
-        if numeric_indices and numeric_mins.size > 0:
-            oor_details.extend(
-                check_out_of_range(
-                    arr,
-                    numeric_indices,
-                    numeric_mins,
-                    numeric_maxs,
-                    "numeric",
-                    data_type,
-                ),
-            )
-        if ratio_scale_indices and ratio_mins.size > 0:
-            oor_details.extend(
-                check_out_of_range(
-                    arr,
-                    ratio_scale_indices,
-                    ratio_mins,
-                    ratio_maxs,
-                    "ratio_scale",
-                    data_type,
-                ),
-            )
+    if numeric_indices and numeric_mins.size > 0:
+        oor_details.extend(
+            check_out_of_range(
+                X,
+                numeric_indices,
+                numeric_mins,
+                numeric_maxs,
+                "numeric",
+                data_type,
+            ),
+        )
+    if ratio_scale_indices and ratio_mins.size > 0:
+        oor_details.extend(
+            check_out_of_range(
+                X,
+                ratio_scale_indices,
+                ratio_mins,
+                ratio_maxs,
+                "ratio_scale",
+                data_type,
+            ),
+        )
     if not oor_details:
         return
 
