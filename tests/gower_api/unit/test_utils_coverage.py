@@ -85,6 +85,14 @@ class TestSilvermanBandwidth:
         assert silverman.bandwidth(even) == pytest.approx(1.06 * s / 2)
         assert silverman.bandwidth(outliers, c=0.9) == pytest.approx(0.9 * 2 / 1.34 / 2)
 
+    def test_width_of_tiny_values(self) -> None:
+        """Their squares are too small for a float."""
+        x = np.arange(1.0, 11.0)
+        tiny = 2.0**-560
+        assert silverman.bandwidth(x * tiny) == silverman.bandwidth(x) * tiny
+        x, small = np.append(x, 1e300), np.append(x * tiny, 1e300)
+        assert silverman.bandwidth(small) == silverman.bandwidth(x) * tiny
+
 
 class TestKnnBandwidth:
     def test_single_point_returns_zero(self) -> None:
@@ -111,6 +119,20 @@ class TestKnnBandwidth:
         # By default k is 2, sqrt(7) rounded down. Two places apart: 3, 6, 9, 13, 88.
         assert knn.bandwidth(x) == 9.0
         assert knn.bandwidth(x, k=50) == 100.0  # k is at most 6
+
+    def test_width_of_huge_gaps(self) -> None:
+        """The sum of the two middle gaps is too large for a float."""
+        x = np.array([0.0, 1e307, 1e308, 1.7e308])
+        assert knn.bandwidth(x) == pytest.approx(1.3e308)
+        x = np.array([-32752.0, 32752.0])  # 65504 apart, the largest float16
+        assert knn.bandwidth(x, 1, np.float16) == 65504
+
+    def test_width_where_numpy_raises_on_underflow(self) -> None:
+        x = np.array([1e-310, 0.3, 0.55, 1.0])
+        tiny = np.arange(1.0, 11.0) * 1e-310
+        with np.errstate(under="raise"):
+            assert knn.bandwidth(x, 1, np.float64) == pytest.approx(0.3)
+            assert silverman.bandwidth(tiny) > 0
 
 
 class TestNumericBoundsEdgeCases:

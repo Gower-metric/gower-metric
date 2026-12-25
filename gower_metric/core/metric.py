@@ -423,6 +423,7 @@ class Gower:
                     silverman.bandwidth(
                         as_floats(arr[:, j]),
                         c=self.silverman_constant,
+                        dtype=self.data_type,
                     )
                     for j in self.ratio_scale_indices
                 ],
@@ -433,16 +434,21 @@ class Gower:
                     silverman.bandwidth(
                         as_floats(arr[:, j]),
                         c=self.silverman_constant,
+                        dtype=self.data_type,
                     )
                     for j in self.numeric_indices
                 ],
                 dtype=float,
             )
         elif self.discretization == knn.NAME:
+            one = getattr(X, "dtype", None)
+            dtypes = X.dtypes if isinstance(X, pd.DataFrame) else [one] * self.n_feats
+            kinds = [getattr(t, "type", None) for t in dtypes]
+            given = [t if t in (np.float16, np.float32) else np.float64 for t in kinds]
             self._h_ratio = np.array(
                 [
                     knn.bandwidth(
-                        as_floats(arr[:, j]),
+                        as_floats(arr[:, j], given[j]),
                         k=self.k_neighbors,
                         dtype=self.data_type,
                     )
@@ -453,7 +459,7 @@ class Gower:
             self._h_numeric = np.array(
                 [
                     knn.bandwidth(
-                        as_floats(arr[:, j]),
+                        as_floats(arr[:, j], given[j]),
                         k=self.k_neighbors,
                         dtype=self.data_type,
                     )
