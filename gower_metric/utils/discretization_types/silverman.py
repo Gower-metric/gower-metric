@@ -6,6 +6,7 @@ from typing import Final
 import numpy as np
 
 from gower_metric._typing import FloatArray, FloatDType
+from gower_metric.utils.ranges import window_in_precision
 
 MIN_SAMPLES: int = 2
 NAME: Final = "silverman"
@@ -43,11 +44,6 @@ def bandwidth(
     # Room for the rounding above, so that a gap equal to h stays inside.
     room = 4 * np.spacing(max(h, abs(q25), abs(q75)))
     h += min(1e-12 * h, room, max(1 / 1024, 4 * np.spacing(h)))
-    with np.errstate(over="ignore", invalid="ignore"):
-        window = np.asarray(h, dtype)
-        steps = x / max(np.spacing(window), 0.125)
-        exact = (steps == np.trunc(steps)) & (x == x.astype(dtype))
-    if h < float(window) and exact.all():
-        h = np.nextafter(window, 0)  # rounded up, it lets in a wider gap
+    h = float(max(h, 0.0))
 
-    return float(max(h, 0.0))
+    return h if dtype is None else window_in_precision(h, x, dtype)

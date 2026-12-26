@@ -13,7 +13,7 @@ struct NumericParams {
   /// Fitted range or IQR of every feature.
   const T* ranges;
   /// Window of every feature: a difference this small counts as 0.
-  const T* bandwidths;
+  const double* bandwidths;
   int i;
 };
 
@@ -23,11 +23,12 @@ template <typename T>
 auto compute_numeric_diff(const NumericParams<T>& params) -> T {
   const int i = params.i;
   const T abs_diff = gower_detail::abs_diff(params.x[i], params.y[i]);
+  const double gap = gower_detail::exact_gap(params.x[i], params.y[i]);
 
   if (params.ranges[i] > 0) {
     T diff = static_cast<T>(abs_diff / params.ranges[i]);
 
-    if (params.bandwidths[i] > 0 && abs_diff <= params.bandwidths[i]) {
+    if (params.bandwidths[i] > 0 && gap <= params.bandwidths[i]) {
       return T(0.0);
     }
 
@@ -35,7 +36,7 @@ auto compute_numeric_diff(const NumericParams<T>& params) -> T {
     return diff;
   }
 
-  return abs_diff > params.bandwidths[i] ? T(1.0) : T(0.0);
+  return gap > params.bandwidths[i] ? T(1.0) : T(0.0);
 }
 
 // EOF

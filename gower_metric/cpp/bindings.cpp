@@ -300,7 +300,10 @@ void register_config(const RegisterConfigParams<T>& params) {
                 const T* a = check_rows(self, x.data(), 1, fixed_x, unseen);
                 const T* b = check_rows(self, y.data(), 1, fixed_y, unseen);
                 unseen.warn(2);
-                return self.calculate_distance(a, b);
+                const T distance = self.calculate_distance(a, b);
+                gower_detail::raise_if_missing(self, a, x.shape(0));
+                gower_detail::raise_if_missing(self, b, y.shape(0));
+                return distance;
               },
               "x"_a.noconvert(), "y"_a.noconvert(),
               nb::call_guard<nb::gil_scoped_release>(),

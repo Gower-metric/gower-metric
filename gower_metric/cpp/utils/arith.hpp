@@ -36,6 +36,12 @@ inline auto abs_diff(const T a, const T b) -> T {
   }
 }
 
+/// The difference in double, not rounded to T, to compare with a window.
+template <typename T>
+inline auto exact_gap(const T a, const T b) -> double {
+  return std::fabs(static_cast<double>(a) - static_cast<double>(b));
+}
+
 template <typename T>
 inline auto level_index(const T code, const std::size_t levels) -> std::size_t {
   const auto c = static_cast<double>(code);

@@ -30,9 +30,9 @@ using ConfigVector =
 template <typename T>
 struct CppConfigData {
   std::vector<std::string> feature_types;
-  ConfigVector<T> feature_weights;
+  ConfigVector<double> feature_weights;
   ConfigVector<T> ranges;
-  ConfigVector<T> bandwidths;
+  ConfigVector<double> bandwidths;
 
   // out-of-range bounds
   ConfigVector<T> lower;
@@ -88,8 +88,10 @@ template <typename T>
 struct CppConfig {
   std::vector<FeatureTypes> feature_types;
   std::vector<T> feature_weights;
+  /// The weights before rounding to T, for step one of conditional distances.
+  std::vector<double> exact_weights;
   std::vector<T> ranges;
-  std::vector<T> bandwidths;
+  std::vector<double> bandwidths;
   std::vector<T> lower;
   std::vector<T> upper;
 

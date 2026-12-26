@@ -65,9 +65,8 @@ void CppConfig<T>::configure_arguments(const CppConfigData<T>& data) {
                         &checked_features}) {
       group->clear();
     }
-    for (auto* values : {&feature_weights, &ranges, &bandwidths}) {
-      values->clear();
-    }
+    for (auto* values : {&feature_weights, &ranges}) values->clear();
+    for (auto* values : {&exact_weights, &bandwidths}) values->clear();
     throw;
   }
 }
@@ -115,15 +114,15 @@ void CppConfig<T>::configure_locked(const CppConfigData<T>& data) {
     }
   }
 
-  if (weights_size == 0) {
-    feature_weights.clear();
-  } else {
-    const T* w_ptr = data.feature_weights.data();
-    feature_weights.assign(w_ptr, w_ptr + weights_size);
+  feature_weights.clear();
+  exact_weights.clear();
+  for (std::size_t i = 0; i < weights_size; ++i) {
+    exact_weights.push_back(data.feature_weights.data()[i]);
+    feature_weights.push_back(static_cast<T>(exact_weights[i]));
   }
   uniform_weights = true;
-  for (const T w : feature_weights) {
-    if (w != T(1)) {
+  for (const double w : exact_weights) {
+    if (w != 1) {
       uniform_weights = false;
       break;
     }
@@ -131,7 +130,7 @@ void CppConfig<T>::configure_locked(const CppConfigData<T>& data) {
 
   const T* r_ptr = data.ranges.data();
   ranges.assign(r_ptr, r_ptr + ranges_size);
-  const T* b_ptr = data.bandwidths.data();
+  const double* b_ptr = data.bandwidths.data();
   bandwidths.assign(b_ptr, b_ptr + bandwidths_size);
   lower.assign(data.lower.data(), data.lower.data() + n);
   upper.assign(data.upper.data(), data.upper.data() + n);

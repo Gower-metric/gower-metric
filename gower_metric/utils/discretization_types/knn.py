@@ -6,6 +6,7 @@ from typing import Final
 import numpy as np
 
 from gower_metric._typing import FloatArray, FloatDType
+from gower_metric.utils.ranges import window_in_precision
 
 NAME: Final = "knn"
 
@@ -62,4 +63,4 @@ def bandwidth(
         paired = np.append(near, False) | np.append(False, near)
         paired &= rounding <= h / 4
     h += min(2 * float(rounding.max(initial=0, where=paired)), h / 4)
-    return min(h, float(np.finfo(dtype).max))
+    return window_in_precision(min(h, float(np.finfo(dtype).max)), x, dtype)

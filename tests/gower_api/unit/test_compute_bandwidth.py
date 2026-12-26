@@ -10,6 +10,8 @@ import pytest
 from gower_metric import Config, Gower
 from gower_metric.utils.discretization_types import knn, silverman
 from gower_metric.utils.matrix.distance import calculate_matrix
+from gower_metric.utils.ranges import window_in_precision
+from tests.conftest import NUMPY_NUMERIC_TYPES
 from tests.gower_api.precision.base import BaseTest
 
 
@@ -75,8 +77,8 @@ class TestComputeBandwidth(BaseTest):
         assert isinstance(gs_discret._h_numeric, np.ndarray)
         assert gs_discret._h_numeric.shape == (1,)
 
-        manual_h_ratio = silverman.bandwidth(data[:, 0])
-        manual_h_numeric = silverman.bandwidth(data[:, 1])
+        manual_h_ratio = silverman.bandwidth(data[:, 0], dtype=self.dtype)
+        manual_h_numeric = silverman.bandwidth(data[:, 1], dtype=self.dtype)
 
         assert pytest.approx(gs_discret._h_ratio[0], rel=1e-12) == manual_h_ratio
         assert pytest.approx(gs_discret._h_numeric[0], rel=1e-12) == manual_h_numeric
@@ -238,6 +240,45 @@ def test_a_gap_just_above_the_knn_window_is_outside_it(
     gaps = np.abs(steps[:, None] - steps)
     zeros = _zeros((steps[:, None] * unit).astype(given), np.float32)
     np.testing.assert_array_equal(zeros, gaps <= np.median(np.diff(steps)))
+
+
+NARROW_TYPES = [t for t in NUMPY_NUMERIC_TYPES if t is not np.float64]
+
+
+@pytest.mark.filterwarnings("ignore:.*stores its values in steps")
+@pytest.mark.parametrize("dtype", NARROW_TYPES)
+def test_rounded_tenths_stay_inside_the_knn_window(dtype: Any) -> None:
+    """Some gaps of 0.1 become 0.125, just what the window rounds to."""
+    first = 366 if dtype is np.float16 else 5000000
+    x = np.arange(first, first + 3 if dtype is np.float16 else first + 60) / 10
+    assert _zeros(x[:, None], dtype).diagonal(1).all()
+
+
+@pytest.mark.parametrize("dtype", NARROW_TYPES)
+def test_the_window_of_rounded_data_is_all_that_rounds_to_it(dtype: Any) -> None:
+    rounded, exact = np.array([0.1, 3]), np.array([0.125, 3])
+    top = float(np.finfo(dtype).max)
+    with np.errstate(over="ignore"):
+        for h in (0.1, 5.75, 8.19816, 36.65, 1e4 / 3, top):
+            widest = window_in_precision(h, rounded, dtype)
+            assert dtype(widest) == dtype(h) < dtype(np.nextafter(widest, np.inf))
+            assert window_in_precision(h, exact, dtype) == h
+
+
+@pytest.mark.parametrize("dtype", NARROW_TYPES)
+def test_the_float_type_does_not_round_a_gap_into_the_window(dtype: Any) -> None:
+    """The window is 2 * top, and the type cannot hold the gap 2 * top + 1."""
+    top = 2.0 ** np.finfo(dtype).nmant
+    X = np.array([[-top], [1 - top], [top], [top + 1]])
+    cfg = Config(
+        feature_types={0: "numeric"},
+        discretization=knn.NAME,
+        data_type=dtype,
+    )
+    gower = Gower(cfg).fit(X)
+
+    assert calculate_matrix(gower, X)[0].tolist() == [0, 0, 0, 1]
+    assert gower(X[0], X[3]) == 1
 
 
 @pytest.mark.filterwarnings("ignore:.*stores its values in steps")

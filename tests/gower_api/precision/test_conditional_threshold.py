@@ -7,6 +7,7 @@ Step one of conditional distances: the variables its threshold counts, and the
 pairs that go on to step two.
 """
 
+import sys
 from typing import Literal
 
 import numpy as np
@@ -65,3 +66,60 @@ def test_step_one_variables_of_weight_zero_count_as_removed(
     at_one = [True, False, False, missing_strategy == "max_dist", False, True]
     assert list(expected[0, [1, 2, 3, 4, 5, 8]] == 1) == at_one
     np.testing.assert_array_equal(calculate_matrix(weighted, raw), expected)
+
+
+def _first_pair(
+    dtype: type[np.floating],
+    weights: list[float],
+    differ: int,
+    coeff: int = 1,
+    missing: int = 0,
+) -> tuple[float, float]:
+    """Return the matrix's and the call's distance of a pair 1/4 apart in step two."""
+    n = len(weights)
+    X = np.zeros((3, n + 1))
+    X[1, n - differ : n] = 1
+    X[1, :missing] = np.nan
+    X[2] = 1
+    X[1, n] = 0.25
+    cfg = Config(
+        feature_types=dict.fromkeys(range(n), "categorical_nominal") | {n: "numeric"},
+        feature_weights=dict(enumerate([*weights, 1.0])),
+        conditional_distances=True,
+        conditional_distances_threshold_coeff=coeff,
+        data_type=dtype,
+    )
+    gower = Gower(cfg).fit(X)
+    return float(calculate_matrix(gower, X)[0, 1]), float(gower(X[0], X[1]))
+
+
+@pytest.mark.parametrize("dtype", NUMPY_NUMERIC_TYPES, ids=lambda t: t.__name__)
+@pytest.mark.parametrize(
+    "weights",
+    [
+        [0.3, 0.9, 0.6],
+        [0.7, 0.9, 0.8],
+        [6.591, 8.878, 8.377, 4.446, 7.073],
+        [790342, 6645926, 2785229, 3200283, 3355445],
+        [1] * 2051,
+    ],
+    ids=["tenths", "more tenths", "thousandths", "millions", "2051 columns"],
+)
+def test_a_tie_with_the_threshold_goes_on_to_step_two(
+    dtype: type[np.floating],
+    weights: list[float],
+) -> None:
+    """The last weight is exactly 1/p_cat of the sum, whatever the float type holds."""
+    assert _first_pair(dtype, weights, 1) == (0.25, 0.25)
+
+
+@pytest.mark.parametrize("dtype", NUMPY_NUMERIC_TYPES, ids=lambda t: t.__name__)
+def test_a_pair_just_above_the_threshold_gets_one(dtype: type[np.floating]) -> None:
+    """19/113 is above 20/119, and so is a third weight a little above the others."""
+    assert _first_pair(dtype, [1] * 119, 19, 20, missing=6) == (1, 1)
+    assert _first_pair(dtype, [1, 1, 1 + 1e-9], 1) == (1, 1)
+
+
+def test_a_huge_coefficient_sends_every_pair_to_step_two() -> None:
+    """From p_cat on, every coefficient means the same."""
+    assert _first_pair(np.float32, [1, 1, 1], 3, sys.maxsize) == (0.25, 0.25)

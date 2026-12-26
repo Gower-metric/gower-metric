@@ -97,7 +97,7 @@ def build_cpp_config(self: "Gower") -> CppConfig | CppConfigF | CppConfigH:
     ranges[self.numeric_indices] = self.numeric_ranges
     ranges[self.ratio_scale_indices] = self.ratio_ranges
 
-    bandwidths = np.zeros(self.n_feats, dtype=self.data_type)
+    bandwidths = np.zeros(self.n_feats)
     if self._h_numeric.size:
         bandwidths[self.numeric_indices] = self._h_numeric
     if self._h_ratio.size:
@@ -119,13 +119,7 @@ def build_cpp_config(self: "Gower") -> CppConfig | CppConfigF | CppConfigH:
 
     data = data_cls()
     data.feature_types = [self.feature_types[i] for i in range(self.n_feats)]
-    weights = np.array(self.weights, dtype=float)
-    first = [*self.binary_symmetric_indices, *self.binary_asymmetric_indices]
-    first += self.categorical_nominal_indices
-    first = [j for j in first if weights[j] > 0]
-    if self.conditional_distances and len(set(weights[first])) == 1:
-        weights[first] = 1.0
-    data.feature_weights = np.ascontiguousarray(weights, dtype=self.data_type)
+    data.feature_weights = np.ascontiguousarray(self.weights, dtype=float)
     data.ranges = ranges
     data.bandwidths = bandwidths
     data.lower = lower.astype(self.data_type)
@@ -136,8 +130,9 @@ def build_cpp_config(self: "Gower") -> CppConfig | CppConfigF | CppConfigH:
         self.categorical_ordinal_calculation_type
     )
     data.conditional_distances = self.conditional_distances
-    data.conditional_distances_threshold_coeff = (
-        self.conditional_distances_threshold_coeff
+    data.conditional_distances_threshold_coeff = min(
+        self.conditional_distances_threshold_coeff,
+        np.iinfo(np.intc).max,  # from p_cat on, all mean the same
     )
     data.handle_unseen_binary_asymmetric = self.handle_unseen_binary_asymmetric
     data.handle_unseen_binary_symmetric = self.handle_unseen_binary_symmetric

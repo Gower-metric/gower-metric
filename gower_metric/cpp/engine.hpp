@@ -4,7 +4,6 @@
 #pragma once
 
 #include <limits>
-#include <stdexcept>
 
 #include "components/binary_asymmetric.hpp"
 #include "components/binary_symmetric.hpp"
@@ -27,49 +26,38 @@ struct WeightedSum {
   }
 };
 
-template <typename T>
-inline void accumulate_missing(const MissingStrategy strategy, const T w,
-                               WeightedSum<T>& acc) {
-  if (strategy == MissingStrategy::IGNORE) return;
-  if (strategy == MissingStrategy::RAISE_ERROR) {
-    throw std::invalid_argument(
-        "Missing values detected in data. Set missing_strategy='ignore' or "
-        "'max_dist' to handle them.");
-  }
-  acc.add(w, T(1));
-}
-
 }  // namespace gower_detail
 
 template <typename T>
 auto CppConfig<T>::calculate_distance(const T* x, const T* y) const -> T {
-  using gower_detail::accumulate_missing;
   using gower_detail::is_missing;
   using gower_detail::WeightedSum;
 
   WeightedSum<T> cat;
   WeightedSum<T> num;
-
-  if (missing_strategy == MissingStrategy::RAISE_ERROR) {
-    for (int f = 0; f < n_features; ++f) {
-      if (excluded[f] == 0 && is_missing(x[f], y[f])) {
-        accumulate_missing(missing_strategy, T(0), cat);
-      }
-    }
-  }
+  // in double, so that rounding cannot push a tie over the threshold
+  WeightedSum<double> step_one;
 
   const T* weights = feature_weights.data();
   const auto weight_of = [&](const int i) -> T {
     return uniform_weights ? T(1) : weights[i];
   };
+  const auto add_cat = [&](const int i, const T d) -> void {
+    if (conditional_distances) {
+      step_one.add(uniform_weights ? 1.0 : exact_weights[i], d);
+    } else {
+      cat.add(weight_of(i), d);
+    }
+  };
+  // "raise_error" is left to raise_if_missing(): an OpenMP loop must not throw
+  const bool max_dist = missing_strategy == MissingStrategy::MAX_DISTANCE;
 
   for (const int i : nominal_group) {
-    const T w = weight_of(i);
     if (is_missing(x[i], y[i])) {
-      accumulate_missing(missing_strategy, w, cat);
+      if (max_dist) add_cat(i, T(1));
       continue;
     }
-    cat.add(w, compute_categorical_nominal_diff(
+    add_cat(i, compute_categorical_nominal_diff(
                    CategoricalNominalParams<T>{x, y, i}));
   }
 
@@ -77,7 +65,7 @@ auto CppConfig<T>::calculate_distance(const T* x, const T* y) const -> T {
   for (const int i : ordinal_group) {
     const T w = weight_of(i);
     if (is_missing(x[i], y[i])) {
-      accumulate_missing(missing_strategy, w, ordinal_acc);
+      if (max_dist) ordinal_acc.add(w, T(1));
       continue;
     }
     const OrdinalRankMeta<T>& meta = ordinal_meta[i];
@@ -88,41 +76,41 @@ auto CppConfig<T>::calculate_distance(const T* x, const T* y) const -> T {
   }
 
   for (const int i : binary_symmetric_group) {
-    const T w = weight_of(i);
     if (is_missing(x[i], y[i])) {
-      accumulate_missing(missing_strategy, w, cat);
+      if (max_dist) add_cat(i, T(1));
       continue;
     }
-    cat.add(w, compute_binary_symmetric_diff(
+    add_cat(i, compute_binary_symmetric_diff(
                    BinarySymmetricParams<T>{x, y, i, domains[i].positive}));
   }
 
   for (const int i : binary_asymmetric_group) {
-    const T w = weight_of(i);
     if (is_missing(x[i], y[i])) {
-      accumulate_missing(missing_strategy, w, cat);
+      if (max_dist) add_cat(i, T(1));
       continue;
     }
     const auto result = compute_binary_asymmetric_diff(
         BinaryAsymmetricParams<T>{x, y, i, domains[i].positive});
     if (!result.present) continue;
-    cat.add(w, result.diff);
+    add_cat(i, result.diff);
   }
 
   const T nan = static_cast<T>(std::numeric_limits<double>::quiet_NaN());
 
   if (conditional_distances) {
-    if (cat.weight <= T(0)) return nan;
-    const T threshold = static_cast<T>(conditional_distances_threshold_coeff) /
-                        static_cast<T>(p_cat);
-    const T step_one = static_cast<T>(cat.diff / cat.weight);
-    if (step_one > threshold) return T(1);
+    if (step_one.weight <= 0) return nan;
+    const double threshold =
+        static_cast<double>(conditional_distances_threshold_coeff) / p_cat;
+    // room for the rounding of decimal weights and their sums
+    const double epsilon = std::numeric_limits<double>::epsilon();
+    const double room = uniform_weights ? 0 : 4 * p_cat * epsilon;
+    if (step_one.diff / step_one.weight > threshold * (1 + room)) return T(1);
   }
 
   for (const int i : numeric_group) {
     const T w = weight_of(i);
     if (is_missing(x[i], y[i])) {
-      accumulate_missing(missing_strategy, w, num);
+      if (max_dist) num.add(w, T(1));
       continue;
     }
     num.add(w, compute_numeric_diff(NumericParams<T>{x, y, ranges.data(),

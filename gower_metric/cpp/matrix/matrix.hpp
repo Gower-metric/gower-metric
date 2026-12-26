@@ -135,7 +135,7 @@ void compute_gower_matrix(const CppConfig<T>& cfg, const T* data, TOut* out,
   Layout::fill_diagonal(out, n_rows, similarity ? TOut(1) : TOut(0));
   gower_detail::mark_undefined_diagonal(cfg, data, out, n_rows);
 
-  if (n_rows < 2) return;
+  if (n_rows < 2) return gower_detail::raise_if_missing(cfg, data, n_rows * nf);
 
   const bool parallel = static_cast<double>(n_rows) *
                                 static_cast<double>(n_rows) *
@@ -151,6 +151,7 @@ void compute_gower_matrix(const CppConfig<T>& cfg, const T* data, TOut* out,
   gower_detail::Acc<T> total_weight = 0;
   if (blocked) {
     gower_blocked::transpose(data, n_rows, nf, soa);
+    gower_detail::raise_if_missing(cfg, data, n_rows * nf);  // lost since
     gower_blocked::mark_clean_columns(soa.data(), n_rows, nf, clean);
     // a removed column is never read, so it cannot block the fast path
     for (std::size_t f = 0; f < nf; ++f) clean[f] |= cfg.excluded[f];
@@ -210,6 +211,8 @@ void compute_gower_matrix(const CppConfig<T>& cfg, const T* data, TOut* out,
                       out, n_rows);
     }
   }
+  // the scalar loop reads the caller's table again: refuse a value lost since
+  if (!blocked) gower_detail::raise_if_missing(cfg, data, n_rows * nf);
 }
 
 /// Fills an n_x x n_y matrix: every record of x against every record of y.
@@ -220,8 +223,6 @@ void compute_gower_matrix_xy(const CppConfig<T>& cfg, const T* x_data,
                              bool similarity) {
   const auto nf = static_cast<std::size_t>(cfg.n_features);
   if (n_x == 0 || n_y == 0) return;
-  gower_detail::raise_if_missing(cfg, x_data, n_x * nf);
-  gower_detail::raise_if_missing(cfg, y_data, n_y * nf);
 
   const bool parallel = static_cast<double>(n_x) * static_cast<double>(n_y) *
                                 static_cast<double>(nf) >=
@@ -249,6 +250,8 @@ void compute_gower_matrix_xy(const CppConfig<T>& cfg, const T* x_data,
     fast.const_denom = gower_blocked::constant_denominator(cfg, fast.nan_free);
     total_weight = gower_blocked::weight_total(cfg);
   }
+  gower_detail::raise_if_missing(cfg, x_data, n_x * nf);
+  gower_detail::raise_if_missing(cfg, y_data, n_y * nf);
   const T* x_soa_data = x_soa.data();
   const T* y_soa_data = y_soa.data();
   const unsigned char* clean_cols = clean.data();
@@ -306,6 +309,10 @@ void compute_gower_matrix_xy(const CppConfig<T>& cfg, const T* x_data,
         }
       }
     }
+  }
+  if (!blocked) {
+    gower_detail::raise_if_missing(cfg, x_data, n_x * nf);
+    gower_detail::raise_if_missing(cfg, y_data, n_y * nf);
   }
 }
 

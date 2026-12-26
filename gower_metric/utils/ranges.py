@@ -155,6 +155,33 @@ def bounds_in_precision(
     return np.minimum(mins, rounded_mins), np.maximum(maxs, rounded_maxs)
 
 
+def window_in_precision(h: float, x: FloatArray, data_type: FloatDType) -> float:
+    """Widen a window to the widest gap that the model's precision rounds to it.
+
+    Args:
+        h (float): fitted window in float64.
+        x (FloatArray): the values it was fitted on, without NaN.
+        data_type (FloatDType): the precision the model computes in.
+
+    Returns:
+        float: the window to compare exact gaps with. It stays ``h`` where the type
+            holds the values, whole numbers or eighths, exactly.
+
+    """
+    with np.errstate(over="ignore", invalid="ignore"):
+        eighths = x * 8
+        exact = (eighths == np.trunc(eighths)) & (x == x.astype(data_type))
+        window = data_type(h)
+        if window in (0, np.inf) or exact.all():
+            return h
+        below_max = np.nextafter(np.finfo(data_type).max, data_type(0))
+        half = float(np.spacing(min(window, below_max))) / 2
+        widest = float(window) + half
+        if data_type(widest) != window:  # halfway goes to the next number
+            widest = float(np.nextafter(widest, 0))
+    return widest
+
+
 def check_out_of_range(
     X: DataFrameOrArray,
     indices: list[int],

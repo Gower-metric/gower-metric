@@ -37,6 +37,30 @@ def test_missing_values_skip_nan() -> None:
     assert np.isnan(gower(df.iloc[0], df.iloc[2]))
 
 
+@pytest.mark.parametrize(
+    "kind",
+    [
+        "numeric",
+        "categorical_nominal",
+        "categorical_ordinal",
+        "binary_symmetric",
+        "binary_asymmetric",
+    ],
+)
+def test_max_dist_counts_a_missing_value_as_a_full_difference(kind: str) -> None:
+    """The matrix and the call agree for every type of feature."""
+    low, high = ("a", "b") if kind.startswith("categorical") else (0, 1)
+    X = np.array([[high, 0], [None, 0], [low, 1]], dtype=object)
+    order = {0: ["a", "b"]} if kind == "categorical_ordinal" else None
+    cfg = Config(
+        feature_types={0: kind, 1: "numeric"},
+        categorical_ordinal_values_order=order,
+        missing_strategy="max_dist",
+    )
+    gower = Gower(cfg).fit(X)
+    assert calculate_matrix(gower, X)[0, 1] == gower(X[0], X[1]) == 0.5
+
+
 @pytest.mark.parametrize("given_as", ["object", "boolean", "array"])
 @pytest.mark.parametrize("kind", ["binary_asymmetric", "binary_symmetric"])
 def test_pd_na_is_a_missing_binary_value(kind: str, given_as: str) -> None:

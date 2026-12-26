@@ -5,6 +5,7 @@
 
 import threading
 from functools import partial
+from pathlib import Path
 from typing import Any, cast
 
 import numpy as np
@@ -287,6 +288,44 @@ class TestRaiseErrorStrategyReachesPython:
             calculate_matrix(gower, data[8 - rows : 8], out=out)
 
         assert (out == 7).all()
+
+    @pytest.mark.parametrize("given_as", ["X", "X of two", "Y"])
+    def test_a_value_lost_during_the_calculation_raises(
+        self,
+        given_as: str,
+        tmp_path: Path,
+    ) -> None:
+        """The table and out share a file, so the last cell puts a NaN in the table."""
+        shared = np.memmap(tmp_path / "shared", np.float32, "w+", shape=23)
+        table = shared[15:].reshape(4, 2)
+        table[:] = [[1, 0], [1, 1], [1, 2], [0, 3]]
+        out = np.memmap(tmp_path / "shared", np.float32, "r+")[:16].reshape(4, 4)
+        cfg = Config(
+            feature_types={0: "binary_asymmetric", 1: "numeric"},
+            conditional_distances=True,
+            missing_strategy="raise_error",
+        )
+        clean = np.array(table)
+        gower = Gower(cfg).fit(clean)
+        X, Y = {"X": (table, None), "X of two": (table, clean), "Y": (clean, table)}[
+            given_as
+        ]
+
+        with pytest.raises(ValueError, match=r"Missing values detected"):
+            calculate_matrix(gower, X, Y=Y, out=out)
+
+    def test_a_value_lost_to_the_diagonal_raises(self, tmp_path: Path) -> None:
+        """The same for a table that the matrix copies: out[1, 1] is table[2, 0]."""
+        shared = np.memmap(tmp_path / "shared", np.float32, "w+", shape=17)
+        table = shared[1:9].reshape(4, 2)
+        table[:] = [[1, 1], [0, 0], [0, 1], [1, 0]]
+        out = np.memmap(tmp_path / "shared", np.float32, "r+")[:16].reshape(4, 4)
+        kinds: dict[int | str, str] = dict.fromkeys(range(2), "binary_asymmetric")
+        config = Config(feature_types=kinds, missing_strategy="raise_error")
+        gower = Gower(config).fit(np.array(table))
+
+        with pytest.raises(ValueError, match=r"Missing values detected"):
+            calculate_matrix(gower, table, out=out)
 
     def test_clean_data_still_computes(self) -> None:
         gower, data = self._fitted_with_missing()
