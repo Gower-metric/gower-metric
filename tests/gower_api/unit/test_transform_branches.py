@@ -113,6 +113,17 @@ class TestDegenerateBinaryColumn:
             result = Gower(cfg).fit(train).transform(train)
         assert result.shape == (2, 2)
 
+    def test_all_nan_with_close_labels(self) -> None:
+        """Labels that float32 merges do not matter in a column nobody reads."""
+        train = pd.DataFrame({"flag": [np.nan, np.nan], "val": [1.0, 2.0]})
+        cfg = _binary_config(
+            self.binary_type,
+            {"flag": self.binary_type, "val": "numeric"},
+            **{f"{self.binary_type}_value_order": {"flag": [2**24, 2**24 + 1]}},
+        )
+        with pytest.warns(UserWarning, match="no observed value in the fitted data"):
+            assert Gower(cfg).fit(train).excluded_features == [0]
+
 
 class TestColumnWithNoObservedValue:
     """A column of only missing values is excluded, and the warning says why."""

@@ -62,8 +62,7 @@ def fit_binary_features(
         if binary_value_order is not None and j in binary_value_order:
             expected_vals = binary_value_order[j]
 
-            actual_unique = pd.unique(valid_values)
-            unexpected = set(actual_unique) - set(expected_vals)
+            unexpected = set(valid_values) - set(expected_vals)
             if unexpected:
                 msg = (
                     f"Binary feature at index {j} contains unexpected values: "
@@ -76,7 +75,7 @@ def fit_binary_features(
             binary_metadata[j] = {"mapping": mapping, "is_explicit_order": True}
             continue
 
-        unique_vals = np.sort(pd.unique(valid_values))
+        unique_vals = np.fromiter(dict.fromkeys(valid_values), dtype=object)
         if len(unique_vals) > MAX_BINARY_UNIQUE_VALUES:
             msg = (
                 f"Binary feature at index {j} has more than {MAX_BINARY_UNIQUE_VALUES} "
@@ -85,15 +84,25 @@ def fit_binary_features(
                 "unique values for binary features."
             )
             raise ValueError(msg)
+        try:
+            unique_vals = np.sort(unique_vals)
+        except TypeError as error:
+            kind = "asymmetric" if asymmetric else "symmetric"
+            msg = (
+                f"Binary feature at index {j} holds values that cannot be put in "
+                f"order: {unique_vals}. Use values of one type, or declare both in "
+                f"binary_{kind}_value_order."
+            )
+            raise ValueError(msg) from error
 
         if asymmetric:
             if not _is_presence_coding(unique_vals):
                 name = repr(col_names[j]) if col_names is not None else f"at index {j}"
-                observed = sorted({str(v) for v in valid_values})
+                observed = list(unique_vals)
                 msg = (
                     f"Asymmetric binary feature {name} is coded as {observed}, so it "
                     "is not clear which value means 'present'. Code it 0/1 or "
-                    "False/True, or declare [absent, present] in "
+                    "False/True (not as text), or declare [absent, present] in "
                     "binary_asymmetric_value_order."
                 )
                 raise ValueError(msg)

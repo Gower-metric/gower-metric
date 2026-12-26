@@ -20,9 +20,9 @@ if TYPE_CHECKING:
 def check_precision(model: "Gower", col_names: Sequence[object] | None) -> None:
     """Refuse fitted codes or ranges that ``model.data_type`` cannot hold."""
     ordinal = {j: _code_mapping(e) for j, e in model.ordinal_metadata.items()}
-    for j in constant_features(model):  # dropped, so its codes are never read
-        ordinal.pop(j, None)
     for j, codes in {**fitted_codes(model), **ordinal}.items():
+        if j in model.excluded_features:  # dropped, so its codes are never read
+            continue
         stored: dict[float, object] = {}
         for value, code in codes.items():
             clash = stored.setdefault(float(model.data_type(code)), value)

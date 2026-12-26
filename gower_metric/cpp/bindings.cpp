@@ -33,9 +33,7 @@ struct RegisterConfigParams {
   const char* data_name;
 };
 
-template <typename T>
 struct Unseen {
-  std::map<int, std::vector<T>> fresh;
   std::vector<std::string> warnings;
   size_t outside = -1;
 
@@ -52,7 +50,7 @@ struct Unseen {
 
 template <typename T>
 auto check_rows(const CppConfig<T>& cfg, const T* data, const size_t n_rows,
-                std::vector<T>& fixed, Unseen<T>& unseen) -> const T* {
+                std::vector<T>& fixed, Unseen& unseen) -> const T* {
   const auto nf = static_cast<size_t>(cfg.n_features);
   const T inf = static_cast<T>(std::numeric_limits<double>::infinity());
   std::string outside;
@@ -110,23 +108,15 @@ auto check_rows(const CppConfig<T>& cfg, const T* data, const size_t n_rows,
                                                  domain.values.end(), v))) {
         continue;
       }
-      std::ostringstream text;
-      text << "Unseen value " << static_cast<double>(v) << " in "
-           << feature_type_name(cfg.feature_types[f]) << " column " << f
-           << ": it is not one of the values the column was fitted with.";
-      bool refused = domain.strategy == UnseenStrategy::ERROR;
-      if (domain.room <= 2) {
-        std::vector<T>& seen = unseen.fresh[f];
-        if (std::find(seen.begin(), seen.end(), v) == seen.end()) {
-          seen.push_back(v);
+      if (domain.strategy != UnseenStrategy::MISSING && !warned) {
+        std::ostringstream text;
+        text << "Unseen value " << static_cast<double>(v) << " in "
+             << feature_type_name(cfg.feature_types[f]) << " column " << f
+             << ": it is not one of the values the column was fitted with.";
+        if (domain.strategy == UnseenStrategy::ERROR) {
+          if (domain.room == 0) text << " A binary feature holds two values.";
+          throw std::invalid_argument(text.str());
         }
-        if (seen.size() > domain.room) {
-          refused = true;
-          text << " A binary feature holds two values.";
-        }
-      }
-      if (refused) throw std::invalid_argument(text.str());
-      if (domain.strategy == UnseenStrategy::WARNING && !warned) {
         warned = true;
         unseen.warnings.push_back(text.str() +
                                   " Treating it as missing (np.nan).");
@@ -169,7 +159,7 @@ void register_matrix_methods(nb::class_<CppConfig<T>>& cls) {
           throw std::invalid_argument("out must have shape (n_rows, n_rows)");
         }
         std::vector<T> fixed;
-        Unseen<T> unseen;
+        Unseen unseen;
         const T* rows = check_rows(self, data.data(), n, fixed, unseen);
         unseen.warn(2);
         compute_gower_matrix<T, TOut>(self, rows, out.data(), n, similarity);
@@ -196,7 +186,7 @@ void register_matrix_methods(nb::class_<CppConfig<T>>& cls) {
         }
         std::vector<T> fixed_x;
         std::vector<T> fixed_y;
-        Unseen<T> unseen;
+        Unseen unseen;
         const T* x_rows = check_rows(self, x_data.data(), n_x, fixed_x, unseen);
         const T* y_rows = check_rows(self, y_data.data(), n_y, fixed_y, unseen);
         unseen.warn(2);
@@ -306,7 +296,7 @@ void register_config(const RegisterConfigParams<T>& params) {
                 }
                 std::vector<T> fixed_x;
                 std::vector<T> fixed_y;
-                Unseen<T> unseen;
+                Unseen unseen;
                 const T* a = check_rows(self, x.data(), 1, fixed_x, unseen);
                 const T* b = check_rows(self, y.data(), 1, fixed_y, unseen);
                 unseen.warn(2);

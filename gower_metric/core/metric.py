@@ -527,9 +527,9 @@ class Gower:
             handle_unseen=self.handle_unseen_categorical_ordinal,
         )
 
-        check_precision(self, col_names)
         empty = empty_features(self, arr)
         self.excluded_features = sorted({*constant_features(self), *empty})
+        check_precision(self, col_names)
         self.weights = scale_model_weights(self)
         report_constant_features(self, col_names, empty)
 

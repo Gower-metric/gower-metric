@@ -66,7 +66,7 @@ class Config(BaseModel, extra="forbid"):
         conditional_distances_threshold_coeff (int): Value to be used as the numerator in the fraction (with p_cat as the denominator)
             that defines the threshold above which the distance will be set to 1. More information in reference from year 2021 -> chapter 3.
         handle_unseen_binary_asymmetric (UnseenStrategy): Strategy for handling unseen categories in binary asymmetric features. Can be 'warning', 'error' or 'missing'.
-            Default is 'error' if omitted. An unseen value is refused whatever this is set to: an asymmetric feature has only presence and absence (Gower, 1971).
+            Default is 'error' if omitted. With 'warning' or 'missing' any other value met after fit counts as missing, as in Kaufman & Rousseeuw (1990).
         binary_asymmetric_value_order (dict[int | str, list[object]] | None): Optional explicit ordering of binary values for binary_asymmetric features.
             Similar to categorical_ordinal_values_order, as [absent, present]. If None, only a 0/1 or False/True coding is accepted (1 and True are present).
             If provided, must contain exactly 2 values per binary column. Example: {0: [False, True], 1: ['No', 'Yes']}.

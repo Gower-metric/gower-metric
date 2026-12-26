@@ -2,16 +2,16 @@
 # SPDX-License-Identifier: MIT
 
 import warnings
+from contextlib import suppress
+from datetime import date, timedelta
+from typing import Any
 
 import numpy as np
 import pandas as pd
-from pandas.api.types import infer_dtype
 
 from gower_metric._typing import AnyArray, BinaryMetadata, FloatArray
 from gower_metric.utils.binary_ut import MAX_BINARY_UNIQUE_VALUES
 from gower_metric.utils.transforms.encoding import own_codes
-
-_HASHABLE_KINDS = ("string", "integer", "boolean")
 
 
 def _transform_binary(
@@ -42,19 +42,19 @@ def _transform_binary(
 
     Raises:
         ValueError: If an unseen value is encountered and *handle_unseen* is
-            ``"error"``, or if an explicit value order is violated.
+            ``"error"``.
 
     """
     mapping = metadata["mapping"]
     is_explicit = metadata.get("is_explicit_order", False)
 
-    non_null_mask = ~pd.isna(col)
+    matched = pd.isna(col)
+    is_date = col.dtype.kind in "mM"
 
-    if not is_explicit:
-        values = col[non_null_mask]
-        hashable = values.dtype == object and infer_dtype(values) in _HASHABLE_KINDS
+    if not is_explicit and handle_unseen == "error" and not is_date:
+        values = col[~matched]
         unique_transform_vals = set(
-            pd.unique(values) if hashable else np.unique(values),
+            values if values.dtype == object else np.unique(values),
         )
         fitted_vals = set(mapping.keys())
         unseen_vals = unique_transform_vals - fitted_vals
@@ -67,42 +67,54 @@ def _transform_binary(
                 f"(fitted: {sorted(fitted_vals, key=str)}, "
                 f"unseen: {sorted(unseen_vals, key=str)}). "
                 f"Binary features must have at most {MAX_BINARY_UNIQUE_VALUES} values. "
-                f"Consider using {binary_type}_value_order to explicitly define the expected binary values, "
+                f"Set handle_unseen_{binary_type} to 'missing' or 'warning' to count other values as missing, "
+                f"use {binary_type}_value_order to explicitly define the expected binary values, "
                 "or change the feature type if this is not actually a binary feature."
             )
             raise ValueError(msg)
 
     transformed_col = np.full(col.shape[0], np.nan, dtype=float)
-    matched = ~non_null_mask
-    for v, code in (own_codes(mapping) or mapping).items():
-        try:
-            value_mask = non_null_mask & (col == v)
-        except TypeError:  # col == v raises on pd.NA; compare the present values only
-            value_mask = non_null_mask.copy()
-            value_mask[non_null_mask] = col[non_null_mask] == v
-        transformed_col[value_mask] = code
-        matched |= value_mask
+    numbers = own_codes(mapping)
+    # each label as it is, then in its pandas form, equal to a date in any unit
+    for as_pandas in (is_date, True):
+        for label, code in (numbers or mapping).items():
+            rest = np.flatnonzero(~matched)
+            v: Any = label
+            if not rest.size:
+                break
+            if as_pandas:
+                with suppress(ValueError):  # a date or span too long for pandas
+                    if isinstance(label, (date, np.datetime64)):
+                        v = pd.Timestamp(label)
+                    elif isinstance(label, (timedelta, np.timedelta64)):
+                        v = pd.Timedelta(label)
+                    else:
+                        continue
+            elif not numbers and not isinstance(label, np.datetime64):
+                # boxed, or NumPy would unpack a tuple and cut a zero byte
+                v = np.fromiter([label], dtype=object)
+            found = rest[col[rest] == v]
+            transformed_col[found] = code
+            matched[found] = True
 
-    if not matched.all():
-        for v in pd.unique(col[~matched]):
-            if is_explicit:
-                unseen_msg = (
-                    f"Value '{v}' in column {col_idx} violates {binary_type}_value_order. "
-                    f"Expected one of {list(mapping.keys())}."
-                )
-                raise ValueError(unseen_msg)
-            unseen_msg = (
-                f"Value '{v}' in column {col_idx} not found in fitted binary mapping. "
-                f"Expected one of {list(mapping.keys())}."
-            )
-            if handle_unseen == "error":
-                raise ValueError(unseen_msg)
-            if handle_unseen == "warning":
-                warnings.warn(
-                    f"{unseen_msg} Treating as missing (np.nan).",
-                    UserWarning,
-                    stacklevel=3,
-                )
+    if handle_unseen != "missing" and not matched.all():
+        broken = (
+            f"violates {binary_type}_value_order"
+            if is_explicit
+            else "not found in fitted binary mapping"
+        )
+        unseen = pd.Series(col[~matched][:1], dtype=object)[0]
+        unseen_msg = (
+            f"Value {unseen!r} in column {col_idx} {broken}. "
+            f"Expected one of {list(mapping.keys())}."
+        )
+        if handle_unseen == "error":
+            raise ValueError(unseen_msg)
+        warnings.warn(
+            f"{unseen_msg} Treating as missing (np.nan).",
+            UserWarning,
+            stacklevel=3,
+        )
 
     return transformed_col
 
