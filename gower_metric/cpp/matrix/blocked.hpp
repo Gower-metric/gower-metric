@@ -365,8 +365,7 @@ inline void block(const CppConfig<T>& cfg, const BlockParams<T>& params,
                 gower_detail::rounded<T>(gower_detail::abs_diff(xv, yv));
             const C scaled =
                 std::min<C>(gower_detail::rounded<T>(raw / range), C(1));
-            const C d =
-                gower_detail::exact_gap(xv, yv) <= band ? C(0) : scaled;
+            const C d = gower_detail::exact_gap(xv, yv) <= band ? C(0) : scaled;
             acc[b] += A(w) * A(ok ? d : C(1));
             if constexpr (!ConstDenom) den[b] += w;
           }
@@ -376,8 +375,7 @@ inline void block(const CppConfig<T>& cfg, const BlockParams<T>& params,
             const bool ok =
                 NanFree || Clean || (x_ok && gower_detail::is_present(yv));
             const C w = (ok || max_dist) ? wf : C(0);
-            const C d =
-                gower_detail::exact_gap(xv, yv) > band ? C(1) : C(0);
+            const C d = gower_detail::exact_gap(xv, yv) > band ? C(1) : C(0);
             acc[b] += A(w) * A(ok ? d : C(1));
             if constexpr (!ConstDenom) den[b] += w;
           }

@@ -187,7 +187,8 @@ class TestMatrixCompute:
             gower.transform(X[["n", "b", "b"]])
         renamed = X.set_axis(["x", "y"], axis=1)  # still read by position
         np.testing.assert_array_equal(
-            calculate_matrix(gower, renamed), calculate_matrix(gower, X)
+            calculate_matrix(gower, renamed),
+            calculate_matrix(gower, X),
         )
         equal = X.set_axis(["n", "b"], axis=1)  # the same names in another index
         assert gower.transform(equal).shape == equal.shape
@@ -262,7 +263,7 @@ class TestMatrixCompute:
     def test_a_second_fit_reads_the_column_names_again(self, change: str) -> None:
         """A refit on reordered columns is a fresh fit with the present settings."""
         X = pd.DataFrame(
-            {"o": list("cab"), "s": list("yny"), "a": list("nyy"), "n": [1, 2, 4]}
+            {"o": list("cab"), "s": list("yny"), "a": list("nyy"), "n": [1, 2, 4]},
         )
 
         def model(levels: list[str]) -> Gower:
@@ -386,7 +387,7 @@ class TestMatrixCompute:
     def test_a_refit_in_another_thread_leaves_a_running_call_alone(
         self,
         call: str,
-        bad: bool,  # noqa: FBT001
+        bad: bool,
     ) -> None:
         """A call reads one model from start to end, not half of the next one."""
         rows = [["a", 0, "a"], ["b", 1, "b"], ["c", 9, "c"]]
@@ -399,7 +400,7 @@ class TestMatrixCompute:
             return np.asarray(
                 gower.transform(table)
                 if call == "transform"
-                else calculate_matrix(gower, table)
+                else calculate_matrix(gower, table),
             )
 
         class Refit(float):
@@ -419,7 +420,7 @@ class TestMatrixCompute:
                     2: "categorical_ordinal",
                 },
                 categorical_ordinal_values_order={0: list("abc"), 2: list("abc")},
-            )
+            ),
         )
         expected = result([["b", 5.0, "b"], ["a", 5.0, "a"]])
         actual = result([["b", Refit(), "b"], ["a", 5.0, "a"]])
