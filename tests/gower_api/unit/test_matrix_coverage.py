@@ -156,7 +156,7 @@ class TestMatrixCompute:
             size = kind("size", "S M")
             table = np.array([[size.S, size.M], [size.M, size.M]], dtype=object)
             types = dict.fromkeys(range(2), "binary_symmetric")
-            order = dict.fromkeys(range(2), [size.S, size.M])
+            order = {j: [size.S, size.M] for j in range(2)}
             config = Config(feature_types=types, binary_symmetric_value_order=order)
             record = [*table[0]]
             column = calculate_matrix(Gower(config).fit(table), table, Y=record)
@@ -199,7 +199,7 @@ class TestMatrixCompute:
         assert gower.transform(equal).shape == equal.shape
 
     def test_a_row_index_is_checked_once(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """This holds for the rows of a table and for rows built one by one."""
+        """Rows of a table share one check, rows built one by one get one each."""
         X = pd.DataFrame({"n": range(20), "b": [0, 1] * 10})
         config = Config(feature_types={"n": "numeric", "b": "binary_asymmetric"})
         gower = Gower(config).fit(X)
@@ -285,7 +285,7 @@ class TestMatrixCompute:
         other = X[["a", "o", "s", "n"]]
         for bad in (pd.Timestamp("2020-01-01"), "x"):  # a TypeError and a ValueError
             gower = pickle.loads(pickle.dumps(fitted))  # noqa: S301
-            with pytest.raises((TypeError, ValueError), match="Timestamp|convert"):
+            with pytest.raises((TypeError, ValueError), match=r"Timestamp|convert"):
                 gower.fit(other.assign(n=bad))  # changes no setting
             assert not gower.is_fitted
         order = ["b", "a", "c"]
@@ -317,7 +317,7 @@ class TestMatrixCompute:
         """An empty, a constant and a rounded column each point at the ``fit`` call."""
         X = np.array([[np.nan, 1, 2**25 + i] for i in range(3)])
         config = Config(feature_types=dict.fromkeys(range(3), "numeric"))
-        with pytest.warns(UserWarning) as record:
+        with pytest.warns(UserWarning, match=r"observed|constant|one number") as record:
             Gower(config).fit(X)
         assert [w.filename for w in record] == [__file__] * 3
 

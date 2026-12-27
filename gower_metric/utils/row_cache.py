@@ -187,7 +187,7 @@ _caches: weakref.WeakSet[RowEncodeCache] = weakref.WeakSet()
 def _renew_locks() -> None:
     """Renew the locks in a forked child: a thread that held one is gone there."""
     for cache in _caches:
-        cache._lock = threading.Lock()
+        cache._lock = threading.Lock()  # noqa: SLF001
 
 
 if hasattr(os, "register_at_fork"):  # not on Windows
