@@ -6,6 +6,7 @@ import threading
 import weakref
 from collections import OrderedDict
 from contextlib import suppress
+from datetime import datetime
 from typing import cast
 
 import numpy as np
@@ -128,6 +129,9 @@ class RowEncodeCache:
         try:
             key_a = _record_key(a)
             key_b = _record_key(b)
+            # an hour that repeats in autumn is equal to the one before
+            key_a += tuple(v.fold for v in key_a if isinstance(v, datetime))
+            key_b += tuple(v.fold for v in key_b if isinstance(v, datetime))
             key_a += tuple(map(type, key_a))  # an equal float may be another label
             key_b += tuple(map(type, key_b))
             with self._lock:
@@ -136,7 +140,7 @@ class RowEncodeCache:
                     self._entries.move_to_end(key_a)
                     self._entries.move_to_end(key_b)
                     return hit_a, hit_b
-        except TypeError:
+        except (TypeError, ValueError):  # not every value has a hash
             return self._encode(a, b, transform, data_type)
 
         encoded_a, encoded_b = self._encode(a, b, transform, data_type)
@@ -152,7 +156,7 @@ class RowEncodeCache:
         transform: Transform,
         data_type: FloatDType,
     ) -> tuple[FloatArray, FloatArray]:
-        """Encode both records in a single ``transform`` call.
+        """Encode both records in a single ``transform`` call if they can be.
 
         Args:
             a (Record): First raw record.
@@ -165,7 +169,11 @@ class RowEncodeCache:
 
         """
         rows = np.vstack((to_array(a).reshape(1, -1), to_array(b).reshape(1, -1)))
-        pair = np.ascontiguousarray(transform(rows), dtype=data_type)
+        try:
+            encoded = np.asarray(transform(rows))
+        except TypeError:  # dates beside the numbers they are encoded to
+            encoded = np.vstack([transform(row[np.newaxis]) for row in rows])
+        pair = np.ascontiguousarray(encoded, dtype=data_type)
         return pair[0], pair[1]
 
     def _store(self, key: RecordKey, row: FloatArray) -> None:

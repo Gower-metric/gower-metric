@@ -283,9 +283,9 @@ class TestMatrixCompute:
         first = X[["s", "a", "o", "n"]]
         fitted = model(["a", "b", "c"]).fit(first).fit(first.to_numpy()).fit(X)
         other = X[["a", "o", "s", "n"]]
-        for bad in (pd.Timestamp("2020-01-01"), "x"):  # a TypeError and a ValueError
+        for bad in (1j, "x"):  # a TypeError and a ValueError
             gower = pickle.loads(pickle.dumps(fitted))  # noqa: S301
-            with pytest.raises((TypeError, ValueError), match=r"Timestamp|convert"):
+            with pytest.raises((TypeError, ValueError), match=r"complex|convert"):
                 gower.fit(other.assign(n=bad))  # changes no setting
             assert not gower.is_fitted
         order = ["b", "a", "c"]

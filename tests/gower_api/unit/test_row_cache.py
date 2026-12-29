@@ -9,8 +9,10 @@ import pickle
 import signal
 import warnings
 from collections.abc import Callable
+from datetime import datetime
 from decimal import Decimal
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import numpy as np
 import numpy.typing as npt
@@ -107,6 +109,24 @@ class TestCacheIsInvisible:
         assert first == again
         assert not np.isnan(first)
 
+    def test_a_date_beside_its_code_is_right_before_and_after_other_calls(self) -> None:
+        X = np.array([[np.datetime64(day, "D")] for day in range(1, 6)], dtype=object)
+        gower = Gower(Config(feature_types={0: "numeric"}, data_type=np.float64)).fit(X)
+        code: Any = gower.transform(X)[1]
+        assert gower(X[0], code) == 0.25
+        assert gower(X[0], X[0]) == gower(code, code) == 0
+        assert gower(X[0], code) == 0.25
+
+    def test_an_hour_that_repeats_is_two_instants(self) -> None:
+        """Python calls both readings of 02:00 on the night of a clock change equal."""
+        zone, night = ZoneInfo("Europe/Warsaw"), [(0, 0), (2, 0), (2, 1), (5, 0)]
+        X: Any = [[datetime(2020, 10, 25, h, tzinfo=zone, fold=f)] for h, f in night]
+        config = Config(feature_types={0: "numeric"}, data_type=np.float64)
+        gower: Any = Gower(config).fit(X)
+        want = [1, 4 / 6, 0.5, 0]
+        assert [gower(X[3], row) for row in X] == want
+        assert [gower(row, X[3]) for row in X] == want
+
     def test_self_distance_is_zero(self) -> None:
         """Both keys are identical, exercising the duplicate-key store path."""
         data = _data()
@@ -135,13 +155,12 @@ class TestFastPathsStayEquivalent:
             "V8",
         ],
     )
-    def test_numeric_kinds_match_issubdtype(self, dtype: Any) -> None:
+    def test_numeric_kinds_are_real_numbers(self, dtype: Any) -> None:
         """``timedelta64`` is the trap: NumPy files it under ``signedinteger``."""
         resolved = np.dtype(dtype)
+        real = np.can_cast(resolved, float, "same_kind") and resolved.kind != "b"
 
-        assert (resolved.kind in _NUMERIC_DTYPE_KINDS) == bool(
-            np.issubdtype(resolved, np.number),
-        )
+        assert (resolved.kind in _NUMERIC_DTYPE_KINDS) == real
 
     @pytest.mark.parametrize("wrap", [list, pd.Series, _object_array])
     def test_record_key_matches_the_converted_record(

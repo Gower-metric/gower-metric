@@ -2,13 +2,15 @@
 # SPDX-License-Identifier: MIT
 
 import warnings
-from typing import Any
+from datetime import date, timedelta
+from typing import Any, cast
 
 import numpy as np
 import pandas as pd
 import pytest
 
 from gower_metric import Config, Gower
+from gower_metric.core.exceptions import SharedMemoryError
 from gower_metric.utils.matrix.distance import calculate_matrix
 from gower_metric.utils.ranges import as_floats
 from gower_metric.utils.similarity import calculate_similarity
@@ -106,7 +108,7 @@ def test_a_gap_in_a_categorical_column_is_a_missing_value(dtype: type) -> None:
 
 
 @pytest.mark.filterwarnings("error::RuntimeWarning")
-def test_a_gap_stays_missing_when_x_and_y_are_encoded_together() -> None:
+def test_a_gap_stays_missing_in_x_and_y() -> None:
     """A gap is still missing when a category of X and Y does not fit float32."""
     df = pd.DataFrame({0: [2**24 + 1, 5, 2**24 + 1], 1: [0, 1, 1]})
     df[2] = pd.Categorical([1, None, 0], [0, 1])
@@ -164,3 +166,167 @@ def test_numpy_nat_is_a_missing_numeric_value(given_as: str, kind: Any) -> None:
     np.testing.assert_array_equal(calculate_matrix(gower, rows), [[0, 1], [1, 0]])
     low = np.array([nat, -1e19], dtype=object)  # a real number stays
     np.testing.assert_array_equal(as_floats(low), [np.nan, -1e19])
+
+
+@pytest.mark.parametrize(
+    "dtype",
+    [np.float32, np.int64, object, "M8[D]", "m8[ns]", "U2"],
+)
+def test_a_masked_cell_is_missing(dtype: Any) -> None:
+    """On every path a NumPy mask counts as NaN and hides the value under it."""
+    numbers = np.array([[1, 5], [9, 7], [2, 99], [99, 5]])
+    values = numbers.astype(dtype)
+    scale = {"M8[D]": 86400 * 10**9}.get(dtype, 1)
+    X: Any = np.ma.array(values, mask=numbers == 99)
+    gap: Any = np.where(numbers == 99, np.nan, numbers)
+    gower = Gower(Config(feature_types={0: "numeric", 1: "categorical_nominal"}))
+    want = calculate_matrix(gower.fit(gap * scale), gap * scale)
+
+    gower.fit(X)
+
+    codes = np.asarray(gower.transform(X))
+    np.testing.assert_allclose(codes[:, 0], gap[:, 0] * scale, rtol=1e-6)
+    assert np.isnan(codes[2, 1])
+    np.testing.assert_array_equal(calculate_matrix(gower, X), want)
+    rows: Any = list(X)
+    np.testing.assert_array_equal(calculate_matrix(gower, X, Y=rows), want)
+    np.testing.assert_array_equal(calculate_matrix(gower, X, Y=X[2]), want[:, [2]])
+    for row in (X[1], values[1]):
+        assert gower(row, X[2]) == gower(X[2], row) == want[1, 2]
+
+
+def test_a_record_may_be_a_list_with_a_masked_cell() -> None:
+    first, last = np.array(["2020-01-01", "2020-01-05"], "datetime64[D]")
+    kinds = {0: "numeric", 1: "numeric"}
+    gower: Any = Gower(Config(feature_types=kinds, data_type=np.float64))
+    gower.fit([[1.0, first], [9.0, last]])
+    assert gower([np.ma.masked, last], [1.0, first]) == 1
+    rows: Any = [[9.0, np.ma.masked], [1.0, first]]
+    np.testing.assert_array_equal(calculate_matrix(gower, rows), [[0, 1], [1, 0]])
+
+
+def test_integers_under_a_mask_are_not_codes() -> None:
+    table = np.array([["1", 0], ["2", 1], ["3", 2]], dtype=object)
+    kinds = {0: "categorical_nominal", 1: "numeric"}
+    gower = Gower(Config(feature_types=kinds)).fit(table)
+    X = np.ma.array([[1, 0], [2, 1]], mask=[[False, False], [False, True]])
+    with pytest.raises(ValueError, match="unknown categories"):
+        calculate_matrix(gower, X)
+
+
+def test_out_may_not_be_the_data_of_a_masked_array() -> None:
+    X = np.ma.masked_equal(np.arange(9.0).reshape(3, 3), 5)
+    gower = Gower(Config(feature_types=dict.fromkeys(range(3), "numeric"))).fit(X)
+    with pytest.raises(SharedMemoryError):
+        calculate_matrix(gower, X, out=X.data)
+
+
+@pytest.mark.parametrize("kind", ["datetime64", "timedelta64"])
+@pytest.mark.parametrize("unit", ["ns", "s", "D"])
+def test_dates_and_durations_agree_in_every_unit(kind: str, unit: str) -> None:
+    """They count in nanoseconds, like the integers NumPy makes of them."""
+    numbers = (np.array([[1, 5], [9, 7], [2, 5], [np.nan, 7]]) + 18262) * 86400
+    whole = np.where(np.isnan(numbers), np.iinfo(np.int64).min, numbers)
+    seconds = whole.astype(np.int64).astype(f"{kind}[s]")
+    X = seconds.astype(f"{kind}[{unit}]")
+    config = Config(feature_types={0: "numeric", 1: "numeric"}, data_type=np.float64)
+    want = calculate_matrix(Gower(config).fit(numbers), numbers)
+
+    for table in (X, pd.DataFrame(X)):
+        gower = Gower(config).fit(table)
+        for Y in (seconds, X, pd.DataFrame(X), X.astype(f"{kind}[D]")):
+            np.testing.assert_array_equal(calculate_matrix(gower, Y), want)
+            np.testing.assert_array_equal(calculate_matrix(gower, table, Y=Y), want)
+            np.testing.assert_array_equal(gower.transform(Y), numbers * 1e9)
+        beside = calculate_matrix(gower, table, Y=X[1])
+        np.testing.assert_array_equal(beside, want[:, [1]])
+        exact = X.astype(f"{kind}[ns]")
+        rows: Any = [exact[0], *map(list, exact[1:])]
+        for integers in (exact.tolist(), rows):
+            np.testing.assert_array_equal(calculate_matrix(gower, X, Y=integers), want)
+        assert gower(seconds[0], X[1]) == 1
+        assert gower(seconds[0], X[3]) == want[0, 3]
+
+
+@pytest.mark.parametrize("wrap", [np.asarray, pd.DataFrame, lambda Z: [*map(list, Z)]])
+def test_each_duration_counts_in_its_own_unit(wrap: Any) -> None:
+    """Beside the same durations as a number of hours."""
+    stays: list[Any] = [(48, "h"), (2160, "m"), (1, "D"), (120, "h"), (0, "3M")]
+    cells: Any = np.empty((6, 2), dtype=object)
+    cells[:, 0] = [*(np.timedelta64(n, unit) for n, unit in stays), np.ma.masked]
+    cells[:, 1] = [48, 36, 24, 120, 0, 48]
+    table = wrap(cells)
+    config = Config(feature_types={0: "numeric", 1: "numeric"}, data_type=np.float64)
+    gower = Gower(config).fit(table)
+    want = [[0, 0.1, 0.2, 0.6, 0.4, 0]]
+    np.testing.assert_allclose(calculate_matrix(gower, table)[:1], want, atol=1e-15)
+    codes = gower.transform(table[:2])
+    np.testing.assert_array_equal(codes, [[172800e9, 48], [129600e9, 36]])
+
+
+def test_a_date_beyond_nanoseconds_beside_one_in_nanoseconds() -> None:
+    far = np.array(["2020-01-01", "2300-01-01"], "datetime64[s]")
+    X = pd.DataFrame({"a": far, "b": far[[0, 0]].astype("datetime64[ns]")})
+    kinds = {"a": "numeric", "b": "categorical_nominal"}
+    gower = Gower(Config(feature_types=kinds)).fit(X)
+    np.testing.assert_array_equal(calculate_matrix(gower, X), [[0, 0.5], [0.5, 0]])
+    first, second = cast("Any", (X.iloc[[0]], X.iloc[[1]]))
+    assert gower(first, second) == 0.5
+
+
+@pytest.mark.parametrize("wrap", [np.asarray, pd.DataFrame, lambda Z: [*map(list, Z)]])
+def test_complex_numbers_are_refused(wrap: Any) -> None:
+    X = np.array([[1.0], [3.0]])
+    config = Config(feature_types={0: "numeric"})
+    gower = Gower(config).fit(X)
+    Z = wrap(X + 1j)
+    for call in (Gower(config).fit, gower.transform):
+        with pytest.raises(TypeError, match="complex"):
+            call(Z)
+    with pytest.raises(TypeError, match="complex"):
+        calculate_matrix(gower, Z)
+    with pytest.raises(TypeError, match="complex"):
+        gower(X[0], X[1] + 1j)
+
+
+def test_python_dates_are_numbers_and_do_not_mix_with_others() -> None:
+    config = Config(feature_types={0: "numeric"}, data_type=np.float64)
+    X = np.array([[date(2020, 1, 1)], [None], [date(2020, 1, 5)]], dtype=object)
+    codes = Gower(config).fit_transform(X)
+    np.testing.assert_array_equal(codes[[0, 2]], [[1577836800e9], [1578182400e9]])
+    # a date beside it does not cut its hours
+    X[1, 0] = pd.Timestamp("2020-01-01 18:00").to_pydatetime()
+    np.testing.assert_array_equal(Gower(config).fit_transform(X)[1], [1577901600e9])
+    for other in (timedelta(1), 18262.0, "18262"):
+        X[1, 0] = other
+        with pytest.raises(TypeError, match="mixes dates or durations"):
+            Gower(config).fit(X)
+
+
+def test_an_instant_is_one_number_in_every_unit() -> None:
+    """A float64 does not hold every nanosecond since 1970."""
+    rng = np.random.default_rng(0)
+    moments = rng.integers(1_500_000_000_000, 1_600_000_000_000, (50, 1))
+    X = moments.astype("datetime64[ms]")
+    X[0] = "9999-12-31T23:59:59.999"  # a usual date for "no end"
+    gower = Gower(Config(feature_types={0: "numeric"}, data_type=np.float64)).fit(X)
+    zoned = pd.DataFrame({0: pd.to_datetime(X[:, 0], utc=True)})
+    for Y in (X[1:].astype("datetime64[ns]"), pd.DataFrame(X), zoned):
+        np.testing.assert_array_equal(gower.transform(Y), gower.transform(X)[-len(Y) :])
+
+
+def test_a_table_of_objects_may_have_a_constant_number() -> None:
+    X = np.array([[5, "a"], [5, "b"]], dtype=object)
+    gower = Gower(Config(feature_types={0: "numeric", 1: "categorical_nominal"}))
+    with pytest.warns(UserWarning, match="constant"):
+        codes = gower.fit_transform(X)
+    np.testing.assert_array_equal(codes, [[0, 0], [0, 1]])
+
+
+def test_a_date_among_many_numbers_is_refused() -> None:
+    """Blocks of rows would each hold one kind of value."""
+    X = np.arange(1025.0).reshape(-1, 1).astype(object)
+    gower = Gower(Config(feature_types={0: "numeric"}, out_of_range="clip")).fit(X)
+    X[1024] = pd.Timestamp("1970-01-05")
+    with pytest.raises(TypeError, match="mixes dates"):
+        gower.transform(X)

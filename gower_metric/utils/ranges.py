@@ -2,33 +2,105 @@
 # SPDX-License-Identifier: MIT
 
 import warnings
+from datetime import date, timedelta
+from typing import Any
 
 import numpy as np
 import pandas as pd
+from pandas.api.types import infer_dtype
 
 from gower_metric._typing import AnyArray, DataFrameOrArray, FloatArray, FloatDType
 from gower_metric.core.config import OutOfRangeStrategy
+from gower_metric.utils.to_array import as_array
+
+_DATELESS = {
+    "boolean",
+    "decimal",
+    "floating",
+    "integer",
+    "mixed-integer-float",
+    "string",
+}
+"""What pandas calls objects that are numbers or text without any date."""
+
+
+def _in_nanoseconds(values: Any) -> FloatArray:
+    """Return dates since 1970 and durations in nanoseconds, NaT as NaN."""
+    if values.dtype.str.endswith(("Y]", "M]")):
+        values = values.astype(f"{values.dtype.kind}8[s]")
+    unit = np.ones((), f"m8{values.dtype.str[3:]}") / np.timedelta64(1, "ns")
+    count = values.astype(np.int64)
+    low = count % 2**16  # both products are exact, so only their sum is rounded
+    return np.where(np.isnat(values), np.nan, (count - low) * unit + low * unit)
+
+
+def _without_dates(column: AnyArray) -> AnyArray:
+    """Return a column of objects with its dates or durations in nanoseconds."""
+    missing = pd.isna(column) | [v is np.ma.masked for v in column]
+    cells = column[~missing]
+    if {*map(type, cells)} == {date}:
+        cells = cells.astype("datetime64[D]")
+    try:
+        known = pd.Series(cells).infer_objects()
+    except ValueError:  # pandas 3 knows no duration in months
+        known = pd.Series(cells, dtype=object)
+    if known.dtype.kind == "c":
+        return known.to_numpy()
+    numbers = np.full(column.shape, np.nan)
+    if known.dtype.kind in "mM":
+        unit = f"{known.dtype.kind}8[{known.dt.unit}]"
+        numbers[~missing] = _in_nanoseconds(known.to_numpy(unit))
+        return numbers
+    if int in {*map(type, cells)}:  # what NumPy makes of a date in nanoseconds
+        cells[:] = [v.item() if isinstance(v, np.generic) else v for v in cells]
+    for box, *types in (
+        (pd.Timestamp, date, np.datetime64),
+        (pd.Timedelta, timedelta, np.timedelta64),
+    ):
+        dated = [isinstance(v, tuple(types)) for v in cells]
+        if any(dated) and not all(dated):
+            msg = "A numeric column mixes dates or durations with other values."
+            raise TypeError(msg)
+        if any(dated):  # each in its own unit
+            numbers[~missing] = [
+                _in_nanoseconds(v if isinstance(v, types[-1]) else box(v).to_numpy())
+                for v in cells
+            ]
+            return numbers
+    return np.where(missing, np.nan, column)
 
 
 def as_floats(values: AnyArray, dtype: FloatDType = np.float64) -> FloatArray:
     """Return ``values`` as ``dtype``, reading a missing value as NaN.
 
     Args:
-        values (AnyArray): array of numbers and missing values.
+        values (AnyArray): array of numbers, dates or durations and missing values.
         dtype (FloatDType): float type of the result.
 
     Returns:
-        FloatArray: ``values`` as ``dtype``.
+        FloatArray: ``values`` as ``dtype``, dates and durations in nanoseconds.
+
+    Raises:
+        TypeError: If ``values`` holds complex numbers, or dates beside numbers.
 
     """
-    try:  # objects and dates as float64 first: float16 cannot hold the -2**63 of a NaT
-        floats = values.astype(np.float64 if values.dtype.kind in "OMm" else dtype)
+    if (
+        values.dtype.kind == "O"
+        and values.size
+        and infer_dtype(values) not in _DATELESS
+    ):
+        if values.ndim > 1:
+            return np.column_stack([as_floats(column, dtype) for column in values.T])
+        values = _without_dates(values)
+    if values.dtype.kind in "mM":
+        values = _in_nanoseconds(values)
+    if values.dtype.kind == "c":
+        msg = "A numeric column holds complex numbers."
+        raise TypeError(msg)
+    try:
+        return values.astype(dtype)
     except TypeError:  # the cast refuses pd.NA
         return np.where(pd.isna(values), np.nan, values).astype(dtype)
-    kind = values.dtype.kind
-    if kind in "Mm" or (kind == "O" and (floats < -9e18).any()):  # noqa: PLR2004
-        floats[pd.isna(values)] = np.nan
-    return floats.astype(dtype, copy=False)
 
 
 def scale_span(valid: FloatArray, method: str) -> float:
@@ -123,14 +195,13 @@ def _extract_float_columns(
     """Return the selected columns as a (n_samples, len(indices)) float64 array."""
     if isinstance(X, pd.DataFrame):
         part = X.iloc[:, indices]
-        if not any(t.kind in "OMm" for t in part.dtypes):
+        if not any(t.kind in "OMmc" for t in part.dtypes):
             return np.asarray(part.to_numpy(dtype=np.float64))
         floats = np.empty(part.shape, order="F")
         for i, (_, col) in enumerate(part.items()):
             floats[:, i] = as_floats(col.to_numpy())
         return floats
-    arr = np.asarray(X)
-    return as_floats(arr[:, indices])
+    return as_floats(as_array(X)[:, indices])
 
 
 def bounds_in_precision(

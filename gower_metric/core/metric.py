@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
 import pandas as pd
+from numpy.ma import MaskedArray
 
 from gower_metric._typing import (
     AnyArray,
@@ -79,6 +80,9 @@ _KEYED_BY_COLUMN = {
     "binary_symmetric_value_order": " specified for binary symmetric values",
 }
 """Settings whose keys are column names or positions, with their part in an error."""
+
+_BLOCK = 1024
+"""Rows whose numeric columns ``transform`` reads together."""
 
 
 class Gower:
@@ -252,6 +256,7 @@ class Gower:
 
         Raises:
             ValueError: For incorrect input data and configuration parameters.
+            TypeError: If a numeric column holds complex numbers, or dates beside numbers.
 
         Example:
             >>> import pandas as pd
@@ -368,11 +373,7 @@ class Gower:
             for i, t in self.feature_types.items()
             if isinstance(i, int) and t == "ratio_scale_interval"
         ]
-        arr = (
-            cast("Any", as_array(X, object))
-            if isinstance(X, pd.DataFrame)
-            else np.array(X, dtype=object)
-        )
+        arr = cast("Any", as_array(X, object))
 
         self.n_feats = arr.shape[1]
         self.fitted_columns = X.columns if isinstance(X, pd.DataFrame) else None
@@ -548,6 +549,7 @@ class Gower:
             - Sparse matrices are not supported.
             - Model ranges and parameters are NOT updated by this method (it is stateless).
             - A column excluded at fit is not read; it comes out as a placeholder 0.
+            - Numeric dates and durations come out in nanoseconds, dates since 1970.
 
         Args:
             X (DataFrameOrArray): shape of (n_samples, n_features).
@@ -559,6 +561,7 @@ class Gower:
         Raises:
             IllegalStateError: If fit(X) was not performed before calling transform(X).
             ValueError: For incorrect input data and configuration parameters.
+            TypeError: If a numeric column holds complex numbers, or dates beside numbers.
 
         Example:
             >>> import pandas as pd
@@ -588,7 +591,9 @@ class Gower:
         if isinstance(X, pd.DataFrame):
             df: pd.DataFrame = X
         else:
-            X_arr = np.asarray(X, dtype=object)
+            X_arr = as_array(X, object)
+
+        plain = isinstance(X, np.ndarray) and X.dtype.kind in "biuf"
 
         check_column_order(self, X)
         shape = df.shape if is_df else X_arr.shape
@@ -598,7 +603,7 @@ class Gower:
 
         if not skip_oor:
             enforce_oor_policy(
-                X,
+                X if is_df or plain else X_arr,
                 strategy=self.out_of_range,
                 numeric_indices=self.numeric_indices,
                 numeric_mins=self.numeric_mins,
@@ -668,17 +673,17 @@ class Gower:
                     handle_unseen=self.handle_unseen_categorical_nominal,
                     data_type=self.data_type,
                 )
-            elif is_df:
+            elif is_df or (not plain and shape[0] > _BLOCK):
                 transformed_col = as_floats(col, self.data_type)
-            else:  # an array holds one type, so its columns are read together
+            else:  # one type or one block, so the columns are read together
                 numbers.append(col_idx)
                 continue
 
             transformed_data[:, col_idx] = transformed_col
 
-        for i in range(0, shape[0], 1024) if numbers else ():
-            block = X_arr[i : i + 1024, numbers]
-            transformed_data[i : i + 1024, numbers] = as_floats(block, self.data_type)
+        for i in range(0, shape[0], _BLOCK) if numbers else ():
+            block = X_arr[i : i + _BLOCK, numbers]
+            transformed_data[i : i + _BLOCK, numbers] = as_floats(block, self.data_type)
 
         if is_df:
             return pd.DataFrame(
@@ -742,7 +747,9 @@ class Gower:
 
         kernel = cast("NativeKernel", self.cpp_config)
         try:
-            if a.dtype.type is b.dtype.type is self.data_type:  # type: ignore[union-attr]
+            if a.dtype.type is b.dtype.type is self.data_type and not (  # type: ignore[union-attr]
+                isinstance(a, MaskedArray) or isinstance(b, MaskedArray)
+            ):
                 return self.data_type(kernel.calculate_distance(a, b))  # type: ignore[arg-type]
         except (AttributeError, TypeError):
             pass

@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, cast
 
 import numpy as np
 import pandas as pd
+from numpy.ma import MaskedArray
 
 from gower_metric._typing import (
     AnyArray,
@@ -32,8 +33,8 @@ from gower_metric.utils.to_array import as_array
 if TYPE_CHECKING:
     from gower_metric import Gower
 
-_NUMERIC_DTYPE_KINDS = "iufcm"
-"""Dtype kind codes that ``np.issubdtype(dtype, np.number)`` accepts."""
+_NUMERIC_DTYPE_KINDS = "iuf"
+"""Dtype kind codes of real numbers."""
 
 _OUT_DTYPES = [np.dtype(f"f{size}") for size in sorted(CLASSES_BY_ITEMSIZE)]
 
@@ -89,7 +90,7 @@ def as_encoded(
 
     """
     nullable = arr.dtype == object
-    if isinstance(X, pd.DataFrame):
+    if isinstance(X, pd.DataFrame) and (nullable or model.recoded):
         types = [getattr(getattr(t, "categories", t), "dtype", t) for t in X.dtypes]
         kinds = "iufb" if model.only_numbers else "iuf"
         if nullable and all(t.kind in kinds for t in types):  # columns of numbers
@@ -117,11 +118,11 @@ def as_encoded(
             return None
     if model.recoded:  # codes are floats, a raw label may be an integer
         if isinstance(X, pd.DataFrame):
-            raw = nullable or any(t.kind not in "fc" for t in types)
+            raw = nullable or any(t.kind != "f" for t in types)
             if alike or model.only_numbers or not nullable:
                 raw &= any(types[j].type is not model.data_type for j in model.recoded)
         elif isinstance(X, np.ndarray) or (alike and isinstance(X, pd.Series)):
-            raw = arr.dtype.kind not in "fc"
+            raw = X.dtype.kind != "f"
         elif isinstance(X, pd.Series):  # pandas turns integers of a row into floats
             raw = arr.dtype != np.dtype(model.data_type)
         else:
@@ -219,7 +220,8 @@ def _validate_out(
     if not out.flags["WRITEABLE"]:
         msg = "out must be writable"
         raise ValueError(msg)
-    if any(t is not None and np.shares_memory(out, as_array(t)) for t in tables):
+    given = [t.data if isinstance(t, MaskedArray) else t for t in tables]
+    if any(t is not None and np.shares_memory(out, as_array(t)) for t in given):
         msg = "out shares memory with X or Y, pass a separate buffer"
         raise SharedMemoryError(msg)
     return out
@@ -342,17 +344,13 @@ def calculate_matrix(
     similarity = matrix_type == "similarity"
 
     others = cast("AnyArray", [Y] if _is_record(Y) else Y)
-    encoded = Y is None or as_encoded(gower, X, _as_table(gower, X)) is not None
-    if encoded and isinstance(Y, pd.Series):  # so is a row beside an encoded table
-        others = Y.to_numpy()[np.newaxis]
-    if not encoded and as_encoded(gower, others, _as_table(gower, others)) is None:
-        raw = np.concatenate([as_array(X, object), as_array(others, object)])
-        both = _as_native_matrix(gower, raw)
-        data = both[: len(X)]
-        data_y: FloatArray | None = both[len(X) :]
-    else:
-        data = _as_native_matrix(gower, X)
-        data_y = None if Y is None else _as_native_matrix(gower, others)
+    if (
+        isinstance(Y, pd.Series)
+        and as_encoded(gower, X, _as_table(gower, X)) is not None
+    ):
+        others = Y.to_numpy()[np.newaxis]  # a row beside an encoded table is encoded
+    data = _as_native_matrix(gower, X)
+    data_y = None if Y is None else _as_native_matrix(gower, others)
     shape = (len(data), len(data) if data_y is None else len(data_y))
 
     target = np.dtype(data_type)
