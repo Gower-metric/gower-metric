@@ -57,7 +57,7 @@ from gower_metric.utils.ranges import (
     get_numeric_ranges,
 )
 from gower_metric.utils.row_cache import RowEncodeCache
-from gower_metric.utils.to_array import as_array
+from gower_metric.utils.to_array import as_array, is_same
 from gower_metric.utils.transforms import (
     transform_binary_asymmetric,
     transform_binary_symmetric,
@@ -745,12 +745,14 @@ class Gower:
             msg = "Must call .fit(X) before computing distances."
             raise IllegalStateError(msg)
 
+        # a record is at 0 from itself, or at NaN if it has nothing to compare
+        other = self.missing_strategy != "max_dist" or not is_same(a, b)
         kernel = cast("NativeKernel", self.cpp_config)
         try:
             if a.dtype.type is b.dtype.type is self.data_type and not (  # type: ignore[union-attr]
                 isinstance(a, MaskedArray) or isinstance(b, MaskedArray)
             ):
-                return self.data_type(kernel.calculate_distance(a, b))  # type: ignore[arg-type]
+                return self.data_type(kernel.calculate_distance(a, b) * other)  # type: ignore[arg-type]
         except (AttributeError, TypeError):
             pass
         self = as_fitted(self)  # noqa: PLW0642
@@ -781,4 +783,4 @@ class Gower:
             x = np.ascontiguousarray(x, dtype=self.data_type).reshape(-1)
             y = np.ascontiguousarray(y, dtype=self.data_type).reshape(-1)
 
-        return self.data_type(kernel.calculate_distance(x, y))
+        return self.data_type(kernel.calculate_distance(x, y) * other)

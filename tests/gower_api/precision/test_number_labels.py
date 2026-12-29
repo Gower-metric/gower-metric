@@ -94,7 +94,7 @@ def test_a_gap_does_not_round_the_integers_of_a_column(kind: str) -> None:
                 for v in (label, label + 1)
             )
             gower = _fit(fitted, kind)
-            assert calculate_matrix(gower, fitted, Y=fitted)[0, 0] == 0
+            assert calculate_matrix(gower, fitted, Y=fitted.copy())[0, 0] == 0
             with pytest.raises(ValueError, match=REFUSED):
                 gower.transform(unseen)
             with pytest.raises(ValueError, match=REFUSED):

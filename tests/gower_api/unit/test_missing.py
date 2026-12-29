@@ -63,6 +63,35 @@ def test_max_dist_counts_a_missing_value_as_a_full_difference(kind: str) -> None
     assert calculate_matrix(gower, X)[0, 1] == gower(X[0], X[1]) == 0.5
 
 
+@pytest.mark.parametrize("encoded", [False, True])
+def test_max_dist_keeps_a_record_at_zero_from_itself(encoded: bool) -> None:
+    """Two people of unknown age may differ, one person of unknown age does not."""
+    X = np.array([["a", 20.0], ["b", 30.0], ["a", None], ["a", None]], dtype=object)
+    cfg = Config(
+        feature_types={0: "categorical_nominal", 1: "numeric"},
+        missing_strategy="max_dist",
+    )
+    gower = Gower(cfg).fit(X)
+    table = np.asarray(gower.transform(X)) if encoded else X.tolist()
+    want = [[0, 1, 0.5, 0.5], [1, 0, 1, 1], [0.5, 1, 0, 0.5], [0.5, 1, 0.5, 0]]
+
+    np.testing.assert_array_equal(calculate_matrix(gower, table), want)
+    np.testing.assert_array_equal(calculate_matrix(gower, table, Y=table), want)
+    pairs = [[gower(x, y) for y in table] for x in table]
+    np.testing.assert_array_equal(pairs, want)
+    if encoded:  # rows of a table in one array are views of it
+        df = pd.DataFrame(table, index=["a", ["b"], np.nan, pd.NA])
+        pairs = [[gower(df.iloc[i], df.iloc[j]) for j in range(4)] for i in range(4)]
+        np.testing.assert_array_equal(pairs, want)
+        assert gower(df.iloc[2], df.iloc[2].rename("other")) == 0.5
+    assert gower(("a", None), ("a", None)) == 0.5  # Python keeps one tuple for both
+
+    cfg = Config(feature_types={0: "binary_asymmetric"}, missing_strategy="max_dist")
+    # an absence shared with itself is nothing to compare
+    absent = np.array([0], dtype=np.float32 if encoded else int)
+    assert np.isnan(Gower(cfg).fit(np.array([[0], [1]]))(absent, absent))
+
+
 @pytest.mark.parametrize("given_as", ["object", "boolean", "array"])
 @pytest.mark.parametrize("kind", ["binary_asymmetric", "binary_symmetric"])
 def test_pd_na_is_a_missing_binary_value(kind: str, given_as: str) -> None:
@@ -101,7 +130,7 @@ def test_a_gap_in_a_categorical_column_is_a_missing_value(dtype: type) -> None:
     rows: list[Any] = [df.iloc[[i]] for i in range(3)]
     for similarity in (
         calculate_matrix(gower, df, matrix_type="similarity"),
-        calculate_matrix(gower, df, Y=df, matrix_type="similarity"),
+        calculate_matrix(gower, df, Y=df.copy(), matrix_type="similarity"),
         [[calculate_similarity(gower, a, b) for b in rows] for a in rows],
     ):
         np.testing.assert_allclose(similarity, want, rtol=0, atol=eps)

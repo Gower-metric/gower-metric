@@ -28,7 +28,7 @@ from gower_metric.utils.cpp_middleware.config_builder import (
     as_fitted,
 )
 from gower_metric.utils.fit_checks import check_column_order
-from gower_metric.utils.to_array import as_array
+from gower_metric.utils.to_array import as_array, is_same
 
 if TYPE_CHECKING:
     from gower_metric import Gower
@@ -343,6 +343,8 @@ def calculate_matrix(
         raise ValueError(msg)
     similarity = matrix_type == "similarity"
 
+    if is_same(X, Y):  # each record meets itself on the diagonal
+        Y = None
     others = cast("AnyArray", [Y] if _is_record(Y) else Y)
     if (
         isinstance(Y, pd.Series)

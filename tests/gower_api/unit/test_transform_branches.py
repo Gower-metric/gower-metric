@@ -385,8 +385,8 @@ class TestEncodedTableInAnotherFloatType:
             calculate_matrix(gower, encoded),
         )
         np.testing.assert_array_equal(
-            calculate_matrix(gower, copy, Y=copy),
-            calculate_matrix(gower, encoded, Y=encoded),
+            calculate_matrix(gower, copy, Y=copy[::-1]),
+            calculate_matrix(gower, encoded, Y=encoded[::-1]),
         )
         np.testing.assert_array_equal(
             [[gower(a, b) for b in copy] for a in copy],

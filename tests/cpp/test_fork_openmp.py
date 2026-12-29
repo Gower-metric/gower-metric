@@ -32,7 +32,7 @@ def _compute_in_forked_child() -> None:
     if pid == 0:
         signal.alarm(20)  # ends a child that hangs
         calculate_matrix(gower, X)
-        calculate_matrix(gower, X, Y=X)
+        calculate_matrix(gower, X, Y=X[::-1])
         os._exit(0)
     assert os.waitpid(pid, 0)[1] == 0
 

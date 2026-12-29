@@ -71,6 +71,17 @@ def to_array(
     return np.asarray(as_array(record, object), dtype=object).ravel()
 
 
+def is_same(a: object, b: object) -> bool:
+    """Tell whether both are one object, or one part of an array."""
+    if a is b:  # two records may share one tuple, None or NaN
+        return hasattr(a, "__setitem__") and a is not np.ma.masked
+    if type(a) is type(b) is pd.Series and str(a.name) == str(b.name):
+        a, b = a.to_numpy(), b.to_numpy()
+    if type(a) is type(b) is np.ndarray and np.may_share_memory(a, b):
+        return a.__array_interface__ == b.__array_interface__
+    return False
+
+
 def _as_label(value: Any) -> object:
     """Give a label the form its equals have."""
     with suppress(ValueError, OverflowError):  # too large, in months or not text
