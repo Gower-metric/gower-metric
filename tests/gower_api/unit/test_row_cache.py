@@ -18,8 +18,7 @@ import pandas as pd
 import pytest
 
 from gower_metric import Config, Gower
-from gower_metric.core.metric import _NUMERIC_DTYPE_KINDS
-from gower_metric.utils.matrix.distance import calculate_matrix
+from gower_metric.utils.matrix.distance import _NUMERIC_DTYPE_KINDS, calculate_matrix
 from gower_metric.utils.row_cache import RowEncodeCache, _record_key
 from gower_metric.utils.to_array import to_array
 

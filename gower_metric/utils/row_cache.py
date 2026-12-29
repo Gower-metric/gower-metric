@@ -128,6 +128,8 @@ class RowEncodeCache:
         try:
             key_a = _record_key(a)
             key_b = _record_key(b)
+            key_a += tuple(map(type, key_a))  # an equal float may be another label
+            key_b += tuple(map(type, key_b))
             with self._lock:
                 hit_a, hit_b = self._entries.get(key_a), self._entries.get(key_b)
                 if hit_a is not None and hit_b is not None:

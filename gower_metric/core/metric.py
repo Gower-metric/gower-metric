@@ -46,7 +46,7 @@ from gower_metric.utils.fit_checks import (
 )
 from gower_metric.utils.matrix.distance import (
     SKIPPING_OOR,
-    categories_survive,
+    as_encoded,
     temporary_skip_oor,
 )
 from gower_metric.utils.ranges import (
@@ -71,9 +71,6 @@ if TYPE_CHECKING:
     from typing import Self
 
     from gower_metric.cpp import CppConfig, CppConfigF, CppConfigH
-
-_NUMERIC_DTYPE_KINDS = "iufcm"
-"""Dtype kind codes that ``np.issubdtype(dtype, np.number)`` accepts."""
 
 _KEYED_BY_COLUMN = {
     "feature_types": "",
@@ -194,6 +191,9 @@ class Gower:
         self.nominal_metadata: dict[int, FittedEncoder] = {}
         self.ordinal_metadata: dict[int, FittedEncoder] = {}
         self.excluded_features: list[int] = []
+        self.text_columns: list[int] = []
+        self.recoded: list[int] = []
+        self.only_numbers: bool = False
         self.n_feats: int = 0
         self.fitted_columns: pd.Index[Any] | None = None
         self.weights: FloatArray = np.array([])
@@ -369,7 +369,7 @@ class Gower:
             if isinstance(i, int) and t == "ratio_scale_interval"
         ]
         arr = (
-            X.to_numpy(dtype=object)
+            cast("Any", as_array(X, object))
             if isinstance(X, pd.DataFrame)
             else np.array(X, dtype=object)
         )
@@ -620,7 +620,14 @@ class Gower:
                 continue
 
             col: AnyArray
-            col = df.iloc[:, col_idx].to_numpy() if is_df else X_arr[:, col_idx]
+            if is_df:
+                series = df.iloc[:, col_idx]
+                col = series.to_numpy()
+                floats = col.dtype == np.float64 and series.dtype.kind != "f"
+                if floats and self.recoded:  # integers with a gap
+                    col = series.astype(object).to_numpy()
+            else:
+                col = X_arr[:, col_idx]
 
             if ftype == "binary_asymmetric":
                 transformed_col = transform_binary_asymmetric(
@@ -628,6 +635,7 @@ class Gower:
                     col_idx=col_idx,
                     metadata=self.binary_asymmetric_metadata[col_idx],
                     handle_unseen=self.handle_unseen_binary_asymmetric,
+                    data_type=self.data_type,
                 )
 
             elif ftype == "binary_symmetric":
@@ -636,6 +644,7 @@ class Gower:
                     col_idx=col_idx,
                     metadata=self.binary_symmetric_metadata[col_idx],
                     handle_unseen=self.handle_unseen_binary_symmetric,
+                    data_type=self.data_type,
                 )
 
             elif ftype == "categorical_ordinal":
@@ -743,19 +752,26 @@ class Gower:
         a_arr = a.to_numpy() if isinstance(a, pd.Series) else as_array(a)
         b_arr = b.to_numpy() if isinstance(b, pd.Series) else as_array(b)
 
-        x: FloatArray
-        y: FloatArray
-        if (
-            a_arr.dtype.kind in _NUMERIC_DTYPE_KINDS
-            and b_arr.dtype.kind in _NUMERIC_DTYPE_KINDS
-            and categories_survive(self, a_arr)
-            and categories_survive(self, b_arr)
-        ):
-            with np.errstate(over="ignore"):
-                x = np.ascontiguousarray(a_arr, dtype=self.data_type).reshape(-1)
-                y = np.ascontiguousarray(b_arr, dtype=self.data_type).reshape(-1)
-        else:
+        sure_x = as_encoded(self, a, a_arr, beside=b_arr)
+        sure_y = as_encoded(self, b, b_arr, beside=a_arr)
+        x, y = sure_x, sure_y
+        if x is None:
+            x = as_encoded(self, a, a_arr, alike=y is not None)
+        if y is None:
+            y = as_encoded(self, b, b_arr, alike=sure_x is not None)
+        if x is None or y is None:  # beside a raw record, only sure codes are codes
+            x, y = sure_x, sure_y
             with temporary_skip_oor(self):
-                x, y = self._row_cache.encode_pair(a, b, self.transform, self.data_type)
+                raw_a, raw_b = self._row_cache.encode_pair(
+                    a if x is None else b,
+                    b if y is None else a,
+                    self.transform,
+                    self.data_type,
+                )
+            x, y = raw_a if x is None else x, raw_b if y is None else y
+
+        with np.errstate(over="ignore"):
+            x = np.ascontiguousarray(x, dtype=self.data_type).reshape(-1)
+            y = np.ascontiguousarray(y, dtype=self.data_type).reshape(-1)
 
         return self.data_type(kernel.calculate_distance(x, y))

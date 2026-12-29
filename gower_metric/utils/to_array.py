@@ -15,19 +15,20 @@ def as_array(
 
     Args:
         X (DataFrameOrArray | Record): the data.
-        dtype (type | None): dtype of the array, or None to keep that of the data.
+        dtype (type | None): object for an array of objects, or None to keep the dtype.
 
     Returns:
         AnyArray: the values of ``X``.
 
     """
     if isinstance(X, pd.DataFrame):
+        if dtype is object:  # to_numpy may round the integers of a lone category column
+            return (X.astype(object) if X.shape[1] == 1 else X).to_numpy(dtype=object)
         with np.errstate(invalid="ignore"):  # pandas casts the missing value
             arr = X.to_numpy()
         if arr.dtype.kind in "iub" and X.isna().to_numpy().any():
-            return X.to_numpy(dtype=dtype or float)
-        if dtype in (None, arr.dtype):
-            return arr
+            return X.to_numpy(dtype=float)
+        return arr
     try:
         return np.asarray(X, dtype=dtype)
     except ValueError:  # a label may be a tuple

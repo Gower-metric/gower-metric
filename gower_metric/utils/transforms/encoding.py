@@ -3,7 +3,7 @@
 
 from collections.abc import Iterable
 from itertools import repeat
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import pandas as pd
@@ -14,7 +14,10 @@ if TYPE_CHECKING:
     from gower_metric.core.metric import Gower
 
 _MAPPING_ATTR = "_gower_code_mapping"
+_LABELS_ATTR = "_gower_sorted_labels"
 _NUMBERS = (int, float, np.integer, np.floating, np.bool_)
+
+SortedLabels = tuple[FloatArray, set[object]]
 
 
 def own_codes(values: Iterable[object]) -> dict[object, float] | None:
@@ -49,8 +52,70 @@ def _code_mapping(enc: FittedEncoder) -> dict[object, float]:
         mapping = own_codes(enc.categories_[0]) or {
             category: float(code) for code, category in enumerate(enc.categories_[0])
         }
+        setattr(enc, _LABELS_ATTR, sorted_labels(mapping))
         setattr(enc, _MAPPING_ATTR, mapping)
     return mapping
+
+
+def sorted_labels(codes: dict[object, float]) -> SortedLabels | None:
+    """Give number labels in order, and the floats of 2**53 or more among them."""
+    numbers = own_codes(codes)
+    if numbers is None:
+        return None
+    ends = [np.inf, np.inf]
+    labels = np.concatenate((np.negative(ends), np.sort([*numbers.values()]), ends))
+    return labels, {v for v in codes if isinstance(v, float) and abs(v) >= 2**53}
+
+
+def find_codes(
+    values: AnyArray,
+    codes: dict[object, float],
+    labels: SortedLabels | None,
+    data_type: FloatDType,
+) -> FloatArray:
+    """Give the code of each value, or NaN if it is not a label."""
+    found = np.fromiter(
+        map(codes.get, values.tolist(), repeat(np.nan)),
+        dtype=data_type,
+        count=len(values),
+    )
+    left = np.flatnonzero(np.isnan(found))
+    if not left.size or labels is None:
+        return found
+
+    ordered, long_floats = labels
+    cells: AnyArray = values[left]
+    where = np.arange(left.size)
+    floats: dict[type[Any], Any] = {}
+    if cells.dtype.kind == "f":
+        cells, where = np.unique(cells, return_inverse=True)
+        floats[cells.dtype.type] = np.arange(len(cells))
+    more = np.full(len(cells), np.nan, dtype=data_type)
+    plain = cells.dtype.kind in "biu" and not long_floats
+    for i, v in () if floats or plain else enumerate(cells):
+        if isinstance(v, (float, np.floating)):
+            floats.setdefault(type(v), []).append(i)
+        elif long_floats and isinstance(v, (int, np.integer)) and abs(int(v)) < 2**1023:
+            more[i] = float(v) if float(v) in long_floats else np.nan
+
+    for own, at in floats.items():
+        cell = cells[at].astype(float)[:, np.newaxis]
+        around = ordered[np.searchsorted(ordered, cell) + np.arange(-2, 2)]
+        for kind, whole in ((data_type, False), (own, issubclass(own, float))):
+            with np.errstate(over="ignore"):
+                near = around.astype(kind) == cell
+                if kind is not own:  # 0.10000000149011612 stands for 0.1, 0.5 does not
+                    hit = near.any(axis=1)
+                    digits = f"%.{np.finfo(kind).precision + 4}g"
+                    near[hit] &= cell[hit] != np.char.mod(digits, cell[hit]).astype(
+                        float,
+                    )
+            if not whole:
+                near &= cell != np.floor(cell)
+            near &= near.sum(axis=1, keepdims=True) == 1
+            more[np.array(at)[near.any(axis=1)]] = around[near]
+    found[left] = more[where]
+    return found
 
 
 def encode_categories(
@@ -86,11 +151,8 @@ def encode_categories(
         ]
         codes = np.array(known, dtype=data_type)[where]
     else:
-        codes = np.fromiter(
-            map(mapping.get, values.tolist(), repeat(np.nan)),
-            dtype=data_type,
-            count=len(values),
-        )
+        labels = getattr(enc, _LABELS_ATTR, None)
+        codes = find_codes(values, mapping, labels, data_type)
 
     if enc.handle_unknown == "error":
         unknown = np.isnan(codes)

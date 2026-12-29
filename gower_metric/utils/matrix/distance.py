@@ -19,6 +19,7 @@ from gower_metric._typing import (
     FloatDType,
     MatrixType,
     NativeKernel,
+    Record,
 )
 from gower_metric.core.exceptions import SharedMemoryError
 from gower_metric.utils.cpp_middleware.config_builder import (
@@ -31,14 +32,21 @@ from gower_metric.utils.to_array import as_array
 if TYPE_CHECKING:
     from gower_metric import Gower
 
+_NUMERIC_DTYPE_KINDS = "iufcm"
+"""Dtype kind codes that ``np.issubdtype(dtype, np.number)`` accepts."""
+
 _OUT_DTYPES = [np.dtype(f"f{size}") for size in sorted(CLASSES_BY_ITEMSIZE)]
 
 SKIPPING_OOR: ContextVar["Gower | None"] = ContextVar("SKIPPING_OOR", default=None)
 """The model whose ``transform`` leaves the range check to the kernel here."""
 
 
-def categories_survive(model: "Gower", arr: AnyArray) -> bool:
-    """Whether the nominal and binary columns of ``arr`` survive the cast to data_type."""
+def categories_survive(model: "Gower", arr: AnyArray, *, file: bool = False) -> bool:
+    """Whether the nominal and binary columns of ``arr`` survive the cast to data_type.
+
+    With ``file`` a number may also be the short text that a file holds for its code.
+
+    """
     cols = [
         *model.categorical_nominal_indices,
         *model.binary_symmetric_indices,
@@ -50,8 +58,85 @@ def categories_survive(model: "Gower", arr: AnyArray) -> bool:
     if not cols or arr.dtype == np.dtype(model.data_type):
         return True
     part = arr[..., cols]
-    missing = np.isnan(part) & (part.dtype.kind == "f")  # a missing value survives
-    return bool(((part == part.astype(model.data_type)) | missing).all())
+    kept = part == part.astype(model.data_type)
+    kept |= np.isnan(part) & (part.dtype.kind == "f")  # a missing value survives
+    if kept.all() or not file:
+        return bool(kept.all())
+    lost = part[~kept]
+    return bool((lost == lost.astype(model.data_type).astype(str).astype(float)).all())
+
+
+def as_encoded(
+    model: "Gower",
+    X: DataFrameOrArray | Record,
+    arr: AnyArray,
+    *,
+    beside: AnyArray | None = None,
+    alike: bool = False,
+) -> AnyArray | None:
+    """Give ``X`` as numbers for the kernel, or None if ``transform`` has to encode it.
+
+    Args:
+        model (gower_metric.Gower): fitted Gower instance.
+        X (DataFrameOrArray | Record): a table or a record.
+        arr (AnyArray): ``X`` as an array.
+        beside (AnyArray | None): a record that may be raw, so accept no guess unless
+            all labels are numbers.
+        alike (bool): the record beside this one surely holds codes.
+
+    Returns:
+        AnyArray | None: the codes, or None if ``X`` is raw.
+
+    """
+    nullable = arr.dtype == object
+    if isinstance(X, pd.DataFrame):
+        types = [getattr(getattr(t, "categories", t), "dtype", t) for t in X.dtypes]
+        kinds = "iufb" if model.only_numbers else "iuf"
+        if nullable and all(t.kind in kinds for t in types):  # columns of numbers
+            arr = X.to_numpy(dtype=float, na_value=np.nan)
+    if arr.dtype.kind not in _NUMERIC_DTYPE_KINDS:
+        return None
+    if (
+        model.text_columns
+        and arr.dtype.kind in "iuf"
+        and arr.shape[-1:] == (model.n_feats,)
+        and not np.isnan(arr[..., model.text_columns]).all()
+    ):
+        with np.errstate(over="ignore"):
+            return arr if categories_survive(model, arr, file=True) else None
+
+    if beside is not None:
+        own = np.dtype(model.data_type)
+        if arr.dtype == own != np.dtype(np.float64):
+            return arr
+        if (
+            not model.only_numbers
+            or beside.dtype.kind not in "iuf"
+            or not categories_survive(model, beside)
+        ):
+            return None
+    if model.recoded:  # codes are floats, a raw label may be an integer
+        if isinstance(X, pd.DataFrame):
+            raw = nullable or any(t.kind not in "fc" for t in types)
+            if alike or model.only_numbers or not nullable:
+                raw &= any(types[j].type is not model.data_type for j in model.recoded)
+        elif isinstance(X, np.ndarray) or (alike and isinstance(X, pd.Series)):
+            raw = arr.dtype.kind not in "fc"
+        elif isinstance(X, pd.Series):  # pandas turns integers of a row into floats
+            raw = arr.dtype != np.dtype(model.data_type)
+        else:
+            data_type = np.dtype(model.data_type)
+            raw = any(
+                isinstance(row, pd.Series) and row.to_numpy().dtype != data_type
+                for row in X
+            ) or any(
+                issubclass(t, (int, np.integer))
+                for t in {*map(type, np.asarray(X, dtype=object).flat)}
+            )
+        if raw:
+            return None
+    with np.errstate(over="ignore"):
+        return arr if categories_survive(model, arr) else None
 
 
 def _as_table(model: "Gower", X: DataFrameOrArray) -> AnyArray:
@@ -84,8 +169,8 @@ def _as_native_matrix(model: "Gower", X: DataFrameOrArray) -> FloatArray:
         FloatArray: contiguous numeric array ready for the native kernel.
 
     """
-    arr = _as_table(model, X)
-    if not np.issubdtype(arr.dtype, np.number) or not categories_survive(model, arr):
+    arr = as_encoded(model, X, _as_table(model, X))
+    if arr is None:
         with temporary_skip_oor(model):  # the kernel checks the range
             transformed = model.transform(X)
         arr = (
@@ -257,10 +342,10 @@ def calculate_matrix(
     similarity = matrix_type == "similarity"
 
     others = cast("AnyArray", [Y] if _is_record(Y) else Y)
-    if Y is not None and not any(
-        np.issubdtype(Z.dtype, np.number) and categories_survive(gower, Z)
-        for Z in (_as_table(gower, table) for table in (X, others))
-    ):
+    encoded = Y is None or as_encoded(gower, X, _as_table(gower, X)) is not None
+    if encoded and isinstance(Y, pd.Series):  # so is a row beside an encoded table
+        others = Y.to_numpy()[np.newaxis]
+    if not encoded and as_encoded(gower, others, _as_table(gower, others)) is None:
         raw = np.concatenate([as_array(X, object), as_array(others, object)])
         both = _as_native_matrix(gower, raw)
         data = both[: len(X)]

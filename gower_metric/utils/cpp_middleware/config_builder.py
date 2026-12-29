@@ -4,6 +4,7 @@
 from typing import TYPE_CHECKING
 
 import numpy as np
+import pandas as pd
 
 from gower_metric.core.exceptions import IllegalStateError
 from gower_metric.cpp import (
@@ -16,7 +17,11 @@ from gower_metric.cpp import (
     CppConfigH,
 )
 from gower_metric.utils.ranges import bounds_in_precision
-from gower_metric.utils.transforms.encoding import fitted_codes
+from gower_metric.utils.transforms.encoding import (
+    _code_mapping,
+    fitted_codes,
+    own_codes,
+)
 
 if TYPE_CHECKING:
     from gower_metric.core.metric import Gower
@@ -144,11 +149,35 @@ def build_cpp_config(self: "Gower") -> CppConfig | CppConfigF | CppConfigH:
         if j not in self.excluded_features
     }
     data.excluded_features = [int(j) for j in self.excluded_features]
-    data.category_values = {
-        j: [*c.values()]
-        for j, c in fitted_codes(self).items()
-        if j not in self.excluded_features
+    kept = {
+        j: c for j, c in fitted_codes(self).items() if j not in self.excluded_features
     }
+    data.category_values = {j: [*c.values()] for j, c in kept.items()}
+
+    ordinal = {j: _code_mapping(self.ordinal_metadata[j]) for j in data.ordinal_counts}
+    text_columns = []
+    recoded = []
+    only_numbers = True
+    narrow = np.float16 if self.data_type is np.float16 else np.float32
+    for j, c in {**kept, **ordinal}.items():
+        codes = np.array([*c.values()])
+        if own_codes(c) is None:  # a label may be a number or a text like "1"
+            only_numbers = False
+            labels = pd.Series([*c], dtype=object)
+            said = pd.to_numeric(labels, errors="coerce").to_numpy()
+            if np.isnan(said).all():
+                text_columns.append(j)
+            other = (said < codes) | (said > codes)
+            texts = np.array([isinstance(label, (str, bytes)) for label in c])
+            other &= ~texts | np.isin(said, codes)  # a text that spells a code
+        else:
+            with np.errstate(over="ignore"):
+                other = (codes != codes.astype(narrow)) | (abs(codes) >= 2**53)
+        if other.any():
+            recoded.append(j)
+    # at once: another thread may already read them
+    self.text_columns = text_columns
+    self.recoded, self.only_numbers = recoded, only_numbers
 
     cfg = config_cls()
     cfg.configure_arguments(data)  # type: ignore[arg-type]
