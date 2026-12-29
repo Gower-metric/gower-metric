@@ -2,9 +2,6 @@
 # SPDX-License-Identifier: MIT
 
 import warnings
-from contextlib import suppress
-from datetime import date, timedelta
-from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -55,29 +52,24 @@ def _transform_binary(
     is_explicit = metadata.get("is_explicit_order", False)
 
     matched = pd.isna(col)
-    is_date = col.dtype.kind in "mM"
     transformed_col = np.full(col.shape[0], np.nan, dtype=float)
     numbers = own_codes(mapping)
-    # NumPy counts a span of time as an integer
-    plain = not is_date and not any(isinstance(v, np.timedelta64) for v in mapping)
-    if numbers and plain:
-        if col.dtype.kind in "biuf":  # a quick way for labels that float64 holds
-            for code in numbers.values():
-                if abs(code) < 2**53:
-                    transformed_col[col == np.float64(code)] = code
-            matched |= ~np.isnan(transformed_col)
-        try:
-            transformed_col[~matched] = find_codes(
-                col[~matched],
-                numbers,
-                sorted_labels(numbers),
-                data_type,
-            )
-        except TypeError:  # a list or a dict in a cell
-            plain = False
+    if numbers and col.dtype.kind in "biuf":
+        # a quick way for labels that float64 holds
+        for code in numbers.values():
+            if abs(code) < 2**53:
+                transformed_col[col == np.float64(code)] = code
         matched |= ~np.isnan(transformed_col)
+    codes = numbers or mapping
+    labels = sorted_labels(codes)
+    try:
+        transformed_col[~matched] = find_codes(col[~matched], codes, labels, data_type)
+    except TypeError:  # a list or a dict in a cell
+        ask = ~matched & [*map(pd.api.types.is_hashable, col)]
+        transformed_col[ask] = find_codes(col[ask], codes, labels, data_type)
+    matched |= ~np.isnan(transformed_col)
 
-    if not is_explicit and handle_unseen == "error" and not is_date:
+    if not is_explicit and handle_unseen == "error" and col.dtype.kind not in "mM":
         values = col[~matched]
         unique_transform_vals = set(
             values if values.dtype == object else np.unique(values),
@@ -98,28 +90,6 @@ def _transform_binary(
                 "or change the feature type if this is not actually a binary feature."
             )
             raise ValueError(msg)
-
-    # each label as it is, then in its pandas form, equal to a date in any unit
-    for as_pandas in () if numbers and plain else (is_date, True):
-        for label, code in (numbers or mapping).items():
-            rest = np.flatnonzero(~matched)
-            v: Any = label
-            if not rest.size:
-                break
-            if as_pandas:
-                with suppress(ValueError):  # a date or span too long for pandas
-                    if isinstance(label, (date, np.datetime64)):
-                        v = pd.Timestamp(label)
-                    elif isinstance(label, (timedelta, np.timedelta64)):
-                        v = pd.Timedelta(label)
-                    else:
-                        continue
-            elif not numbers and not isinstance(label, np.datetime64):
-                # boxed, or NumPy would unpack a tuple and cut a zero byte
-                v = np.fromiter([label], dtype=object)
-            found = rest[col[rest] == v]
-            transformed_col[found] = code
-            matched[found] = True
 
     if handle_unseen != "missing" and not matched.all():
         broken = (

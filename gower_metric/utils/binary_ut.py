@@ -7,6 +7,7 @@ import numpy as np
 import pandas as pd
 
 from gower_metric._typing import BinaryMetadata, ObjectArray, ValueOrder
+from gower_metric.utils.to_array import as_labels
 
 MAX_BINARY_UNIQUE_VALUES = 2
 
@@ -57,10 +58,11 @@ def fit_binary_features(
     for j in binary_indices:
         col = arr[:, j]
         non_null_mask = ~pd.isna(col)
-        valid_values = col[non_null_mask]
+        valid_values = as_labels(col[non_null_mask])
 
         if binary_value_order is not None and j in binary_value_order:
-            expected_vals = binary_value_order[j]
+            order = np.fromiter(binary_value_order[j], dtype=object)
+            expected_vals = [*as_labels(order)]
 
             unexpected = set(valid_values) - set(expected_vals)
             if unexpected:

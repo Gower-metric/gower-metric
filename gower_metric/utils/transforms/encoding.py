@@ -1,7 +1,8 @@
 # Copyright (c) 2025 - 2026 the gower-metric developers
 # SPDX-License-Identifier: MIT
 
-from collections.abc import Iterable
+from collections.abc import Container, Iterable
+from contextlib import suppress
 from itertools import repeat
 from typing import TYPE_CHECKING, Any
 
@@ -9,6 +10,7 @@ import numpy as np
 import pandas as pd
 
 from gower_metric._typing import AnyArray, FittedEncoder, FloatArray, FloatDType
+from gower_metric.utils.to_array import as_labels
 
 if TYPE_CHECKING:
     from gower_metric.core.metric import Gower
@@ -16,6 +18,7 @@ if TYPE_CHECKING:
 _MAPPING_ATTR = "_gower_code_mapping"
 _LABELS_ATTR = "_gower_sorted_labels"
 _NUMBERS = (int, float, np.integer, np.floating, np.bool_)
+_DATES = (pd.Timestamp, pd.Timedelta)
 
 SortedLabels = tuple[FloatArray, set[object]]
 
@@ -67,6 +70,22 @@ def sorted_labels(codes: dict[object, float]) -> SortedLabels | None:
     return labels, {v for v in codes if isinstance(v, float) and abs(v) >= 2**53}
 
 
+def _find_code(
+    value: Any,
+    codes: dict[object, float],
+    kinds: Container[type] = (),
+) -> float:
+    """Look a label up, also a date by its nanoseconds and the other way round."""
+    if isinstance(value, (int, *_DATES)) and value not in codes:
+        with suppress(ValueError, OverflowError):  # too far for nanoseconds
+            if isinstance(value, _DATES) and getattr(value, "tz", None) is None:
+                value = value.value or np.nan  # 0 is an ordinary number
+            elif type(value) is int:
+                dates = (t(value) for t in _DATES if t in kinds)
+                value = next((d for d in dates if d in codes), value)
+    return codes.get(value, np.nan)
+
+
 def find_codes(
     values: AnyArray,
     codes: dict[object, float],
@@ -74,17 +93,29 @@ def find_codes(
     data_type: FloatDType,
 ) -> FloatArray:
     """Give the code of each value, or NaN if it is not a label."""
+    if values.dtype.kind in "mM":  # the labels may be pandas or NumPy dates
+        where, dates = pd.factorize(values)
+        pairs = zip(pd.Series(dates).astype(object), dates, strict=True)
+        known = [codes[b] if b in codes else _find_code(a, codes) for a, b in pairs]
+        return np.array(known, dtype=data_type)[where]
     found = np.fromiter(
         map(codes.get, values.tolist(), repeat(np.nan)),
         dtype=data_type,
         count=len(values),
     )
     left = np.flatnonzero(np.isnan(found))
+    cells: AnyArray = values[left]
+    if left.size and values.dtype == object:
+        cells = as_labels(cells)
+        # which kinds of dates to try, told from the labels only if they are few
+        kinds = {*map(type, codes)} if len(codes) <= len(cells) else _DATES
+        found[left] = [_find_code(v, codes, kinds) for v in cells]
+        lost = np.isnan(found[left])
+        left, cells = left[lost], cells[lost]
     if not left.size or labels is None:
         return found
 
     ordered, long_floats = labels
-    cells: AnyArray = values[left]
     where = np.arange(left.size)
     floats: dict[type[Any], Any] = {}
     if cells.dtype.kind == "f":
@@ -142,22 +173,13 @@ def encode_categories(
 
     """
     mapping = _code_mapping(enc)
-
-    if values.dtype.kind in "mM":  # the labels may be pandas or NumPy dates
-        where, dates = pd.factorize(values)
-        pairs = zip(pd.Series(dates).astype(object), dates, strict=True)
-        known = [
-            mapping[b] if b in mapping else mapping.get(a, np.nan) for a, b in pairs
-        ]
-        codes = np.array(known, dtype=data_type)[where]
-    else:
-        labels = getattr(enc, _LABELS_ATTR, None)
-        codes = find_codes(values, mapping, labels, data_type)
+    labels = getattr(enc, _LABELS_ATTR, None)
+    codes = find_codes(values, mapping, labels, data_type)
 
     if enc.handle_unknown == "error":
         unknown = np.isnan(codes)
         if unknown.any():
-            found = list(pd.unique(values[unknown]))
+            found = [*dict.fromkeys(values[unknown])]
             msg = (
                 f"Found unknown categories {found} in column {col_idx} during transform"
             )

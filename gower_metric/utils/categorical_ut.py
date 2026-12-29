@@ -7,12 +7,19 @@ import numpy as np
 import pandas as pd
 from sklearn.preprocessing import OrdinalEncoder
 
-from gower_metric._typing import FittedEncoder, FloatDType, ObjectArray, ValueOrder
-from gower_metric.utils.transforms.encoding import _code_mapping
+from gower_metric._typing import (
+    AnyArray,
+    FittedEncoder,
+    FloatDType,
+    ObjectArray,
+    ValueOrder,
+)
+from gower_metric.utils.to_array import as_labels
+from gower_metric.utils.transforms.encoding import _code_mapping, own_codes
 
 
 def _fit_encoder(
-    column: ObjectArray,
+    column: AnyArray,
     data_type: FloatDType,
     handle_unseen: str,
     categories: list[Sequence[object]] | None = None,
@@ -20,7 +27,7 @@ def _fit_encoder(
     """Build and fit the encoder for one column.
 
     Args:
-        column (ObjectArray): The column's values, missing ones removed.
+        column (AnyArray): The column's values, missing ones removed.
         data_type (FloatDType): Data type for the encoder output.
         handle_unseen (str): 'error' makes an unseen category an error; any
             other strategy encodes it as NaN for the caller to deal with.
@@ -41,6 +48,8 @@ def _fit_encoder(
         options["unknown_value"] = np.nan
     encoder = OrdinalEncoder(**options)  # type: ignore[no-untyped-call]
     encoder.fit(column.reshape(-1, 1))
+    if encoder.categories_[0].ndim > 1:  # NumPy unpacks tuples of one length
+        encoder.categories_ = [np.fromiter(sorted(set(column)), dtype=object)]
     fitted: FittedEncoder = encoder
     _code_mapping(fitted)  # stored now, so that transform changes nothing
     return fitted
@@ -73,7 +82,12 @@ def fit_nominal_features(
         if col_clean.size == 0:
             continue
 
-        nominal_metadata[j] = _fit_encoder(col_clean, data_type, handle_unseen)
+        labels = as_labels(col_clean)
+        if labels is not col_clean and (own := own_codes(labels)):
+            with np.errstate(over="ignore"):
+                if len({data_type(code) for code in own.values()}) < len(own):
+                    labels = col_clean  # data_type cannot tell these numbers apart
+        nominal_metadata[j] = _fit_encoder(labels, data_type, handle_unseen)
     return nominal_metadata
 
 
@@ -102,7 +116,7 @@ def fit_ordinal_features(
     """
     ordinal_metadata: dict[int, FittedEncoder] = {}
     for j in ordinal_indices:
-        col = X[:, j]
+        col = as_labels(X[:, j], bytes)
         if ordered_values is None:  # pragma: no cover
             msg = "Categorical ordinal values order is missing"
             raise ValueError(msg)

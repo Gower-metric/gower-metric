@@ -480,7 +480,7 @@ class Gower:
             if j not in orders:
                 msg = "Categorical ordinal values order is missing"
                 raise ValueError(msg)
-            counts_map, _ = get_cardinalities_mapping(col)
+            counts_map = get_cardinalities_mapping(col)
             levels[j] = orders[j]
             twice = len(set(levels[j])) < len(levels[j])  # the encoder refuses these
             if self.categorical_ordinal_calculation_type == "kaufman" and not twice:

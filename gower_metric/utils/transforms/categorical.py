@@ -7,6 +7,7 @@ import numpy as np
 import pandas as pd
 
 from gower_metric._typing import AnyArray, FittedEncoder, FloatArray, FloatDType
+from gower_metric.utils.to_array import as_labels
 from gower_metric.utils.transforms.encoding import encode_categories
 
 
@@ -35,7 +36,7 @@ def _transform_column(
         nan_output = np.isnan(transformed_col)
         unseen_mask = non_null_mask & nan_output
         if unseen_mask.any():
-            unseen_vals = sorted(set(col_arr[unseen_mask]))
+            unseen_vals = [*dict.fromkeys(col_arr[unseen_mask])]
             warnings.warn(
                 f"Unseen values {unseen_vals} in {kind} column {col_idx} "
                 f"not found in fitted categories. Treating as missing (np.nan).",
@@ -89,4 +90,5 @@ def transform_categorical_ordinal(
         FloatArray: Transformed column with encoded values.
 
     """
-    return _transform_column(col, col_idx, enc, handle_unseen, data_type, "ordinal")
+    text = as_labels(col, bytes)
+    return _transform_column(text, col_idx, enc, handle_unseen, data_type, "ordinal")

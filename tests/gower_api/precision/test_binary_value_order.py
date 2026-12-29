@@ -150,7 +150,7 @@ class TestBinaryValueOrder(BaseTest):
 
         codes = Gower(self._config(value_order={0: labels})).fit_transform(X)
 
-        np.testing.assert_array_equal(codes, [[0], [1000]])
+        np.testing.assert_array_equal(codes, [[0], [1]])
 
     def test_label_that_pandas_cannot_hold(self) -> None:
         """A span too long for pandas does not hide the other label."""

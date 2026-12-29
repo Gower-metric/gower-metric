@@ -1,11 +1,19 @@
 # Copyright (c) 2025 - 2026 the gower-metric developers
 # SPDX-License-Identifier: MIT
 
+from contextlib import suppress
+from datetime import MAXYEAR, MINYEAR, date, timedelta
+from decimal import Decimal
+from fractions import Fraction
+from typing import Any
+
 import numpy as np
 import pandas as pd
 from numpy.ma import MaskedArray
 
 from gower_metric._typing import AnyArray, DataFrameOrArray, ObjectArray, Record
+
+_MANY_FORMS = (date, np.datetime64, timedelta, np.timedelta64, Decimal, Fraction)
 
 
 def as_array(
@@ -61,3 +69,34 @@ def to_array(
     if isinstance(record, (pd.Series, pd.DataFrame)):
         return np.asarray(record.to_numpy(dtype=object)).ravel()
     return np.asarray(as_array(record, object), dtype=object).ravel()
+
+
+def _as_label(value: Any) -> object:
+    """Give a label the form its equals have."""
+    with suppress(ValueError, OverflowError):  # too large, in months or not text
+        if isinstance(value, (date, np.datetime64)):
+            day = pd.Timestamp(value)
+            day = day if day.tz is None else day.tz_convert("UTC")
+            if MINYEAR <= day.year <= MAXYEAR:
+                return day
+            return day.asm8 if day.tz is None else value
+        if isinstance(value, (timedelta, np.timedelta64)):
+            return pd.Timedelta(value)
+        if isinstance(value, (Decimal, Fraction)):
+            number = float(value)
+            number = int(value) if number.is_integer() else number
+            return number if value in (Decimal(str(number)), number) else value
+        if isinstance(value, bytes):
+            return value.decode()
+    return value
+
+
+def as_labels(
+    values: AnyArray,
+    kinds: type | tuple[type, ...] = _MANY_FORMS,
+) -> AnyArray:
+    """Give equal labels of the given kinds one form."""
+    if not any(issubclass(t, kinds) for t in {*map(type, values)}):
+        return values
+    forms = (_as_label(v) if isinstance(v, kinds) else v for v in values)
+    return np.fromiter(forms, dtype=object)
