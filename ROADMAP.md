@@ -6,10 +6,10 @@ What each version of gower-metric is for, up to the first full release and after
 
 The first version on PyPI. Parts of the documentation still describe older code, and some example notebooks do not run.
 
-## 0.1.0a2: bug fixes
+## 0.1.0a2: messages and docstrings
 
-- Fixes for the smaller bugs known in 0.1.0a1, for example in model copies, threads and input checks
 - Clearer errors and warnings
+- Docstrings and type hints that match the code
 
 ## 0.1.0a3: scikit-learn and unseen categories
 
