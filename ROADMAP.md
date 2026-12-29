@@ -6,7 +6,12 @@ What each version of gower-metric is for, up to the first full release and after
 
 The first version on PyPI. Parts of the documentation still describe older code, and some example notebooks do not run.
 
-## 0.1.0a2: scikit-learn and unseen categories
+## 0.1.0a2: bug fixes
+
+- Fixes for the smaller bugs known in 0.1.0a1, for example in model copies, threads and input checks
+- Clearer errors and warnings
+
+## 0.1.0a3: scikit-learn and unseen categories
 
 - A transformer that gives Gower distances to the rows it was fitted on, for scikit-learn pipelines, cross-validation and grid search with `metric="precomputed"`
 - An option to count a nominal category not seen in `fit` as different from every category seen there
