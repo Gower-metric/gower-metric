@@ -11,7 +11,7 @@ from pandas.api.types import infer_dtype
 
 from gower_metric._typing import AnyArray, DataFrameOrArray, FloatArray, FloatDType
 from gower_metric.core.config import OutOfRangeStrategy
-from gower_metric.utils.to_array import as_array
+from gower_metric.utils.to_array import as_array, column_values
 
 _DATELESS = {
     "boolean",
@@ -97,10 +97,28 @@ def as_floats(values: AnyArray, dtype: FloatDType = np.float64) -> FloatArray:
     if values.dtype.kind == "c":
         msg = "A numeric column holds complex numbers."
         raise TypeError(msg)
-    try:
-        return values.astype(dtype)
-    except TypeError:  # the cast refuses pd.NA
-        return np.where(pd.isna(values), np.nan, values).astype(dtype)
+    with np.errstate(under="ignore"):
+        try:
+            result = values.astype(dtype)
+        except TypeError:  # the cast refuses pd.NA
+            result = np.where(pd.isna(values), np.nan, values).astype(dtype)
+    if values.dtype == object and issubclass(dtype, np.float32):
+        # A Python int in an object array otherwise goes through float64 first.
+        large = abs(result) >= 2**53
+        if large.any():
+            raw = values[large]
+            if infer_dtype(raw, skipna=False) == "integer":
+                try:
+                    result[large] = raw.astype(np.int64)
+                except OverflowError:
+                    pass
+                else:
+                    return result
+            for at in np.flatnonzero(large):
+                value = values.flat[at]
+                if isinstance(value, int):
+                    result.flat[at] = np.float32(np.asarray(value))
+    return result
 
 
 def scale_span(valid: FloatArray, method: str) -> float:
@@ -124,7 +142,8 @@ def scale_span(valid: FloatArray, method: str) -> float:
     if method == "range":
         span = valid.max() - valid.min()
     elif method == "iqr":
-        q75, q25 = np.percentile(valid, [75, 25])
+        with np.errstate(under="ignore"):
+            q75, q25 = np.percentile(valid, [75, 25])
         span = q75 - q25
     else:
         msg = f"Unknown method '{method}' for scaling."
@@ -163,12 +182,14 @@ def get_numeric_ranges(
 def get_numeric_bounds(
     X: FloatArray,
     indices: list[int],
+    data_type: FloatDType = np.float64,
 ) -> tuple[FloatArray, FloatArray]:
     """Compute per-column min and max for numeric columns, ignoring NaNs.
 
     Args:
         X (FloatArray): array of shape (n_samples, n_features).
         indices (list[int]): list of column indices.
+        data_type (FloatDType): the precision used to compare rows.
 
     Returns:
         tuple[FloatArray, FloatArray]: (mins, maxs), each 1D of length len(indices).
@@ -185,23 +206,36 @@ def get_numeric_bounds(
         else:
             mins[pos] = valid.min()
             maxs[pos] = valid.max()
+            if not issubclass(data_type, np.float32) or mins[pos] == maxs[pos]:
+                continue
+            # An integer can round to a float32 midpoint in float64.
+            for bounds, extreme in ((mins, np.min), (maxs, np.max)):
+                edge = bounds[pos]
+                if 2**53 <= abs(edge) < 2**64:
+                    low, high = np.nextafter(edge, [-np.inf, np.inf]).astype(np.float32)
+                    if low != high:
+                        actual = extreme(as_floats(X[col == edge, j], data_type))
+                        if actual != np.float32(edge):
+                            bounds[pos] = np.nextafter(edge, float(actual))
     return mins, maxs
 
 
 def _extract_float_columns(
     X: DataFrameOrArray,
     indices: list[int],
+    data_type: FloatDType,
 ) -> FloatArray:
-    """Return the selected columns as a (n_samples, len(indices)) float64 array."""
+    """Return the selected columns in the model's precision."""
     if isinstance(X, pd.DataFrame):
         part = X.iloc[:, indices]
         if not any(t.kind in "OMmc" for t in part.dtypes):
-            return np.asarray(part.to_numpy(dtype=np.float64))
-        floats = np.empty(part.shape, order="F")
+            return np.asarray(part.to_numpy(dtype=data_type))
+        floats = np.empty(part.shape, dtype=data_type, order="F")
         for i, (_, col) in enumerate(part.items()):
-            floats[:, i] = as_floats(col.to_numpy())
+            values = column_values(col, keep_integers=issubclass(data_type, np.float32))
+            floats[:, i] = as_floats(values, data_type)
         return floats
-    return as_floats(as_array(X)[:, indices])
+    return as_floats(as_array(X)[:, indices], data_type)
 
 
 def bounds_in_precision(
@@ -220,7 +254,7 @@ def bounds_in_precision(
         tuple[FloatArray, FloatArray]: lower and upper bounds to compare with.
 
     """
-    with np.errstate(over="ignore"):
+    with np.errstate(over="ignore", under="ignore"):
         rounded_mins = mins.astype(data_type).astype(np.float64)
         rounded_maxs = maxs.astype(data_type).astype(np.float64)
     return np.minimum(mins, rounded_mins), np.maximum(maxs, rounded_maxs)
@@ -277,7 +311,8 @@ def check_out_of_range(
     """
     varies = np.asarray(maxs) > np.asarray(mins)
     kept = [j for j, v in zip(indices, varies, strict=True) if v]
-    sub = _extract_float_columns(X, kept)
+    with np.errstate(over="ignore", under="ignore"):
+        sub = _extract_float_columns(X, kept, data_type)
     if sub.shape[0] == 0:
         return []
 

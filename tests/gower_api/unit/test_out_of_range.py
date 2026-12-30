@@ -90,6 +90,16 @@ class TestOutOfRangeTransform:
         result = gower.transform(test)
         assert result.shape == (1, 2)
 
+    def test_compare_in_the_precision_of_the_model(self) -> None:
+        rows = np.array([[-1.0], [1.0]])
+        gower = Gower(Config(feature_types={0: self.feat_type})).fit(rows)
+        near = np.nextafter(rows, 2 * rows)
+        np.testing.assert_array_equal(gower.transform(near), rows)
+        assert calculate_matrix(gower, near)[0, 1] == 1
+        outside = np.nextafter(rows.astype(np.float32), np.float32(np.inf))
+        with pytest.raises(ValueError, match="Out-of-range"):
+            gower.transform(outside)
+
     def test_warning_message_contains_column_details(self) -> None:
         train = np.array([[1.0, "A"], [5.0, "B"]], dtype=object)
         test = np.array([[10.0, "A"]], dtype=object)
@@ -141,6 +151,98 @@ class TestOutOfRangeCall:
 
 class TestOutOfRangeMatrix:
     """out_of_range behaviour during matrix()."""
+
+    def test_fitted_int64_extremes_round_directly_to_float32(self) -> None:
+        tie = 2**60 + 2**36
+        rows = pd.DataFrame({"x": [-tie - 1, 0, tie + 1]})
+        cfg = Config(feature_types={"x": "numeric"})
+        gower = Gower(cfg).fit(rows)
+        assert gower(rows.iloc[0], rows.iloc[2]) == 1
+        assert calculate_matrix(gower, rows)[0, 2] == 1
+        encoded = gower.transform(rows)
+        assert np.asarray(encoded)[2, 0] == 2**60 + 2**37
+        assert calculate_matrix(gower, encoded)[0, 2] == 1
+
+        # A true halfway value rounds inward and must not admit the next float.
+        with pytest.raises(ValueError, match="Out-of-range"):
+            calculate_matrix(Gower(cfg).fit(rows.astype(float)), encoded)
+
+    def test_transform_preserves_direct_rounding_of_integers(self) -> None:
+        tie = 2**60 + 2**36
+        rows = np.array([[0], [tie + 1], [2 * tie]])
+        gower = Gower(Config(feature_types={0: "numeric"})).fit(rows)
+        expected = rows.astype(np.float32)
+        for table in (rows, rows.tolist()):
+            np.testing.assert_array_equal(gower.transform(table), expected)
+
+    @pytest.mark.parametrize("kind", ["Int64", "category"])
+    def test_integer_rounds_inward_beside_dates(self, kind: Any) -> None:
+        tie = 2**60 + 3 * 2**36
+        rows = pd.DataFrame(
+            {
+                "x": pd.array([0, tie - 1, pd.NA], dtype=kind),
+                "d": pd.date_range("2020", periods=3),
+            },
+        )
+        cfg = Config(feature_types={"x": "numeric", "d": "numeric"})
+        gower = Gower(cfg).fit(rows)
+        expected = calculate_matrix(gower, rows)
+        np.testing.assert_array_equal(
+            calculate_matrix(gower, gower.transform(rows)),
+            expected,
+        )
+        rows["x"] = pd.array([0, tie + 1, pd.NA], dtype=kind)
+        with pytest.raises(ValueError, match="Out-of-range"):
+            gower.transform(rows)
+
+    def test_mixed_rows_round_like_their_integer_column(self) -> None:
+        tie = 2**60 + 2**36
+        rows: Any = [[0, 0.0], [tie + 1, 0.0], [2 * tie, 1.0]]
+        gower = Gower(Config(feature_types={0: "numeric", 1: "numeric"})).fit(rows)
+        expected = calculate_matrix(gower, gower.transform(rows))
+        np.testing.assert_array_equal(calculate_matrix(gower, rows), expected)
+        assert gower(rows[0], rows[1]) == expected[0, 1]
+
+    def test_integer_in_a_nullable_record_rounds_like_a_table(self) -> None:
+        tie = 2**60 + 3 * 2**36
+        rows = pd.DataFrame(
+            {0: [0, tie - 1, tie - 2048], 1: [0, None, 1]},
+            dtype="Int64",
+        )
+        gower = Gower(Config(feature_types={0: "numeric", 1: "numeric"})).fit(rows)
+        row: Any = rows.iloc[1]
+        np.testing.assert_array_equal(
+            calculate_matrix(gower, rows, Y=row),
+            calculate_matrix(gower, rows, Y=rows.iloc[[1]]),
+        )
+        row = pd.Series([tie + 1, None], dtype="Int64")
+        with pytest.raises(ValueError, match="Out-of-range"):
+            calculate_matrix(gower, rows, Y=row)
+
+    def test_tiny_values_with_underflow_set_to_raise(self) -> None:
+        rows = pd.DataFrame({"x": [1e-40, 1.0], "b": [1e-40, 1.0]})
+        cfg = Config(feature_types={"x": "numeric", "b": "binary_symmetric"})
+        with np.errstate(under="raise"):
+            gower = Gower(cfg).fit(rows)
+            encoded = gower.transform(rows)
+            assert calculate_matrix(gower, rows)[0, 1] == 1
+            assert gower(rows.iloc[0], rows.iloc[1]) == 1
+            assert calculate_matrix(gower, encoded)[0, 1] == 1
+            np.testing.assert_array_equal(gower.transform(encoded), encoded)
+            with pytest.raises(ValueError, match="unseen"):
+                gower.transform(rows.assign(b=0.2))
+            assert np.geterr()["under"] == "raise"
+
+    def test_subnormal_quartiles_with_underflow_set_to_raise(self) -> None:
+        rows = np.arange(6.0).reshape(-1, 1) * 1e-310
+        cfg = Config(
+            feature_types={0: "numeric"},
+            data_type=np.float64,
+            scale_method="iqr",
+        )
+        with np.errstate(under="raise"):
+            gower = Gower(cfg).fit(rows)
+            assert calculate_matrix(gower, rows)[0, -1] == 1
 
     def test_warning_on_matrix(self) -> None:
         train = np.array([[1.0], [5.0]], dtype=object)

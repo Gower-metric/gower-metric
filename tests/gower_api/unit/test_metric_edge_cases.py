@@ -21,6 +21,13 @@ from tests.conftest import NUMPY_NUMERIC_TYPES
 
 
 class TestFitErrors:
+    @pytest.mark.parametrize("shape", [(), (2,), (2, 1, 2)])
+    def test_fit_requires_a_table(self, shape: tuple[int, ...]) -> None:
+        gower = Gower(Config(feature_types={0: "numeric"}))
+        with pytest.raises(ValueError, match="two-dimensional"):
+            gower.fit(np.arange(np.prod(shape)).reshape(shape))
+        assert not gower.is_fitted
+
     def test_fit_with_missing_column_name_raises(self) -> None:
         df = pd.DataFrame({"age": [1, 2], "income": [100, 200]})
         cfg = Config(feature_types={"age": "numeric", "nonexistent": "numeric"})

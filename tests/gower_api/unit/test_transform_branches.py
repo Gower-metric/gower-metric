@@ -14,6 +14,7 @@ import pytest
 
 from gower_metric import Config, Gower
 from gower_metric.utils.matrix.distance import calculate_matrix
+from gower_metric.utils.to_array import as_array
 from tests.conftest import NUMPY_NUMERIC_TYPES
 
 BINARY_TYPES = ["binary_asymmetric", "binary_symmetric"]
@@ -316,6 +317,28 @@ class TestCategoricalNaNTransform:
         result = Gower(cfg).fit(train).transform(test)
         assert isinstance(result, pd.DataFrame)
         assert np.isnan(result.to_numpy()[0, 0])
+
+
+def test_transform_keeps_float32_values_beside_text() -> None:
+    numbers = np.array([0.1, 0.5, 0.9], dtype=np.float32)
+    rows: Any = list(zip(numbers, "aba", strict=True))
+    types = {0: "numeric", 1: "categorical_nominal"}
+    model = Gower(Config(feature_types=types, data_type=np.float64)).fit(rows)
+    np.testing.assert_array_equal(np.asarray(model.transform(rows))[:, 0], numbers)
+
+
+@pytest.mark.parametrize("text", ["x", b"x"])
+def test_a_long_label_does_not_pad_every_cell(text: str | bytes) -> None:
+    rows = [(0.0, np.nan), (1.0, text * 1024)]
+    values = as_array(rows)
+    assert values.dtype == object
+    assert values[1, 1] is rows[1][1]
+
+
+def test_memoryview_rows_keep_their_numeric_dtype() -> None:
+    data = np.arange(9, dtype=np.float16).reshape(3, 3)
+    rows = [row.data for row in data]
+    np.testing.assert_array_equal(as_array(rows), data, strict=True)
 
 
 class TestTransformDtypeVariants:

@@ -148,8 +148,9 @@ def build_cpp_config(self: "Gower") -> CppConfig | CppConfigF | CppConfigH:
     config_cls, data_cls = CLASSES_BY_ITEMSIZE[itemsize]
 
     ranges = np.zeros(self.n_feats, dtype=self.data_type)
-    ranges[self.numeric_indices] = self.numeric_ranges
-    ranges[self.ratio_scale_indices] = self.ratio_ranges
+    with np.errstate(under="ignore"):
+        ranges[self.numeric_indices] = self.numeric_ranges
+        ranges[self.ratio_scale_indices] = self.ratio_ranges
 
     bandwidths = np.zeros(self.n_feats)
     if self._h_numeric.size:
@@ -176,8 +177,9 @@ def build_cpp_config(self: "Gower") -> CppConfig | CppConfigF | CppConfigH:
     data.feature_weights = np.ascontiguousarray(self.weights, dtype=float)
     data.ranges = ranges
     data.bandwidths = bandwidths
-    data.lower = lower.astype(self.data_type)
-    data.upper = upper.astype(self.data_type)
+    with np.errstate(under="ignore"):
+        data.lower = lower.astype(self.data_type)
+        data.upper = upper.astype(self.data_type)
     data.out_of_range = "clip" if self.skip_oor else self.out_of_range
     data.missing_strategy = self.missing_strategy
     data.categorical_ordinal_calculation_type = (
@@ -220,7 +222,7 @@ def build_cpp_config(self: "Gower") -> CppConfig | CppConfigF | CppConfigH:
             texts = np.array([isinstance(label, (str, bytes)) for label in c])
             other &= ~texts | np.isin(said, codes)  # a text that spells a code
         else:
-            with np.errstate(over="ignore"):
+            with np.errstate(over="ignore", under="ignore"):
                 other = (codes != codes.astype(narrow)) | (abs(codes) >= 2**53)
         if other.any():
             recoded.append(j)

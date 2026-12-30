@@ -3,10 +3,11 @@
 
 import sys
 import warnings
-from collections.abc import Generator
+from collections.abc import Generator, Iterable
 from contextlib import contextmanager
-from contextvars import ContextVar
+from contextvars import ContextVar, copy_context
 from enum import Enum
+from itertools import chain
 from typing import TYPE_CHECKING, cast
 
 import numpy as np
@@ -30,7 +31,8 @@ from gower_metric.utils.cpp_middleware.config_builder import (
     unshared,
 )
 from gower_metric.utils.fit_checks import check_column_order
-from gower_metric.utils.to_array import as_array, is_same
+from gower_metric.utils.ranges import as_floats
+from gower_metric.utils.to_array import as_array, column_values, is_same
 
 if TYPE_CHECKING:
     from gower_metric import Gower
@@ -61,12 +63,15 @@ def categories_survive(model: "Gower", arr: AnyArray, *, file: bool = False) -> 
     if not cols or arr.dtype == np.dtype(model.data_type):
         return True
     part = arr[..., cols]
-    kept = part == part.astype(model.data_type)
-    kept |= np.isnan(part) & (part.dtype.kind == "f")  # a missing value survives
-    if kept.all() or not file:
-        return bool(kept.all())
-    lost = part[~kept]
-    return bool((lost == lost.astype(model.data_type).astype(str).astype(float)).all())
+    with np.errstate(over="ignore", under="ignore"):
+        kept = part == part.astype(model.data_type)
+        kept |= np.isnan(part) & (part.dtype.kind == "f")  # a missing value survives
+        if kept.all() or not file:
+            return bool(kept.all())
+        lost = part[~kept]
+        return bool(
+            (lost == lost.astype(model.data_type).astype(str).astype(float)).all(),
+        )
 
 
 def as_encoded(
@@ -105,8 +110,7 @@ def as_encoded(
         and arr.shape[-1:] == (model.n_feats,)
         and not np.isnan(arr[..., model.text_columns]).all()
     ):
-        with np.errstate(over="ignore"):
-            return arr if categories_survive(model, arr, file=True) else None
+        return arr if categories_survive(model, arr, file=True) else None
 
     if beside is not None:
         own = np.dtype(model.data_type)
@@ -138,8 +142,7 @@ def as_encoded(
             )
         if raw:
             return None
-    with np.errstate(over="ignore"):
-        return arr if categories_survive(model, arr) else None
+    return arr if categories_survive(model, arr) else None
 
 
 def _as_table(model: "Gower", X: DataFrameOrArray) -> AnyArray:
@@ -161,12 +164,51 @@ def _is_record(Y: DataFrameOrArray | None) -> bool:
     return np.ndim(Y) == 1  # type: ignore[arg-type]
 
 
-def _as_native_matrix(model: "Gower", X: DataFrameOrArray) -> FloatArray:
+def transform_for_kernel(
+    model: "Gower",
+    X: DataFrameOrArray,
+) -> pd.DataFrame | FloatArray:
+    """Let the kernel check the range without changing the caller's context."""
+    context = copy_context()
+    context.run(SKIPPING_OOR.set, model)
+    return context.run(model.transform, X)
+
+
+def as_native(
+    arr: AnyArray,
+    X: DataFrameOrArray | Record,
+    dtype: FloatDType,
+) -> FloatArray:
+    """Round integers directly when a mixed table has promoted them to float64."""
+    if (
+        arr.dtype == np.float64
+        and issubclass(dtype, np.float32)
+        and (not isinstance(X, np.ndarray) or isinstance(X, MaskedArray))
+        and (
+            np.fmax.reduce(arr, axis=None, initial=0) >= 2**53
+            or np.fmin.reduce(arr, axis=None, initial=0) <= -(2**53)
+        )
+    ):
+        values = (
+            column_values(X, keep_integers=True)
+            if isinstance(X, pd.Series)
+            else as_array(X, object)
+        )
+        arr = as_floats(values, dtype).reshape(arr.shape)
+    return np.ascontiguousarray(arr, dtype=dtype)
+
+
+def _as_native_matrix(
+    model: "Gower",
+    X: DataFrameOrArray,
+    record: pd.Series | None = None,
+) -> FloatArray:
     """Return a C-contiguous ``(n, n_features)`` array of ``model.data_type``.
 
     Args:
         model (gower_metric.Gower): fitted Gower instance.
         X (DataFrameOrArray): input data of shape (n_samples, n_features).
+        record (pd.Series | None): original row before conversion to a table.
 
     Returns:
         FloatArray: contiguous numeric array ready for the native kernel.
@@ -174,16 +216,62 @@ def _as_native_matrix(model: "Gower", X: DataFrameOrArray) -> FloatArray:
     """
     arr = as_encoded(model, X, _as_table(model, X))
     if arr is None:
-        with temporary_skip_oor(model):  # the kernel checks the range
-            transformed = model.transform(X)
+        transformed = transform_for_kernel(model, X)
         arr = (
             transformed.to_numpy()
             if isinstance(transformed, pd.DataFrame)
             else np.asarray(transformed)
         )
 
-    with np.errstate(over="ignore"):
-        return np.ascontiguousarray(arr, dtype=model.data_type)
+    with np.errstate(over="ignore", under="ignore"):
+        return as_native(arr, X if record is None else record, model.data_type)
+
+
+def _shares_memory(out: FloatArray, table: object) -> bool:
+    """Check the original buffers before columns or rows are combined into a copy."""
+    if type(table) is np.ndarray:
+        return np.shares_memory(out, table)
+    parts: Iterable[object]
+    if isinstance(table, (list, tuple)):
+        parts = (
+            row
+            for row in table
+            if hasattr(row, "__len__") and not isinstance(row, (str, bytes))
+        )
+    elif isinstance(table, pd.DataFrame):
+        # Use whole blocks where available, without building a Series per column.
+        blocks = getattr(getattr(table, "_mgr", None), "arrays", None)
+        if blocks is None:
+            blocks = (col.array for _, col in table.items())
+        parts = chain(table.axes, blocks)
+    elif isinstance(table, pd.Series):
+        parts = (table.index, table.array)
+    elif isinstance(table, pd.MultiIndex):
+        parts = chain(table.levels, table.codes)
+    elif isinstance(table, pd.Index):
+        return not isinstance(table, pd.RangeIndex) and _shares_memory(
+            out,
+            table.array,
+        )
+    elif isinstance(table, pd.arrays.IntervalArray):
+        parts = (table.left, table.right)
+    elif isinstance(table, pd.arrays.SparseArray):
+        parts = (table.sp_values,)
+    elif isinstance(table, pd.Categorical):
+        parts = (table.codes, table.categories)
+    elif isinstance(
+        table,
+        (
+            MaskedArray,
+            pd.arrays.BooleanArray,
+            pd.arrays.IntegerArray,
+            pd.arrays.FloatingArray,
+        ),
+    ):
+        parts = (np.ma.getdata(table), np.ma.getmask(table))
+    else:
+        return np.shares_memory(out, np.asarray(getattr(table, "asi8", table)))
+    return any(_shares_memory(out, part) for part in parts)
 
 
 def _validate_out(
@@ -222,8 +310,7 @@ def _validate_out(
     if not out.flags["WRITEABLE"]:
         msg = "out must be writable"
         raise ValueError(msg)
-    given = [t.data if isinstance(t, MaskedArray) else t for t in tables]
-    if any(t is not None and np.shares_memory(out, as_array(t)) for t in given):
+    if any(t is not None and _shares_memory(out, t) for t in tables):
         msg = "out shares memory with X or Y, pass a separate buffer"
         raise SharedMemoryError(msg)
     return out
@@ -353,13 +440,15 @@ def calculate_matrix(
     if is_same(X, Y):  # each record meets itself on the diagonal
         Y = None
     others = cast("AnyArray", [Y] if _is_record(Y) else Y)
+    record = None
     if (
         isinstance(Y, pd.Series)
         and as_encoded(gower, X, _as_table(gower, X)) is not None
     ):
+        record = Y
         others = Y.to_numpy()[np.newaxis]  # a row beside an encoded table is encoded
     data = _as_native_matrix(gower, X)
-    data_y = None if Y is None else _as_native_matrix(gower, others)
+    data_y = None if Y is None else _as_native_matrix(gower, others, record)
     shape = (len(data), len(data) if data_y is None else len(data_y))
 
     target = np.dtype(data_type)

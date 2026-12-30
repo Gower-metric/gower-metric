@@ -133,7 +133,7 @@ def find_codes(
         cell = cells[at].astype(float)[:, np.newaxis]
         around = ordered[np.searchsorted(ordered, cell) + np.arange(-2, 2)]
         for kind, whole in ((data_type, False), (own, issubclass(own, float))):
-            with np.errstate(over="ignore"):
+            with np.errstate(over="ignore", under="ignore"):
                 near = around.astype(kind) == cell
                 if kind is not own:  # 0.10000000149011612 stands for 0.1, 0.5 does not
                     hit = near.any(axis=1)
@@ -141,10 +141,10 @@ def find_codes(
                     near[hit] &= cell[hit] != np.char.mod(digits, cell[hit]).astype(
                         float,
                     )
-            if not whole:
-                near &= cell != np.floor(cell)
-            near &= near.sum(axis=1, keepdims=True) == 1
-            more[np.array(at)[near.any(axis=1)]] = around[near]
+                if not whole:
+                    near &= cell != np.floor(cell)
+                near &= near.sum(axis=1, keepdims=True) == 1
+                more[np.array(at)[near.any(axis=1)]] = around[near]
     found[left] = more[where]
     return found
 

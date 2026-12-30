@@ -53,7 +53,8 @@ from gower_metric.utils.fit_checks import (
 from gower_metric.utils.matrix.distance import (
     SKIPPING_OOR,
     as_encoded,
-    temporary_skip_oor,
+    as_native,
+    transform_for_kernel,
 )
 from gower_metric.utils.ranges import (
     as_floats,
@@ -62,7 +63,7 @@ from gower_metric.utils.ranges import (
     get_numeric_ranges,
 )
 from gower_metric.utils.row_cache import RowEncodeCache
-from gower_metric.utils.to_array import as_array, is_same
+from gower_metric.utils.to_array import as_array, column_values, is_same
 from gower_metric.utils.transforms import (
     transform_binary_asymmetric,
     transform_binary_symmetric,
@@ -87,6 +88,8 @@ _KEYED_BY_COLUMN = {
     "binary_symmetric_value_order": " specified for binary symmetric values",
 }
 """Settings whose keys are column names or positions, with their part in an error."""
+
+_TABLE_NDIM = 2
 
 _BLOCK = 1024
 """Rows whose numeric columns ``transform`` reads together."""
@@ -504,6 +507,9 @@ class Gower:
             if isinstance(i, int) and t == "ratio_scale_interval"
         ]
         arr = cast("Any", as_array(X, object))
+        if arr.ndim != _TABLE_NDIM:
+            msg = f"X must be a two-dimensional table, got shape {arr.shape}."
+            raise ValueError(msg)
 
         self.n_feats = arr.shape[1]
         self.fitted_columns = X.columns if isinstance(X, pd.DataFrame) else None
@@ -526,6 +532,7 @@ class Gower:
             self.ratio_mins, self.ratio_maxs = get_numeric_bounds(
                 arr,
                 self.ratio_scale_indices,
+                self.data_type,
             )
         else:
             self.ratio_ranges = np.array([])
@@ -541,6 +548,7 @@ class Gower:
             self.numeric_mins, self.numeric_maxs = get_numeric_bounds(
                 arr,
                 self.numeric_indices,
+                self.data_type,
             )
         else:
             self.numeric_ranges = np.array([])
@@ -726,7 +734,7 @@ class Gower:
         else:
             X_arr = as_array(X, object)
 
-        plain = isinstance(X, np.ndarray) and X.dtype.kind in "biuf"
+        plain = type(X) is np.ndarray and X.dtype.kind in "biuf"
 
         check_column_order(self, X)
         shape = df.shape if is_df else X_arr.shape
@@ -757,15 +765,15 @@ class Gower:
                 transformed_data[:, col_idx] = 0
                 continue
 
-            col: AnyArray
-            if is_df:
-                series = df.iloc[:, col_idx]
-                col = series.to_numpy()
-                floats = col.dtype == np.float64 and series.dtype.kind != "f"
-                if floats and self.recoded:  # integers with a gap
-                    col = series.astype(object).to_numpy()
-            else:
-                col = X_arr[:, col_idx]
+            col: AnyArray = (
+                column_values(
+                    df.iloc[:, col_idx],
+                    keep_integers=bool(self.recoded)
+                    or issubclass(self.data_type, np.float32),
+                )
+                if is_df
+                else X_arr[:, col_idx]
+            )
 
             if ftype == "binary_asymmetric":
                 transformed_col = transform_binary_asymmetric(
@@ -812,10 +820,12 @@ class Gower:
                 numbers.append(col_idx)
                 continue
 
-            transformed_data[:, col_idx] = transformed_col
+            with np.errstate(under="ignore"):
+                transformed_data[:, col_idx] = transformed_col
 
         for i in range(0, shape[0], _BLOCK) if numbers else ():
-            block = X_arr[i : i + _BLOCK, numbers]
+            source = X if type(X) is np.ndarray and plain else X_arr
+            block = source[i : i + _BLOCK, numbers]
             transformed_data[i : i + _BLOCK, numbers] = as_floats(block, self.data_type)
 
         if is_df:
@@ -912,17 +922,16 @@ class Gower:
             y = as_encoded(self, b, b_arr, alike=sure_x is not None)
         if x is None or y is None:  # beside a raw record, only sure codes are codes
             x, y = sure_x, sure_y
-            with temporary_skip_oor(self):
-                raw_a, raw_b = self._row_cache.encode_pair(
-                    a if x is None else b,
-                    b if y is None else a,
-                    self.transform,
-                    self.data_type,
-                )
+            raw_a, raw_b = self._row_cache.encode_pair(
+                a if x is None else b,
+                b if y is None else a,
+                lambda rows: transform_for_kernel(self, rows),
+                self.data_type,
+            )
             x, y = raw_a if x is None else x, raw_b if y is None else y
 
-        with np.errstate(over="ignore"):
-            x = np.ascontiguousarray(x, dtype=self.data_type).reshape(-1)
-            y = np.ascontiguousarray(y, dtype=self.data_type).reshape(-1)
+        with np.errstate(over="ignore", under="ignore"):
+            x = as_native(x, a, self.data_type).reshape(-1)
+            y = as_native(y, b, self.data_type).reshape(-1)
 
         return self.data_type(kernel.calculate_distance(x, y) * other)

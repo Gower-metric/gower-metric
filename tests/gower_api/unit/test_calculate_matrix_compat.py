@@ -4,18 +4,21 @@
 """Compatibility tests for the ``calculate_matrix`` entry point."""
 
 import threading
+from contextvars import ContextVar
 from functools import partial
 from pathlib import Path
 from typing import Any, cast
 
 import numpy as np
 import numpy.typing as npt
+import pandas as pd
 import pytest
 import scipy.sparse as sp
 from numpy.testing import assert_array_equal
 
 from gower_metric import Config, Gower, SharedMemoryError
 from gower_metric._typing import MatrixType
+from gower_metric.utils.matrix import distance
 from gower_metric.utils.matrix.distance import calculate_matrix, temporary_skip_oor
 from gower_metric.utils.similarity import calculate_similarity
 
@@ -123,7 +126,44 @@ class TestValidation:
         assert result.shape == (5, 5)
 
 
+def test_nullable_record_beside_codes_is_encoded() -> None:
+    rows = pd.DataFrame({"a": [1, "no", 1], "b": [0.0, 1.0, 2.0]})
+    cfg = Config(
+        feature_types={"a": "binary_symmetric", "b": "numeric"},
+        binary_symmetric_value_order={"a": [1, "no"]},
+    )
+    gower = Gower(cfg).fit(rows)
+    codes = gower.transform(rows)
+    other: Any = pd.Series([1, None], index=rows.columns, dtype="Int64")
+    assert_array_equal(calculate_matrix(gower, codes, Y=other).ravel(), [1, 0, 1])
+
+
 class TestTemporarySkipOor:
+    @pytest.mark.parametrize("operation", ["pair", "matrix"])
+    def test_interrupt_when_skipping_the_range_check(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        operation: str,
+    ) -> None:
+        current: ContextVar[Gower | None] = ContextVar("current", default=None)
+
+        class Interrupt:
+            @staticmethod
+            def set(model: Gower) -> None:
+                current.set(model)
+                raise KeyboardInterrupt
+
+        monkeypatch.setattr(distance, "SKIPPING_OOR", Interrupt)
+        gower, data = _fitted(), _data()
+        call = (
+            partial(gower, data[0], data[1])
+            if operation == "pair"
+            else partial(calculate_matrix, gower, data)
+        )
+        with pytest.raises(KeyboardInterrupt):
+            call()
+        assert current.get() is None
+
     def test_skips_the_check_without_touching_the_model(self) -> None:
         gower = _fitted()
         out_of_range = np.array([[99.0, "a", 0]], dtype=object)
@@ -222,6 +262,49 @@ class TestOutBufferValidation:
 
         assert_array_equal(memory, np.arange(18))
         assert_array_equal(calculate_matrix(gower, X, out=Y), expected)
+
+    @pytest.mark.parametrize("nullable", [False, True])
+    def test_out_over_one_column_of_a_mixed_frame(self, nullable: bool) -> None:
+        out = np.arange(9.0).reshape(3, 3)
+        column: Any = out[:, 1]
+        if nullable:
+            column = pd.arrays.FloatingArray(column, np.array([False, True, False]))
+        X = pd.DataFrame({"c": ["a", "b", "a"], "n": column}, copy=False)
+        types = {"c": "categorical_nominal", "n": "numeric"}
+        gower = Gower(Config(feature_types=types)).fit(X)
+        with pytest.raises(SharedMemoryError):
+            calculate_matrix(gower, X, out=out)
+        assert_array_equal(out, np.arange(9.0).reshape(3, 3))
+
+    def test_out_over_period_index(self) -> None:
+        dates = pd.period_range("2026-01-01", periods=9, freq="D")
+        out = dates.asi8.view(np.float64).reshape(3, 3)
+        X = pd.DataFrame({"n": [0.0, 1.0, 2.0]}, index=dates[:3])
+        gower = Gower(Config(feature_types={"n": "numeric"})).fit(X)
+        before = dates.asi8.copy()
+        with pytest.raises(SharedMemoryError):
+            calculate_matrix(gower, X, out=out)
+        assert_array_equal(dates.asi8, before)
+
+    def test_out_over_interval_endpoints(self) -> None:
+        out = np.arange(9.0).reshape(3, 3)
+        edges = out[:, 0]
+        intervals = pd.arrays.IntervalArray.from_arrays(edges, edges + 1, copy=False)
+        X = pd.DataFrame({"c": intervals}, copy=False)
+        gower = Gower(Config(feature_types={"c": "categorical_nominal"})).fit(X)
+        with pytest.raises(SharedMemoryError):
+            calculate_matrix(gower, X, out=out)
+        assert_array_equal(out, np.arange(9.0).reshape(3, 3))
+
+    @pytest.mark.parametrize("rows", [list, tuple])
+    def test_out_over_one_row_of_y(self, rows: Any) -> None:
+        X = np.arange(9.0).reshape(3, 3)
+        out = X.copy()
+        Y = rows([X[0], X[1], out[-1]])
+        gower = Gower(Config(feature_types=dict.fromkeys(range(3), "numeric"))).fit(X)
+        with pytest.raises(SharedMemoryError):
+            calculate_matrix(gower, X, Y=Y, out=out)
+        assert_array_equal(out, X)
 
 
 class TestNativeConfigLifecycle:

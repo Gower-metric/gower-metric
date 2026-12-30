@@ -1,10 +1,12 @@
 # Copyright (c) 2025 - 2026 the gower-metric developers
 # SPDX-License-Identifier: MIT
 
+from collections.abc import Sequence
 from contextlib import suppress
 from datetime import MAXYEAR, MINYEAR, date, timedelta
 from decimal import Decimal
 from fractions import Fraction
+from itertools import chain
 from typing import Any
 
 import numpy as np
@@ -44,7 +46,24 @@ def as_array(
             arr = X.to_numpy(dtype=float)
         return arr
     if isinstance(X, (list, tuple)):
-        X = [as_array(r, dtype)[()] if isinstance(r, MaskedArray) else r for r in X]
+        X = [
+            as_array(r, dtype)[()] if isinstance(r, (MaskedArray, memoryview)) else r
+            for r in X
+        ]
+        if dtype is None:
+            kinds = {*map(type, X)}
+            rows = {
+                t
+                for t in kinds
+                if issubclass(t, Sequence) and not issubclass(t, (str, bytes))
+            }
+            if rows:
+                cells = chain.from_iterable(row for row in X if type(row) in rows)
+                kinds.update(map(type, cells))
+            if any(issubclass(t, (np.ndarray, pd.Series, pd.Index)) for t in kinds):
+                kinds.update(row.dtype.type for row in X if hasattr(row, "dtype"))
+            if any(issubclass(t, (str, bytes)) for t in kinds):
+                dtype = object  # a text array pads every cell to the longest label
     if isinstance(X, MaskedArray):
         kept = as_array(X.data, dtype if X.dtype.kind in "biufc" else object)
         return np.where(X.mask, np.nan, kept) if X.mask.any() else kept
@@ -52,6 +71,14 @@ def as_array(
         return np.asarray(X, dtype=dtype)
     except ValueError:  # a label may be a tuple
         return np.asarray(X, dtype=object)
+
+
+def column_values(series: pd.Series, *, keep_integers: bool) -> AnyArray:
+    """Keep integers beside a missing value when rounding could change them."""
+    values = series.to_numpy()
+    if keep_integers and values.dtype == np.float64 and series.dtype.kind != "f":
+        return series.astype(object).to_numpy()
+    return values
 
 
 def to_array(

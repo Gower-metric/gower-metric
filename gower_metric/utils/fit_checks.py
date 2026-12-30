@@ -63,9 +63,10 @@ def check_precision(model: "Gower", col_names: Sequence[object] | None) -> None:
                 "data_type."
             )
             raise ValueError(msg)
-        top = model.data_type(max(abs(float(lo)), abs(float(hi))))
-        step = float(top - np.nextafter(top, model.data_type(0)))
-        lost = model.data_type(lo) == model.data_type(hi)
+        with np.errstate(under="ignore"):
+            top = model.data_type(max(abs(float(lo)), abs(float(hi))))
+            step = float(top - np.nextafter(top, model.data_type(0)))
+            lost = model.data_type(lo) == model.data_type(hi)
         if lost or (float(scale) > 0 and step > 0.01 * float(scale)):
             name = col_names[j] if col_names is not None else j
             loss = (
