@@ -5,7 +5,9 @@
 
 #include <nanobind/ndarray.h>
 
+#include <array>
 #include <cstddef>
+#include <cstdint>
 #include <map>
 #include <mutex>
 #include <shared_mutex>
@@ -43,6 +45,7 @@ struct CppConfigData {
   std::string categorical_ordinal_calculation_type;
   bool conditional_distances = false;
   int conditional_distances_threshold_coeff = 1;
+  ConfigVector<double> step_one_weights;
   std::string handle_unseen_binary_asymmetric;
   std::string handle_unseen_binary_symmetric;
   std::string handle_unseen_categorical_nominal;
@@ -82,14 +85,21 @@ struct FeatureDomain {
   std::size_t room = -1;
 };
 
+/// The two contributions to the threshold test, in units of 2^-1075.
+struct StepWeight {
+  std::array<std::uint32_t, 4> different{};
+  std::array<std::uint32_t, 4> same{};
+  int first = -1;
+  bool open = false;
+};
+
 /// The fitted model the kernel reads.
 /// configure_arguments() fills it once, then any number of threads may compute.
 template <typename T>
 struct CppConfig {
   std::vector<FeatureTypes> feature_types;
   std::vector<T> feature_weights;
-  /// The weights before rounding to T, for step one of conditional distances.
-  std::vector<double> exact_weights;
+  std::vector<StepWeight> step_weights;
   std::vector<T> ranges;
   std::vector<double> bandwidths;
   std::vector<T> lower;

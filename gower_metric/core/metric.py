@@ -54,6 +54,7 @@ from gower_metric.utils.matrix.distance import (
     SKIPPING_OOR,
     as_encoded,
     as_native,
+    temporary_skip_oor,
     transform_for_kernel,
 )
 from gower_metric.utils.ranges import (
@@ -61,6 +62,7 @@ from gower_metric.utils.ranges import (
     enforce_oor_policy,
     get_numeric_bounds,
     get_numeric_ranges,
+    unstorable,
 )
 from gower_metric.utils.row_cache import RowEncodeCache
 from gower_metric.utils.to_array import as_array, column_values, is_same
@@ -232,6 +234,7 @@ class Gower:
         self.n_feats: int = 0
         self.fitted_columns: pd.Index[Any] | None = None
         self.weights: FloatArray = np.array([])
+        self.step_one_weights: FloatArray | None = None
 
     @property
     def cpp_config(self) -> "_CppConfig | None":
@@ -559,6 +562,8 @@ class Gower:
                 arr,
                 self.ratio_scale_indices,
                 self.scale_method,
+                self.data_type,
+                col_names,
             )
             self.ratio_mins, self.ratio_maxs = get_numeric_bounds(
                 arr,
@@ -575,6 +580,8 @@ class Gower:
                 arr,
                 self.numeric_indices,
                 self.scale_method,
+                self.data_type,
+                col_names,
             )
             self.numeric_mins, self.numeric_maxs = get_numeric_bounds(
                 arr,
@@ -702,6 +709,8 @@ class Gower:
         empty = empty_features(self, arr)
         self.excluded_features = sorted({*constant_features(self), *empty})
         check_precision(self, col_names)
+        # A shift into the subnormal range can merge adjacent weights.
+        self.step_one_weights = self.weights if self.conditional_distances else None
         self.weights = scale_model_weights(self)
         report_constant_features(self, col_names, empty)
 
@@ -722,6 +731,7 @@ class Gower:
             - Model ranges and parameters are NOT updated by this method (it is stateless).
             - A column excluded at fit is not read; it comes out as a placeholder 0.
             - Numeric dates and durations come out in nanoseconds, dates since 1970.
+            - Infinite numeric values are refused even when range checks are skipped.
 
         Args:
             X (DataFrameOrArray): shape of (n_samples, n_features).
@@ -755,7 +765,9 @@ class Gower:
             >>> data_transformed = gower.transform(data)
 
         """
-        skip_oor = SKIPPING_OOR.get() is self
+        skipped, kernel = SKIPPING_OOR.get()
+        skip_oor = skipped is self
+        for_kernel = skip_oor and kernel
         self = as_fitted(self)  # noqa: PLW0642
 
         is_df = isinstance(X, pd.DataFrame)
@@ -786,6 +798,20 @@ class Gower:
                 data_type=self.data_type,
                 stacklevel=2,
             )
+
+        def numeric(values: AnyArray, columns: list[int]) -> FloatArray:
+            # Preserve NumPy's notifications, but let the kernel report errors.
+            if for_kernel and np.geterr()["over"] != "raise":
+                return as_floats(values, self.data_type)
+            with np.errstate(over="ignore"):
+                result = as_floats(values, self.data_type)
+            if for_kernel:
+                return result
+            infinite = np.isinf(result)
+            if infinite.any():
+                j = columns[infinite.any(axis=0).argmax()]
+                raise unstorable(self.feature_types[j], j)
+            return result
 
         transformed_data: FloatArray = np.empty(shape, dtype=self.data_type)
         numbers: list[int] = []
@@ -847,7 +873,7 @@ class Gower:
                     data_type=self.data_type,
                 )
             elif is_df or (not plain and shape[0] > _BLOCK):
-                transformed_col = as_floats(col, self.data_type)
+                transformed_col = numeric(col, [col_idx])
             else:  # one type or one block, so the columns are read together
                 numbers.append(col_idx)
                 continue
@@ -858,7 +884,7 @@ class Gower:
         for i in range(0, shape[0], _BLOCK) if numbers else ():
             source = X if type(X) is np.ndarray and plain else X_arr
             block = source[i : i + _BLOCK, numbers]
-            transformed_data[i : i + _BLOCK, numbers] = as_floats(block, self.data_type)
+            transformed_data[i : i + _BLOCK, numbers] = numeric(block, numbers)
 
         if is_df:
             return pd.DataFrame(
@@ -894,8 +920,9 @@ class Gower:
             if own._fitted_settings is not previous:  # noqa: SLF001
                 publish(self, own if own.is_fitted else None)
             del previous  # release the old native config before transforming
-        if type(self) is not Gower and SKIPPING_OOR.get() is self:
-            return transform_for_kernel(own, X)
+        if type(self) is not Gower and SKIPPING_OOR.get()[0] is self:
+            with temporary_skip_oor(own):
+                return own.transform(X)
         return own.transform(X)
 
     def __call__(self, a: Record, b: Record) -> np.floating:

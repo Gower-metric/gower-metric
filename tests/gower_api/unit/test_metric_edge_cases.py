@@ -341,6 +341,47 @@ class TestMatrixSimilarity:
 
 
 class TestDtypeEdgeCases:
+    @pytest.mark.parametrize(("power", "sign"), [(60, 1), (64, 1), (63, -1)])
+    def test_float32_distinguishes_integers_that_round_to_one_float64(
+        self,
+        power: int,
+        sign: int,
+    ) -> None:
+        half = 2 ** (power - 24)
+        tie = sign * (2**power + half)
+        rows = np.array([[tie - 1], [tie + 1]])
+        cfg = Config(feature_types={0: "numeric"}, data_type=np.float32)
+        with pytest.warns(UserWarning, match="in steps"):
+            gower = Gower(cfg).fit(rows)
+        assert gower.numeric_ranges.tolist() == [2]
+        assert calculate_matrix(gower, rows)[0, 1] == 1
+        expected = np.array([[tie - half], [tie + half]], dtype=np.float32)
+        np.testing.assert_array_equal(gower.transform(rows), expected)
+
+    @pytest.mark.parametrize(("method", "span"), [("range", 513), ("iqr", 256.5)])
+    def test_integer_span_is_rounded_only_after_subtraction(
+        self,
+        method: Literal["range", "iqr"],
+        span: float,
+    ) -> None:
+        tie = 2**63 + 2**39
+        values = pd.array([tie - 1, None, tie + 1, tie + 512], dtype="UInt64")
+        rows = pd.DataFrame({"x": values})
+        cfg = Config(feature_types={"x": "ratio_scale_interval"}, scale_method=method)
+        with pytest.warns(UserWarning, match="in steps"):
+            gower = Gower(cfg).fit(rows)
+        assert gower.ratio_ranges.tolist() == [span]
+
+    def test_fit_refuses_to_lose_all_integer_variation(self) -> None:
+        rows = pd.DataFrame({"x": [2**53, 2**53 + 1]})
+        cfg = Config(feature_types={"x": "numeric"}, data_type=np.float64)
+        with pytest.raises(ValueError, match=r"'x'.*float64.*[Ss]ubtract.*offset"):
+            Gower(cfg).fit(rows)
+
+        cfg = Config(feature_types={0: "numeric"}, data_type=np.float32)
+        with pytest.raises(ValueError, match=r"Column 0.*float32.*[Ss]ubtract.*offset"):
+            Gower(cfg).fit(np.array([[2**24], [2**24 + 1]]))
+
     def test_call_float64(self) -> None:
         """__call__ with float64 data type."""
         data = np.array([[1.0, "A"], [2.0, "B"]], dtype=object)

@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MIT
 
 import warnings
+from collections.abc import Sequence
 from contextlib import suppress
 from datetime import date, timedelta
 from fractions import Fraction
@@ -157,15 +158,19 @@ def as_floats(values: AnyArray, dtype: FloatDType = np.float64) -> FloatArray:
             for at in np.flatnonzero(large):
                 value = values.flat[at]
                 if isinstance(value, int):
-                    result.flat[at] = np.float32(np.asarray(value))
+                    # Round to odd in 53 bits so float64 cannot invent a float32 tie.
+                    step = 1 << max(0, value.bit_length() - 53)
+                    top, rest = divmod(value, step)
+                    rounded = (top | 1) * step if rest else value
+                    result.flat[at] = np.float32(rounded)
     return result
 
 
-def scale_span(valid: FloatArray, method: str) -> float:
+def scale_span(valid: np.typing.NDArray[Any], method: str) -> float:
     """Compute the scaling span for a 1D array of valid (non-NaN) values.
 
     Args:
-        valid (FloatArray): 1D array of floats (no NaNs).
+        valid (ndarray): 1D array of floats or integers (no NaNs).
         method (str): 'range' or 'iqr'.
 
     Returns:
@@ -179,10 +184,20 @@ def scale_span(valid: FloatArray, method: str) -> float:
     if valid.size == 0:
         return 0.0
 
+    boxed = valid.dtype == object and infer_dtype(valid) == "integer"
+    if boxed:
+        valid = np.fromiter(map(int, valid), dtype=object, count=valid.size)
     if method == "range":
+        if valid.dtype.kind in "iu" or boxed:
+            try:
+                return float(int(valid.max()) - int(valid.min()))
+            except OverflowError:
+                return np.inf
         span = valid.max() - valid.min()
     elif method == "iqr":
-        if valid.size > 1 and valid.dtype.kind in "fiu" and np.isfinite(valid).all():
+        if valid.size > 1 and (
+            boxed or (valid.dtype.kind in "fiu" and np.isfinite(valid).all())
+        ):
             # The linear quartiles use mirrored positions. Interpolate the
             # two gaps exactly so a large offset cannot erase a quarter step.
             i, r = divmod(valid.size - 1, 4)
@@ -205,18 +220,22 @@ def scale_span(valid: FloatArray, method: str) -> float:
 
 
 def get_numeric_ranges(
-    X: FloatArray,
+    X: AnyArray,
     indices: list[int],
     method: str = "range",
+    data_type: FloatDType | None = None,
+    col_names: Sequence[object] | None = None,
 ) -> FloatArray:
     """Compute the range for each numeric column in X based on selected scale method.
 
     Applied only to ratio-scale and interval-scale data types.
 
     Args:
-        X (FloatArray): array of shape (n_samples, n_features).
+        X (AnyArray): array of shape (n_samples, n_features).
         indices (list[int]): list of column indices to treat as numeric.
         method (str): method for scaling, either 'range' or 'iqr'.
+        data_type (FloatDType): if given, check that integer variation survives.
+        col_names (Sequence[object]): optional column names for errors.
 
     Returns:
         FloatArray:
@@ -225,9 +244,35 @@ def get_numeric_ranges(
 
     """
     ranges = np.empty(len(indices), dtype=float)
+    exact = 1 << (np.finfo(data_type or np.float64).nmant + 1)
     for pos, j in enumerate(indices):
         col = as_floats(X[:, j])
-        valid = col[~np.isnan(col)]
+        present = ~np.isnan(col)
+        valid: AnyArray = col[present]
+        if (
+            valid.size
+            and (valid.min() <= -exact or valid.max() >= exact)
+            and infer_dtype(raw := X[present, j], skipna=False) == "integer"
+        ):
+            try:
+                valid = raw.astype(np.uint64 if valid.min() >= 0 else np.int64)
+            except OverflowError:  # Python integers can exceed both widths.
+                valid = raw
+            lo, hi = valid.min(), valid.max()
+            if data_type is not None and lo != hi:
+                with np.errstate(over="ignore"):
+                    a, b = as_floats(np.array([lo, hi], dtype=valid.dtype), data_type)
+                # Leave overflow to check_precision unless float64 hid the variation.
+                if not (np.isfinite(a) and np.isfinite(b)):
+                    a, b = float(lo), float(hi)
+                if a == b:
+                    name = col_names[j] if col_names is not None else j
+                    msg = (
+                        f"Column {name!r}: {np.dtype(data_type).name} cannot store "
+                        "its integers as distinct finite values. Subtract a common "
+                        "offset before conversion."
+                    )
+                    raise ValueError(msg)
         # Let check_precision report an overflowing span with the column name.
         with np.errstate(over="ignore" if method == "range" else None):
             ranges[pos] = scale_span(valid, method)
@@ -261,12 +306,12 @@ def get_numeric_bounds(
         else:
             mins[pos] = valid.min()
             maxs[pos] = valid.max()
-            if not issubclass(data_type, np.float32) or mins[pos] == maxs[pos]:
+            if not issubclass(data_type, np.float32):
                 continue
             # An integer can round to a float32 midpoint in float64.
             for bounds, extreme in ((mins, np.min), (maxs, np.max)):
                 edge = bounds[pos]
-                if 2**53 <= abs(edge) < 2**64:
+                if 2**53 <= abs(edge) <= np.finfo(np.float32).max:
                     low, high = np.nextafter(edge, [-np.inf, np.inf]).astype(np.float32)
                     if low != high:
                         actual = extreme(as_floats(X[col == edge, j], data_type))
@@ -342,6 +387,14 @@ def window_in_precision(h: float, x: FloatArray, data_type: FloatDType) -> float
     return widest
 
 
+def unstorable(kind: str, column: int) -> ValueError:
+    """Report infinity in a numeric column as the kernel does."""
+    if kind == "ratio_scale":
+        kind = "ratio_scale_interval"
+    msg = f"{kind} column {column} holds a value this precision cannot store."
+    return ValueError(msg)
+
+
 def check_out_of_range(
     X: DataFrameOrArray,
     indices: list[int],
@@ -349,6 +402,7 @@ def check_out_of_range(
     maxs: FloatArray,
     feature_label: str,
     data_type: FloatDType,
+    strategy: OutOfRangeStrategy = "error",
 ) -> list[str]:
     """Check which columns have values outside the fitted [min, max].
 
@@ -359,6 +413,7 @@ def check_out_of_range(
         maxs (FloatArray): fitted maximums, length len(indices).
         feature_label (str): label like "numeric" or "ratio_scale".
         data_type (FloatDType): the model's precision.
+        strategy (OutOfRangeStrategy): how to report out-of-range values.
 
     Returns:
         list[str]: detail strings for offending columns (empty if all in range).
@@ -373,6 +428,11 @@ def check_out_of_range(
 
     col_mins = np.fmin.reduce(sub, axis=0)
     col_maxs = np.fmax.reduce(sub, axis=0)
+
+    if strategy == "warning":
+        infinite = np.isinf(col_mins) | np.isinf(col_maxs)
+        if infinite.any():
+            raise unstorable(feature_label, kept[infinite.argmax()])
 
     fit_mins, fit_maxs = np.asarray(mins)[varies], np.asarray(maxs)[varies]
     lower, upper = bounds_in_precision(fit_mins, fit_maxs, data_type)
@@ -417,7 +477,7 @@ def enforce_oor_policy(
         stacklevel (int): stack depth for warnings.warn.
 
     Raises:
-        ValueError: when strategy is 'error' and out-of-range values are found.
+        ValueError: for infinity with 'warning' or any out-of-range value with 'error'.
 
     """
     if strategy == "clip":
@@ -433,6 +493,7 @@ def enforce_oor_policy(
                 numeric_maxs,
                 "numeric",
                 data_type,
+                strategy,
             ),
         )
     if ratio_scale_indices and ratio_mins.size > 0:
@@ -444,6 +505,7 @@ def enforce_oor_policy(
                 ratio_maxs,
                 "ratio_scale",
                 data_type,
+                strategy,
             ),
         )
     if not oor_details:

@@ -4,12 +4,46 @@
 #include "gower_config.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <stdexcept>
 
 #include "../utils/config_converter.hpp"
 
 namespace {
+
+// Split a binary64 midpoint times a column count into base-2^32 digits.
+auto digits(std::uint64_t midpoint, int offset, unsigned count)
+    -> std::array<std::uint32_t, 4> {
+  const std::uint64_t low = midpoint << offset;
+  const std::uint64_t high = (midpoint >> 32) >> (32 - offset);
+  std::array<std::uint32_t, 4> parts = {static_cast<std::uint32_t>(low),
+                                        static_cast<std::uint32_t>(low >> 32),
+                                        static_cast<std::uint32_t>(high), 0};
+  std::uint64_t carry = 0;
+  for (auto& part : parts) {
+    carry += static_cast<std::uint64_t>(part) * count;
+    part = static_cast<std::uint32_t>(carry);
+    carry >>= 32;
+  }
+  return parts;
+}
+
+auto step_weight(double w, int n, int coeff) -> StepWeight {
+  if (!(w > 0) || !std::isfinite(w)) return {};
+  int exponent = 0;
+  std::frexp(w, &exponent);
+  int shift = std::max(0, exponent + 1021);
+  const auto m = static_cast<std::uint64_t>(std::ldexp(w, 1074 - shift));
+  // At a power of two the preceding gap can be half the following one.
+  const bool boundary = shift > 0 && m == (std::uint64_t{1} << 52);
+  if (boundary) --shift;
+  const auto lower = (boundary ? 4 : 2) * m - 1;
+  const auto upper = (boundary ? 2 : 1) * (2 * m + 1);
+  return {digits(lower, shift % 32, std::max(0, n - coeff)),
+          digits(upper, shift % 32, coeff), shift / 32, (m & 1) != 0};
+}
 
 template <typename T>
 auto view_size(const ConfigVector<T>& v) -> std::size_t {
@@ -21,6 +55,7 @@ void validate(const CppConfigData<T>& data) {
   const auto n = data.feature_types.size();
 
   const auto weights_size = view_size(data.feature_weights);
+  const auto step_size = view_size(data.step_one_weights);
   const auto ranges_size = view_size(data.ranges);
   const auto bandwidths_size = view_size(data.bandwidths);
 
@@ -28,6 +63,10 @@ void validate(const CppConfigData<T>& data) {
     throw std::invalid_argument(
         "feature_weights length (" + std::to_string(weights_size) +
         ") does not match feature_types length (" + std::to_string(n) + ")");
+  }
+  if (step_size != 0 && step_size != n) {
+    throw std::invalid_argument(
+        "step_one_weights length does not match feature_types length");
   }
   if (ranges_size != n) {
     throw std::invalid_argument(
@@ -66,7 +105,8 @@ void CppConfig<T>::configure_arguments(const CppConfigData<T>& data) {
       group->clear();
     }
     for (auto* values : {&feature_weights, &ranges}) values->clear();
-    for (auto* values : {&exact_weights, &bandwidths}) values->clear();
+    step_weights.clear();
+    bandwidths.clear();
     throw;
   }
 }
@@ -115,17 +155,11 @@ void CppConfig<T>::configure_locked(const CppConfigData<T>& data) {
   }
 
   feature_weights.clear();
-  exact_weights.clear();
-  for (std::size_t i = 0; i < weights_size; ++i) {
-    exact_weights.push_back(data.feature_weights.data()[i]);
-    feature_weights.push_back(static_cast<T>(exact_weights[i]));
-  }
   uniform_weights = true;
-  for (const double w : exact_weights) {
-    if (w != 1) {
-      uniform_weights = false;
-      break;
-    }
+  for (std::size_t i = 0; i < weights_size; ++i) {
+    const double w = data.feature_weights.data()[i];
+    feature_weights.push_back(static_cast<T>(w));
+    if (w != 1) uniform_weights = false;
   }
 
   const T* r_ptr = data.ranges.data();
@@ -237,11 +271,23 @@ void CppConfig<T>::configure_locked(const CppConfigData<T>& data) {
   drop(binary_symmetric_group);
   drop(binary_asymmetric_group);
   p_cat = 0;
-  for (std::size_t i = 0; i < n; ++i) {
-    // A weight of 0 removes the variable from p_cat as well.
-    if (in_conditional_first_step(feature_types[i]) && excluded[i] == 0 &&
-        (feature_weights.empty() || feature_weights[i] > T(0))) {
-      ++p_cat;
+  step_weights.clear();
+  if (conditional_distances) {
+    const auto& original = view_size(data.step_one_weights)
+                               ? data.step_one_weights
+                               : data.feature_weights;
+    const double* weights = view_size(original) ? original.data() : nullptr;
+    step_weights.resize(n);
+    for (std::size_t i = 0; i < n; ++i) {
+      if (in_conditional_first_step(feature_types[i]) && !excluded[i] &&
+          (!weights || weights[i] > 0)) {
+        ++p_cat;
+      }
+    }
+    for (std::size_t i = 0; i < n; ++i) {
+      if (!in_conditional_first_step(feature_types[i]) || excluded[i]) continue;
+      step_weights[i] = step_weight(weights ? weights[i] : 1, p_cat,
+                                    conditional_distances_threshold_coeff);
     }
   }
   ordinal_group.erase(std::remove_if(ordinal_group.begin(), ordinal_group.end(),

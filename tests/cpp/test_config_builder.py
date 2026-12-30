@@ -180,6 +180,7 @@ class TestNativeValidation:
         ("field", "message"),
         [
             ("feature_weights", "feature_weights length"),
+            ("step_one_weights", "step_one_weights length"),
             ("ranges", "ranges length"),
             ("bandwidths", "bandwidths length"),
             ("lower", "lower and upper"),

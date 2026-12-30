@@ -118,6 +118,29 @@ def test_a_pair_just_above_the_threshold_gets_one(dtype: type[np.floating]) -> N
     """19/113 is above 20/119, and so is a third weight a little above the others."""
     assert _first_pair(dtype, [1] * 119, 19, 20, missing=6) == (1, 1)
     assert _first_pair(dtype, [1, 1, 1 + 1e-9], 1) == (1, 1)
+    assert _first_pair(dtype, [1e15, 1e15 + 1], 1) == (1, 1)
+    assert _first_pair(dtype, [1, np.nextafter(1.0, 2.0)], 1) == (1, 1)
+    assert _first_pair(dtype, [1, 8], 1) == (1, 1)
+    assert _first_pair(dtype, [1.0] * 2050 + [np.nextafter(4.0, 0.0)], 1) == (1, 1)
+
+
+@pytest.mark.parametrize("dtype", NUMPY_NUMERIC_TYPES, ids=lambda t: t.__name__)
+def test_step_one_keeps_a_possible_tie_before_rescaling(
+    dtype: type[np.floating],
+) -> None:
+    """Weights rounding to even include the midpoint at either end."""
+    unit = np.finfo(float).smallest_subnormal
+    # 3.5 / (2.5 + 4.5 + 3.5) = 1/3 in units of the smallest subnormal.
+    assert _first_pair(dtype, [2 * unit, 4 * unit, 4 * unit], 1) == (0.25, 0.25)
+    assert _first_pair(dtype, [205, 239, 217, 661 / 3], 1) == (0.25, 0.25)
+
+
+def test_missing_large_weight_cannot_merge_two_smaller_weights() -> None:
+    """Halving the weights for storage rounds the last two to the same value."""
+    info = np.finfo(float)
+    m = 2 * info.tiny
+    weights = [info.max, 1.0, np.nextafter(m, 0.0), m]
+    assert _first_pair(np.float64, weights, 1, coeff=2, missing=2) == (1, 1)
 
 
 def test_a_huge_coefficient_sends_every_pair_to_step_two() -> None:

@@ -43,8 +43,11 @@ _NUMERIC_DTYPE_KINDS = "iuf"
 
 _OUT_DTYPES = [np.dtype(f"f{size}") for size in sorted(CLASSES_BY_ITEMSIZE)]
 
-SKIPPING_OOR: ContextVar["Gower | None"] = ContextVar("SKIPPING_OOR", default=None)
-"""The model whose ``transform`` leaves the range check to the kernel here."""
+SKIPPING_OOR: ContextVar[tuple["Gower | None", bool]] = ContextVar(
+    "SKIPPING_OOR",
+    default=(None, False),
+)
+"""The model skipping its range check and whether the kernel will check it."""
 
 
 def categories_survive(model: "Gower", arr: AnyArray, *, file: bool = False) -> bool:
@@ -196,7 +199,7 @@ def transform_for_kernel(
 ) -> pd.DataFrame | FloatArray:
     """Let the kernel check the range without changing the caller's context."""
     context = copy_context()
-    context.run(SKIPPING_OOR.set, model)
+    context.run(SKIPPING_OOR.set, (model, True))
     return context.run(model.transform, X)
 
 
@@ -419,7 +422,7 @@ def temporary_skip_oor(gower: "Gower") -> Generator[None]:
             the context into new threads.
 
     """
-    token = SKIPPING_OOR.set(gower)
+    token = SKIPPING_OOR.set((gower, False))
     try:
         yield
     finally:

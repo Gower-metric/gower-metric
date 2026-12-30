@@ -239,6 +239,8 @@ void register_config(const RegisterConfigParams<T>& params) {
       .def_rw("conditional_distances_threshold_coeff",
               &CppConfigData<T>::conditional_distances_threshold_coeff,
               nb::lock_self())
+      .def_rw("step_one_weights", &CppConfigData<T>::step_one_weights,
+              nb::lock_self())
       .def_rw("handle_unseen_binary_asymmetric",
               &CppConfigData<T>::handle_unseen_binary_asymmetric,
               nb::lock_self())

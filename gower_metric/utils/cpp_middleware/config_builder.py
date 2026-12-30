@@ -198,6 +198,8 @@ def build_cpp_config(self: "Gower") -> CppConfig | CppConfigF | CppConfigH:
         self.categorical_ordinal_calculation_type
     )
     data.conditional_distances = self.conditional_distances
+    if (original := getattr(self, "step_one_weights", None)) is not None:
+        data.step_one_weights = original
     data.conditional_distances_threshold_coeff = min(
         self.conditional_distances_threshold_coeff,
         np.iinfo(np.intc).max,  # from p_cat on, all mean the same

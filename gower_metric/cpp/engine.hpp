@@ -3,6 +3,10 @@
 
 #pragma once
 
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <cstdint>
 #include <limits>
 
 #include "components/binary_asymmetric.hpp"
@@ -14,6 +18,41 @@
 #include "utils/nan.hpp"
 
 namespace gower_detail {
+
+// Compare (p_cat - coeff) * different with coeff * same. A tie is
+// possible if the smallest difference allowed by binary64 rounding is <= 0.
+struct StepOne {
+  // A binary64 midpoint starts in words 0..63. Each product uses four.
+  std::array<std::int64_t, 67> sum;
+  int first = 67;
+  int end = 0;
+  bool open = false;
+
+  void add(const StepWeight& w, bool different) {
+    if (w.first < 0) return;
+    if (end == 0) sum.fill(0);
+    first = std::min(first, w.first);
+    end = std::max(end, w.first + 4);
+    open |= w.open;
+    const auto& parts = different ? w.different : w.same;
+    for (std::size_t i = 0; i < parts.size(); ++i) {
+      const std::int64_t part = parts[i];
+      sum[w.first + i] += different ? part : -part;
+    }
+  }
+
+  [[nodiscard]] auto above() const -> bool {
+    constexpr auto base = std::int64_t{1} << 32;
+    std::int64_t carry = 0;
+    bool positive = open;  // odd significands exclude the midpoint
+    for (int i = first; i < end; ++i) {
+      carry += sum[i];
+      if (carry % base != 0) positive = carry > 0;
+      carry /= base;
+    }
+    return carry == 0 ? positive : carry > 0;
+  }
+};
 
 template <typename T>
 struct WeightedSum {
@@ -35,8 +74,7 @@ auto CppConfig<T>::calculate_distance(const T* x, const T* y) const -> T {
 
   WeightedSum<T> cat;
   WeightedSum<T> num;
-  // in double, so that rounding cannot push a tie over the threshold
-  WeightedSum<double> step_one;
+  gower_detail::StepOne step_one;
 
   const T* weights = feature_weights.data();
   const auto weight_of = [&](const int i) -> T {
@@ -44,7 +82,7 @@ auto CppConfig<T>::calculate_distance(const T* x, const T* y) const -> T {
   };
   const auto add_cat = [&](const int i, const T d) -> void {
     if (conditional_distances) {
-      step_one.add(uniform_weights ? 1.0 : exact_weights[i], d);
+      step_one.add(step_weights[i], d != T(0));
     } else {
       cat.add(weight_of(i), d);
     }
@@ -98,13 +136,9 @@ auto CppConfig<T>::calculate_distance(const T* x, const T* y) const -> T {
   const T nan = static_cast<T>(std::numeric_limits<double>::quiet_NaN());
 
   if (conditional_distances) {
-    if (step_one.weight <= 0) return nan;
-    const double threshold =
-        static_cast<double>(conditional_distances_threshold_coeff) / p_cat;
-    // room for the rounding of decimal weights and their sums
-    const double epsilon = std::numeric_limits<double>::epsilon();
-    const double room = uniform_weights ? 0 : 4 * p_cat * epsilon;
-    if (step_one.diff / step_one.weight > threshold * (1 + room)) return T(1);
+    if (step_one.end == 0) return nan;
+    if (conditional_distances_threshold_coeff < p_cat && step_one.above())
+      return T(1);
   }
 
   for (const int i : numeric_group) {

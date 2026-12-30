@@ -172,6 +172,8 @@ class TestTemporarySkipOor:
         with temporary_skip_oor(gower):
             gower.transform(out_of_range)
             assert gower.skip_oor is False
+            with pytest.raises(ValueError, match="cannot store"):
+                gower.transform(np.array([[np.inf, "a", 0]], dtype=object))
 
         with pytest.raises(ValueError, match="Out-of-range"):
             gower.transform(out_of_range)

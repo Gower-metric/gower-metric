@@ -65,6 +65,52 @@ class TestOutOfRangeTransform:
         result = gower.transform(test)
         assert result.shape == (1, 2)
 
+    @pytest.mark.filterwarnings("error")
+    @pytest.mark.parametrize(
+        ("strategy", "skip"),
+        [("clip", False), ("warning", False), ("error", False), ("error", True)],
+    )
+    def test_refuses_infinity_even_when_clipping(
+        self,
+        strategy: OutOfRangeStrategy,
+        skip: bool,
+    ) -> None:
+        cfg = Config(
+            feature_types={0: "numeric", 1: self.feat_type},
+            out_of_range=strategy,
+            skip_out_of_range_validation=skip,
+        )
+        gower = Gower(cfg).fit(np.array([[0, 0], [1, 1]]))
+        message = rf"{self.feat_type} column 1 holds"
+        if strategy == "error" and not skip:
+            message = "Out-of-range"
+        for value in (1e39, -np.inf):
+            rows = np.array([[np.nan, 0.0], [1.0, value]])
+            for table in (rows, pd.DataFrame(rows)):
+                with np.errstate(all="raise"), pytest.raises(ValueError, match=message):
+                    gower.transform(table)
+
+    def test_overflow_in_a_mixed_table_reaches_the_kernel(self) -> None:
+        rows = np.array([[0, "a"], [1, "b"]], dtype=object)
+        cfg = Config(feature_types={0: self.feat_type, 1: "categorical_nominal"})
+        gower = Gower(cfg).fit(rows)
+        rows[1, 0] = 1e39
+        with np.errstate(over="raise"):
+            with pytest.raises(ValueError, match="Out-of-range"):
+                calculate_matrix(gower, rows)
+            with pytest.raises(ValueError, match="Out-of-range"):
+                gower(rows[0], rows[1])
+
+    def test_integer_just_below_float32_overflow_still_fits(self) -> None:
+        edge = 2**128 - 2**103
+        top = np.finfo(np.float32).max
+        cfg = Config(feature_types={0: self.feat_type}, data_type=np.float32)
+        gower = Gower(cfg).fit(np.array([[0.0], [top]]))
+        with np.errstate(over="raise"):
+            assert gower.transform(np.array([[edge - 1]], dtype=object))[0, 0] == top
+            with pytest.raises(ValueError, match="offset"):
+                gower.fit(np.array([[edge - 1], [edge + 1]], dtype=object))
+
     def test_in_range_no_warning(self) -> None:
         train = np.array([[1.0, "A"], [5.0, "B"]], dtype=object)
         test = np.array([[3.0, "A"]], dtype=object)
