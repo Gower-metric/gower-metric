@@ -189,9 +189,11 @@ def scale_span(valid: FloatArray, method: str) -> float:
             indices = [i, i + 1, -i - 2, -i - 1]
             points = np.partition(valid, indices, axis=None)[indices]
             a, b, c, d = (Fraction(*x.as_integer_ratio()) for x in points.tolist())
-            with suppress(OverflowError):
+            try:
                 return float(((4 - r) * (d - a) + r * (c - b)) / 4)
-        # Preserve NumPy's handling of non-finite inputs and overflowing spans.
+            except OverflowError:
+                return np.inf
+        # Preserve NumPy's handling of non-finite inputs.
         with np.errstate(under="ignore"):
             q75, q25 = np.percentile(valid, [75, 25])
         span = q75 - q25
@@ -226,7 +228,9 @@ def get_numeric_ranges(
     for pos, j in enumerate(indices):
         col = as_floats(X[:, j])
         valid = col[~np.isnan(col)]
-        ranges[pos] = scale_span(valid, method)
+        # Let check_precision report an overflowing span with the column name.
+        with np.errstate(over="ignore" if method == "range" else None):
+            ranges[pos] = scale_span(valid, method)
     return ranges
 
 

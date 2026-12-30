@@ -21,6 +21,28 @@ from tests.conftest import NUMPY_NUMERIC_TYPES
 
 
 class TestFitErrors:
+    @pytest.mark.filterwarnings("error::RuntimeWarning")
+    @pytest.mark.parametrize("kind", ["numeric", "ratio_scale_interval"])
+    @pytest.mark.parametrize("method", ["range", "iqr"])
+    def test_fit_reports_the_column_when_its_span_overflows(
+        self,
+        kind: str,
+        method: Literal["range", "iqr"],
+    ) -> None:
+        top = np.finfo(float).max
+        rows = pd.DataFrame({"value": [-top, -top, top, top, top]})
+        cfg = Config(
+            feature_types={"value": kind},
+            data_type=np.float64,
+            scale_method=method,
+        )
+        gower = Gower(cfg)
+        with np.errstate(all="raise"):
+            with pytest.raises(ValueError, match=r"'value'.*float64 cannot hold"):
+                gower.fit(rows)
+            assert np.geterr()["over"] == "raise"
+        assert not gower.is_fitted
+
     @pytest.mark.parametrize("shape", [(), (2,), (2, 1, 2)])
     def test_fit_requires_a_table(self, shape: tuple[int, ...]) -> None:
         gower = Gower(Config(feature_types={0: "numeric"}))

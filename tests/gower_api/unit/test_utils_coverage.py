@@ -63,6 +63,7 @@ class TestScaleMethod:
         with np.errstate(all="raise"):
             assert scale_span(np.array([0.0, 3 * step]), "iqr") == 2 * step
             assert scale_span(np.array([-top, top]), "iqr") == top
+            assert scale_span(np.array([-top, -top, top, top, top]), "iqr") == np.inf
 
     def test_unknown_method_raises(self) -> None:
         with pytest.raises(ValueError, match="Unknown method"):
