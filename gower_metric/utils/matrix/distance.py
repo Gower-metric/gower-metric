@@ -33,7 +33,13 @@ from gower_metric.utils.cpp_middleware.config_builder import (
 )
 from gower_metric.utils.fit_checks import check_column_order
 from gower_metric.utils.ranges import as_floats
-from gower_metric.utils.to_array import as_array, column_values, is_same
+from gower_metric.utils.to_array import (
+    as_array,
+    column_values,
+    is_same,
+    row_buffers,
+    row_name,
+)
 
 if TYPE_CHECKING:
     from gower_metric import Gower
@@ -429,6 +435,78 @@ def temporary_skip_oor(gower: "Gower") -> Generator[None]:
         SKIPPING_OOR.reset(token)
 
 
+def _positions(rows: Iterable[object]) -> dict[object, int]:
+    """Locate unique records in a sequence that may contain array views."""
+    positions: dict[object, int] = {}
+    for i, row in enumerate(rows):
+        key: object = id(row)
+        values = row
+        if isinstance(row, pd.Series) and isinstance(row.dtype, np.dtype):
+            values = row.to_numpy()  # extension types can allocate a temporary array
+        if isinstance(values, np.ndarray):
+            key = (
+                values.ctypes.data,
+                values.shape,
+                values.squeeze().strides,
+                values.dtype,
+            )
+            if isinstance(row, MaskedArray) and isinstance(row.mask, np.ndarray):
+                key = key, row.mask.ctypes.data, row.mask.squeeze().strides
+            elif isinstance(row, pd.Series):
+                key = key, row_name(row.name)
+        positions[key] = -1 if key in positions else i
+    return positions
+
+
+def _shared_rows(X: DataFrameOrArray, Y: DataFrameOrArray) -> Iterable[tuple[int, int]]:
+    """Locate a record on both sides of a cross matrix before encoding loses its identity."""
+    if isinstance(X, (list, tuple)) or isinstance(Y, (list, tuple)):
+        if isinstance(X, pd.DataFrame) or isinstance(Y, pd.DataFrame):
+            return
+        rows = [Y] if _is_record(Y) else Y
+        positions = _positions(X)
+        for key, j in _positions(rows).items():
+            i = positions.get(key, -1)
+            if i >= 0 and j >= 0 and is_same(X[i], rows[j]):
+                yield i, j
+        return
+
+    columns: list[tuple[AnyArray, AnyArray]] = []
+    if isinstance(X, pd.DataFrame) and isinstance(Y, pd.DataFrame):
+        columns = row_buffers(X, Y)
+        if not columns:
+            return
+        x, y = columns[0]
+    elif isinstance(X, pd.DataFrame) and isinstance(Y, pd.Series):
+        x, y = X.iloc[:, 0].to_numpy(), Y.to_numpy()[:1]
+    elif isinstance(X, np.ndarray) and isinstance(Y, np.ndarray):
+        x, y = X, Y[np.newaxis] if Y.ndim == 1 else Y
+    else:
+        return
+
+    if not np.may_share_memory(x, y):
+        return
+    # Use the first cell to find a candidate, then check the whole row.
+    step = x.strides[0]
+    if (not step and len(x) > 1) or (not y.strides[0] and len(y) > 1):
+        return
+    offset = y.ctypes.data - x.ctypes.data
+    for j in range(len(y)):
+        i, remainder = divmod(offset + j * y.strides[0], step or 1)
+        if remainder or not 0 <= i < len(x):
+            continue
+        if isinstance(X, pd.DataFrame) and isinstance(Y, pd.DataFrame):
+            same = row_name(X.index[i]) == row_name(Y.index[j]) and all(
+                is_same(a[i : i + 1], b[j : j + 1]) for a, b in columns
+            )
+        elif isinstance(X, pd.DataFrame):
+            same = is_same(X.iloc[i], Y)
+        else:
+            same = is_same(x[i], y[j])
+        if same:
+            yield i, j
+
+
 def calculate_matrix(
     gower: "Gower",
     X: DataFrameOrArray,
@@ -458,7 +536,8 @@ def calculate_matrix(
             ``Y``. Default None.
         Y (DataFrameOrArray | None): optional second set; when given,
             returns the cross matrix X-vs-Y of shape (len(X), len(Y)). A 1-D
-            ``Y`` is one record and gives one column. Default None.
+            ``Y`` is one record and gives one column. A shared row view counts
+            as the record itself, even under ``max_dist``. Default None.
 
     Returns:
         FloatArray:
@@ -564,6 +643,11 @@ def calculate_matrix(
         kernel.calculate_matrix(data, result, similarity)
     else:
         kernel.calculate_matrix_xy(data, data_y, result, similarity)
+        if gower.missing_strategy == "max_dist" and Y is not None and result.size:
+            cells = np.asarray(result)
+            for i, j in _shared_rows(X, Y):
+                if not np.isnan(cells[i, j]):
+                    cells[i, j] = int(similarity)
 
     if out is None and result.dtype != np.dtype(data_type):
         return result.astype(data_type, casting="same_kind")

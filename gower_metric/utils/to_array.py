@@ -1,9 +1,9 @@
 # Copyright (c) 2025 - 2026 the gower-metric developers
 # SPDX-License-Identifier: MIT
 
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from contextlib import suppress
-from datetime import MAXYEAR, MINYEAR, date, timedelta
+from datetime import MAXYEAR, MINYEAR, date, datetime, timedelta
 from decimal import Decimal
 from fractions import Fraction
 from itertools import chain
@@ -143,14 +143,78 @@ def to_array(
     return np.asarray(as_array(record, object), dtype=object).ravel()
 
 
+def _row_buffers(frame: pd.DataFrame) -> Iterable[AnyArray]:
+    """Expose the column views, including separate masks for nullable numbers."""
+    for _, column in frame.items():
+        values = column.array
+        if isinstance(values, pd.Categorical):
+            yield values.codes
+        elif isinstance(
+            values,
+            (pd.arrays.IntegerArray, pd.arrays.BooleanArray, pd.arrays.FloatingArray),
+        ):
+            yield np.ma.getdata(values)
+            yield np.asarray(np.ma.getmask(values))
+        else:
+            yield np.asarray(getattr(values, "asi8", values))
+
+
+def row_buffers(a: pd.DataFrame, b: pd.DataFrame) -> list[tuple[AnyArray, AnyArray]]:
+    """Pair views only when both frames interpret the stored values the same way."""
+    if not a.dtypes.equals(b.dtypes) or any(
+        isinstance(x, pd.CategoricalDtype) and not x.categories.equals(y.categories)
+        for x, y in zip(a.dtypes, b.dtypes, strict=True)
+    ):
+        return []
+    blocks = (getattr(getattr(f, "_mgr", None), "arrays", None) for f in (a, b))
+    if all(v and len(v) == 1 and isinstance(v[0], np.ndarray) for v in blocks):
+        return [(a.to_numpy(copy=False), b.to_numpy(copy=False))]
+    return list(zip(_row_buffers(a), _row_buffers(b), strict=True))
+
+
+def row_name(label: Any) -> tuple[type, object]:
+    """Keep 1, True and '1' distinct without formatting row labels."""
+    if isinstance(label, tuple):
+        return type(label), tuple(map(row_name, label))
+    # pandas can give the same index entry as a Python or NumPy scalar.
+    if isinstance(label, np.generic) and label.dtype.kind in "biufcSU":
+        label = label.item()
+    if isinstance(label, datetime):
+        return type(label), (label, label.fold)
+    if not pd.api.types.is_scalar(label):
+        return type(label), id(label)
+    return type(label), None if pd.isna(label) else label
+
+
 def is_same(a: object, b: object) -> bool:
     """Tell whether both are one object, or one part of an array."""
     if a is b:  # two records may share one tuple, None or NaN
         return hasattr(a, "__setitem__") and a is not np.ma.masked
-    if type(a) is type(b) is pd.Series and str(a.name) == str(b.name):
-        a, b = a.to_numpy(), b.to_numpy()
+    if type(a) is type(b) is pd.DataFrame and len(a) == len(b) == 1:
+        columns = row_buffers(a, b)
+        return (
+            bool(columns)
+            and row_name(a.index[0]) == row_name(b.index[0])
+            and all(is_same(x, y) for x, y in columns)
+        )
+    if type(a) is type(b) is pd.Series:
+        return is_same(a.to_numpy(), b.to_numpy()) and (
+            a.name is b.name or row_name(a.name) == row_name(b.name)
+        )
+    if type(a) is type(b) is MaskedArray:
+        return is_same(a.data, b.data) and (a.mask is b.mask or is_same(a.mask, b.mask))
+    if type(a) is np.memmap:
+        a = np.asarray(a)
+    if type(b) is np.memmap:
+        b = np.asarray(b)
     if type(a) is type(b) is np.ndarray and np.may_share_memory(a, b):
-        return a.__array_interface__ == b.__array_interface__
+        # A read-only view or a different step on a singleton axis visits the same cells.
+        return (
+            a.ctypes.data == b.ctypes.data
+            and a.shape == b.shape
+            and a.dtype == b.dtype
+            and a.squeeze().strides == b.squeeze().strides
+        )
     return False
 
 

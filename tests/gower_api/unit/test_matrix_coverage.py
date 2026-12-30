@@ -339,6 +339,80 @@ class TestMatrixCompute:
             model(order).fit(other).transform(other),
         )
 
+    @pytest.mark.parametrize("by_name", [False, True])
+    @pytest.mark.parametrize("in_place", [False, True])
+    def test_an_edited_order_uses_the_new_types(
+        self,
+        by_name: bool,
+        in_place: bool,
+    ) -> None:
+        X = pd.DataFrame({"n": [1, 2, 4], "o": list("abc"), "q": list("abc")})
+        ordinal = "categorical_ordinal"
+        cfg = Config(
+            feature_types={"n": "numeric", "o": ordinal, "q": ordinal},
+            categorical_ordinal_values_order={"o": list("bca"), "q": list("abc")},
+        )
+        model: Any = Gower(cfg).fit(X)
+        model.feature_types = {"n": "numeric", "o": ordinal}
+        model.fit(X[["n", "o"]])
+        model.feature_types = (
+            {"n": "numeric", "q": ordinal} if by_name else {0: "numeric", 1: ordinal}
+        )
+        order = list("acb" if in_place else "bca")
+        if in_place:
+            model.categorical_ordinal_values_order[1][:] = order
+        else:
+            model.categorical_ordinal_values_order[1] = order
+        model.fit(X[["n", "q"]])
+        assert model.categorical_ordinal_values_order == {1: order}
+
+    def test_clear_discards_orders_of_absent_columns(self) -> None:
+        X = pd.DataFrame({"n": [1, 2, 4], "b": [0, 0, 1]})
+        cfg = Config(
+            feature_types={"n": "numeric", "b": "binary_asymmetric"},
+            binary_asymmetric_value_order={"b": [1, 0]},
+        )
+        model: Any = Gower(cfg).fit(X)
+        model.feature_types = {"n": "numeric"}
+        model.fit(X[["n"]])
+        model.binary_asymmetric_value_order.clear()
+        model.feature_types = cfg.feature_types
+        model.fit(X)
+        assert model.binary_asymmetric_value_order == {}
+
+    def test_an_order_returns_with_its_column_and_type(self) -> None:
+        X = pd.DataFrame({"n": [1, 2, 4], "b": [0, 0, 1]})
+        cfg = Config(
+            feature_types={"n": "numeric", "b": "binary_asymmetric"},
+            binary_asymmetric_value_order={"b": [1, 0]},
+        )
+        model: Any = Gower(cfg).fit(X)
+        model.feature_types = {"n": "numeric"}
+        model.fit(X[["n"]])
+        model.feature_types = {"n": "numeric", "b": "binary_symmetric"}
+        model.fit(X)
+        model.feature_types = {0: "binary_asymmetric", 1: "numeric"}
+        model.fit(X[["b", "n"]])
+        assert model.binary_asymmetric_value_order == {0: [1, 0]}
+
+    def test_conflicting_edits_by_name_and_position(self) -> None:
+        X = pd.DataFrame({"o": list("abc")})
+        cfg = Config(
+            feature_types={"o": "categorical_ordinal"},
+            categorical_ordinal_values_order={"o": list("abc")},
+        )
+        model: Any = Gower(cfg).fit(X)
+        model.categorical_ordinal_values_order[0][:] = list("acb")
+        model.categorical_ordinal_values_order["o"] = list("bac")
+        with pytest.raises(ValueError, match="gives column 'o' two values"):
+            model.fit(X)
+        model.feature_types.update({0: "numeric", "o": "categorical_nominal"})
+        with pytest.raises(
+            ValueError,
+            match="feature_types gives column 'o' two values",
+        ):
+            model.fit(X)
+
     def test_an_array_has_the_names_of_the_last_table(self) -> None:
         """A name in the weights or orders means the same column as in the types."""
         X = pd.DataFrame({"1": [0, 0, 1], "2": [1, 2, 4], "3": [1, 2, 4]})
@@ -413,9 +487,11 @@ class TestMatrixCompute:
         assert gower.fit(X).binary_symmetric_indices == [1]
 
     @pytest.mark.parametrize("restore_names", [False, True])
+    @pytest.mark.parametrize("in_place", [False, True])
     def test_named_orders_survive_an_array_with_new_types(
         self,
         restore_names: bool,
+        in_place: bool,
     ) -> None:
         """Only orders given anew by position belong to the array's positions."""
         X = pd.DataFrame(np.eye(4), columns=list("abcd"))
@@ -424,8 +500,11 @@ class TestMatrixCompute:
         cfg = Config(feature_types=types, binary_asymmetric_value_order=orders)
         gower: Any = Gower(cfg).fit(X)
         gower.feature_types = dict.fromkeys(range(4), "binary_asymmetric")
-        gower.binary_asymmetric_value_order[2] = [0, 1]
-        gower.binary_asymmetric_value_order[3] = [1, 0]
+        for i, order in ((2, [0, 1]), (3, [1, 0])):
+            if in_place:
+                gower.binary_asymmetric_value_order[i][:] = order
+            else:
+                gower.binary_asymmetric_value_order[i] = order
         gower.fit(X.to_numpy())
         if restore_names:
             gower.feature_types = types
@@ -447,22 +526,46 @@ class TestMatrixCompute:
         gower.fit(X[["b", "c", "a"]])
         assert gower.binary_asymmetric_value_order == {0: [0, 1], 2: [1, 0]}
 
-    def test_replacing_one_order_does_not_drop_the_others(self) -> None:
+    @pytest.mark.parametrize("via", ["array", "frame", "direct"])
+    def test_replacing_one_order_does_not_drop_the_others(self, via: str) -> None:
         X = pd.DataFrame({"a": list("abcc"), "b": list("acba"), "c": list("bcaa")})
         types = dict.fromkeys(X.columns, "categorical_ordinal")
         orders = {"a": list("abc"), "b": list("cba"), "c": list("acb")}
         cfg = Config(feature_types=types, categorical_ordinal_values_order=orders)
         gower: Any = Gower(cfg).fit(X)
         gower.feature_types = dict(enumerate(types.values()))
-        gower.fit(X.to_numpy())
+        if via == "array":
+            gower.fit(X.to_numpy())
         gower.categorical_ordinal_values_order[0] = list("bac")
-        gower.feature_types = types
+        if via == "array":
+            gower.feature_types = types
+        if via == "frame":
+            gower.fit(X)
         gower.fit(X[["b", "c", "a"]])
         assert gower.categorical_ordinal_values_order == {
             0: list("bac"),
             1: list("cba"),
             2: list("acb"),
         }
+
+    def test_the_winning_order_stays_with_its_column(self) -> None:
+        X = pd.DataFrame({"s": [1, 1, 0], "n": [1, 2, 3], "q": [1, 0, 1]})
+        cfg = Config(
+            feature_types={
+                "s": "binary_asymmetric",
+                "n": "numeric",
+                "q": "binary_asymmetric",
+            },
+            binary_asymmetric_value_order={"s": [1, 0], "q": [0, 1]},
+        )
+        model: Any = Gower(cfg).fit(X)
+        model.feature_types[1] = "categorical_nominal"
+        model.binary_asymmetric_value_order[0] = [1, 0]
+        model.fit(X[["q", "s", "n"]])
+        assert model.binary_asymmetric_value_order == {0: [1, 0]}
+        model.feature_types = cfg.feature_types
+        model.fit(X)
+        assert model.binary_asymmetric_value_order == {2: [1, 0]}
 
     def test_types_given_by_position_for_an_array(self) -> None:
         """They keep their positions, as new types drop the names of the last table."""

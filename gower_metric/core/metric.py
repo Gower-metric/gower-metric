@@ -110,6 +110,17 @@ def _equal(a: Any, b: Any) -> bool:
     return one.equals(two)  # unlike ==, this takes NaN as equal to NaN
 
 
+class _Orders(dict[object, object]):
+    """Remember a clear even when all columns of this kind are absent."""
+
+    cleared = False
+
+    def clear(self) -> None:
+        """Discard the orders of present and absent columns."""
+        super().clear()
+        self.cleared = True
+
+
 class Gower:
     """Compute Gower distance for mixed data types."""
 
@@ -371,6 +382,7 @@ class Gower:
     def _fit(self, X: DataFrameOrArray) -> None:  # noqa: C901, PLR0912, PLR0915
         """Do the work of ``fit`` on this instance itself."""
         previous, last, types = self._names, self._placed, self.feature_types
+        before = getattr(self, "_before", last)
         kept = types is last.get("feature_types")
         if not all(isinstance(k, (int, str)) for k in types):
             self.feature_types = types = {**Config.check_feature_types(types)}
@@ -384,7 +396,9 @@ class Gower:
         gone: dict[tuple[str, object], object] = {
             (s, k): order
             for (s, k), order in self._names.items()
-            if isinstance(k, str) and getattr(self, s) is last.get(s)
+            if isinstance(k, str)
+            and getattr(self, s) is last.get(s)
+            and not getattr(last[s], "cleared", False)
         }
         if cols is not None:
             names: dict[tuple[str, object], object] = {}
@@ -394,31 +408,60 @@ class Gower:
                 if isinstance(label, str):
                     positions.setdefault(str.__str__(label), i)
             placed: dict[str, dict[object, object] | None] = {}
+            old_types = before.get("feature_types") or {}
+            if not kept:
+                old_types = {
+                    previous.get(("feature_types", j), j): v
+                    for j, v in old_types.items()
+                }
+            changed = types != old_types
+            after_array = ("", 0) not in previous
             for setting, purpose in _KEYED_BY_COLUMN.items():
                 given = getattr(self, setting)
-                same = kept or given is last.get(setting)
-                left = last.get(setting) or {}
+                left = before.get(setting) or {}
+                kind = setting.partition("_value")[0]
+                active = placed.get("feature_types") or {}
+                waiting = False
                 keyed: dict[object, object] = {}
                 source: dict[object, object] = {}
                 items = [*(given or {}).items()]
                 follow: dict[object, str] = {}
                 if purpose:  # in an order a name wins over a position, so it comes last
                     items.sort(key=lambda item: isinstance(item[0], str))
-                    if given and self._names and ("", 0) not in self._names:
+                    if given and previous:
                         for key, value in items:
-                            saved = self._names.get((setting, key))
-                            if not isinstance(saved, tuple) or saved[1] is not value:
+                            if isinstance(key, str):
+                                continue
+                            saved = previous.get((setting, key))
+                            if not changed and not after_array:
+                                # An edit still refers to the same named column.
+                                name = previous.get(("feature_types", key), saved)
+                                if isinstance(saved, tuple):
+                                    name = saved[0]
+                                if isinstance(name, str):
+                                    follow[key] = name
+                                continue
+                            if (
+                                not isinstance(saved, tuple)
+                                or saved[1] is not value
+                                or not _equal(left.get(key, ()), value)
+                            ):
                                 continue
                             # Positional types and their orders must stay together.
                             dest = positions.get(saved[0])
-                            if key not in types or (
-                                dest is not None
-                                and types.get(dest, types.get(saved[0])) == types[key]
+                            if (
+                                not after_array
+                                or key not in types
+                                or types[key] != kind
+                                or active.get(dest) == kind
                             ):
                                 follow[key] = saved[0]
+                    if given and follow:
                         # A new positional order pins its whole permutation chain.
                         target = {
-                            positions[n]: j for j, n in follow.items() if n in positions
+                            positions[n]: j
+                            for j, n in follow.items()
+                            if n in positions and active.get(j) == kind
                         }
                         for start in given.keys() - follow.keys():
                             fixed = start
@@ -426,49 +469,56 @@ class Gower:
                                 fixed = target.pop(fixed)
                                 del follow[fixed]
                 for key, value in items:
-                    k = key
-                    if not isinstance(key, str) and (
-                        same or key not in types or key in follow
-                    ):
-                        # a position the last fit gave a name still means that column
-                        column = self._names.get(("feature_types", key), key)
-                        k = self._names.get((setting, key), column)
-                        if isinstance(k, tuple):
-                            # Across an unnamed array, only the original order keeps its name.
-                            k = (
-                                k[0]
-                                if ("", key) in self._names
-                                else follow.get(key, column)
-                            )
+                    k = follow.get(key, key)
+                    if kept and not purpose:
+                        k = previous.get((setting, key), key)
                     if isinstance(k, str):
                         if k not in positions:
                             if purpose and k != key:
                                 names[setting, k] = value
+                                waiting = True
                                 continue
                             msg = f"Column name '{k}'{purpose} not found in DataFrame."
                             raise ValueError(msg)
                         i = positions[k]
-                        names[setting, i] = (k, value) if purpose else k
                     else:
                         i = k
                     if i in keyed and not _equal(keyed[i], value):
                         # what the last fit left gives way to what was set later
                         both = source[i], key
-                        new = [not _equal(left.get(j, ()), given[j]) for j in both]
+                        new = [
+                            not _equal(left.get(j, ()), given[j])
+                            or (
+                                purpose
+                                and changed
+                                and (setting, j) in previous
+                                and j not in follow
+                            )
+                            for j in both
+                        ]
                         if all(new):
                             msg = f"{setting} gives column {cols[i]!r} two values."
                             raise ValueError(msg)
-                        if new[0]:
+                        if new[0] or (not new[1] and source[i] in follow):
                             continue
+                    if isinstance(k, str):
+                        names[setting, i] = (k, value) if purpose else k
+                    elif purpose and changed and ("feature_types", i) in names:
+                        names[setting, i] = (names["feature_types", i], value)
                     keyed[i], source[i] = value, key
                 for (s, k), order in gone.items():
-                    if k not in positions:
+                    if s != setting:
+                        continue
+                    if k not in positions or active.get(positions[k]) != kind:
                         names[s, k] = order
-                    elif s == setting and k in types and positions[k] not in keyed:
+                        waiting = True
+                    elif positions[k] not in keyed:
                         keyed[positions[k]] = order
                         names[s, positions[k]] = (k, order)
                 # an array that moves no key leaves the dict of the user in place
                 moved = cols is col_names or [*keyed] != [*(given or ())]
+                if waiting and moved:
+                    keyed = _Orders(keyed)
                 placed[setting] = keyed if (given or keyed) and moved else given
             self._names, self._placed = names, placed
             for setting, value in placed.items():
@@ -481,7 +531,10 @@ class Gower:
                 if not isinstance(pos, int):
                     continue
                 if isinstance(saved, tuple):
-                    if (getattr(self, s) or {}).get(pos) is saved[1]:
+                    if (getattr(self, s) or {}).get(pos) is saved[1] and _equal(
+                        (before.get(s) or {}).get(pos, ()),
+                        saved[1],
+                    ):
                         gone[s, pos] = saved
                 elif s and s != "feature_types" and isinstance(saved, str):
                     order = (last.get(s) or {}).get(pos)
@@ -715,6 +768,15 @@ class Gower:
         report_constant_features(self, col_names, empty)
 
         self._fitted_settings = self._settings()
+        # The public dictionaries and their lists can both change in place.
+        self._before: dict[str, dict[object, object]] = {
+            s: {
+                j: tuple(cast("Sequence[object]", order)) for j, order in values.items()
+            }
+            for s, values in self._placed.items()
+            if s != "feature_types" and values
+        }
+        self._before["feature_types"] = self._fitted_settings["feature_types"]
         self.cpp_config = build_cpp_config(self)
         self._row_cache = RowEncodeCache(self._row_cache.maxsize)
 

@@ -84,12 +84,111 @@ def test_max_dist_keeps_a_record_at_zero_from_itself(encoded: bool) -> None:
         pairs = [[gower(df.iloc[i], df.iloc[j]) for j in range(4)] for i in range(4)]
         np.testing.assert_array_equal(pairs, want)
         assert gower(df.iloc[2], df.iloc[2].rename("other")) == 0.5
+        assert gower(df.iloc[2], df.iloc[2].rename("nan")) == 0.5
     assert gower(("a", None), ("a", None)) == 0.5  # Python keeps one tuple for both
 
     cfg = Config(feature_types={0: "binary_asymmetric"}, missing_strategy="max_dist")
     # an absence shared with itself is nothing to compare
     absent = np.array([0], dtype=np.float32 if encoded else int)
     assert np.isnan(Gower(cfg).fit(np.array([[0], [1]]))(absent, absent))
+
+
+def test_max_dist_recognises_read_only_views_and_checks_the_mask() -> None:
+    data = np.array([[0, 0], [1, 1], [0, np.nan]], dtype=np.float32)
+    cfg = Config(
+        feature_types={0: "numeric", 1: "numeric"},
+        missing_strategy="max_dist",
+    )
+    gower = Gower(cfg).fit(data)
+    view = data.view()
+    view.flags.writeable = False
+    assert gower(data[2], view[2]) == 0
+    assert gower(data[2], view[2].copy()) == 0.5
+    np.testing.assert_array_equal(
+        calculate_matrix(gower, data, Y=view),
+        calculate_matrix(gower, data),
+    )
+
+    masked = np.ma.masked_invalid(data, copy=False)
+    assert gower(masked[2], masked[2]) == 0
+    other = np.ma.array(data, mask=False)
+    other[2, 0] = np.ma.masked
+    assert gower(masked[2], other[2]) == 1
+
+
+def test_max_dist_does_not_format_series_names() -> None:
+    data = np.array([[0, 0], [1, 1], [0, np.nan]])
+    cfg = Config(
+        feature_types={0: "numeric", 1: "numeric"},
+        missing_strategy="max_dist",
+    )
+    gower = Gower(cfg).fit(data)
+    left = pd.Series(data[2], name=1, copy=False)
+    right = pd.Series(data[2], name="1", copy=False)
+    assert gower(left, right) == 0.5
+    left.name = right.name = 10**5000
+    assert gower(left, right) == 0
+    left.name, right.name = np.int64(1), 1
+    assert gower(left, right) == 0
+
+
+def test_max_dist_recognises_a_record_in_a_slice() -> None:
+    data = np.array([[0, np.nan], [1, 1], [0, np.nan], [0, 0]])
+    cfg = Config(
+        feature_types={0: "numeric", 1: "numeric"},
+        missing_strategy="max_dist",
+    )
+    gower = Gower(cfg).fit(data)
+    want = calculate_matrix(gower, data)
+    for table in (data, np.ma.masked_invalid(data), data.tolist(), pd.DataFrame(data)):
+        rows = table[2::-2]
+        out = np.empty((4, 2))
+        assert calculate_matrix(gower, table, Y=rows, out=out) is out
+        np.testing.assert_array_equal(out, want[:, 2::-2])
+        row: Any = table.iloc[2] if isinstance(table, pd.DataFrame) else table[2]
+        similarity = calculate_matrix(gower, table, Y=row, matrix_type="similarity")
+        np.testing.assert_array_equal(similarity, 1 - want[:, [2]])
+        if isinstance(table, pd.DataFrame):
+            row = table.iloc[2:3]
+            assert gower(row, row[:]) == 0
+    assert calculate_matrix(gower, data, Y=data[2:].copy())[2, 0] == 0.5
+
+    cfg = Config(feature_types={0: "binary_asymmetric"}, missing_strategy="max_dist")
+    binary = np.array([[0], [1]])
+    gower = Gower(cfg).fit(binary)
+    assert np.isnan(calculate_matrix(gower, binary, Y=binary[:1])[0, 0])
+
+
+def test_shared_codes_can_have_different_categories() -> None:
+    codes = np.array([0, 1, -1], dtype=np.int8)
+
+    def frame(order: str) -> pd.DataFrame:
+        col = pd.Categorical.from_codes(codes, categories=pd.Index(list(order)))
+        return pd.DataFrame({"letter": col}, copy=False)
+
+    cfg = Config(feature_types={0: "categorical_nominal"}, missing_strategy="max_dist")
+    X, Y = frame("ab"), frame("ba")
+    gower = Gower(cfg).fit(X)
+    assert calculate_matrix(gower, X, Y=Y)[0, 0] == 1
+
+
+def test_max_dist_matches_only_unambiguous_rows_in_lists() -> None:
+    data = np.array([[0, np.nan], [1, 1], [0, 0]])
+    cfg = Config(
+        feature_types={0: "numeric", 1: "numeric"},
+        missing_strategy="max_dist",
+    )
+    gower = Gower(cfg).fit(data)
+    rows: Any = list(data)
+    assert calculate_matrix(gower, rows, Y=data[0])[0, 0] == 0
+    repeated = rows[:1] * 2
+    for X, Y in ((rows[:1], repeated), (repeated, rows[:1])):
+        assert np.all(calculate_matrix(gower, X, Y=Y) == 0.5)
+    values = np.array([np.nan, 0, 1])
+    rows = [values[:2], values[::2]]
+    assert calculate_matrix(gower, rows, Y=values[:2])[0, 0] == 0
+    rows = [pd.Series(row, dtype="Int64") for row in data]
+    assert calculate_matrix(gower, rows, Y=rows[0])[0, 0] == 0
 
 
 @pytest.mark.parametrize("given_as", ["object", "boolean", "array"])
