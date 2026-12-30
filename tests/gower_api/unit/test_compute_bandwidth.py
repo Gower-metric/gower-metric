@@ -304,6 +304,93 @@ def test_a_gap_that_float32_rounds_up_is_inside_the_silverman_window(
     assert Gower(cfg).fit(X)(X[1], X[2]) == 0
 
 
+@pytest.mark.filterwarnings("error::RuntimeWarning")
+def test_silverman_window_fits_even_when_twice_the_deviation_does_not() -> None:
+    X = np.array([[0.0], [0.0], [1.55e308], [1.75e308]])
+    cfg = Config(
+        feature_types={0: "numeric"},
+        discretization=silverman.NAME,
+        silverman_constant=2,
+        data_type=np.float64,
+    )
+    gower = Gower(cfg).fit(X)
+    assert gower(X[0], X[2]) == pytest.approx(1.55 / 1.75)
+    assert gower(X[2], X[3]) == 0
+
+
+@pytest.mark.filterwarnings("error::RuntimeWarning")
+def test_silverman_window_with_a_large_constant() -> None:
+    step = np.finfo(float).smallest_subnormal
+    expected = 1e308 * step / (2 * 1.34 * 2**0.2)  # IQR is half a step
+    h = silverman.bandwidth(np.array([0.0, step]), 1e308)
+    assert h == pytest.approx(expected, rel=2e-15, abs=0)
+    assert silverman.bandwidth(np.array([1.0, 2.0, 4.0, 9.0]), 1e308) == np.inf
+
+
+@pytest.mark.parametrize("dtype", NUMPY_NUMERIC_TYPES)
+def test_silverman_window_between_opposite_extremes(dtype: Any) -> None:
+    top = float(np.finfo(dtype).max)
+    h = silverman.bandwidth(np.array([-top, top], dtype))
+    assert h == pytest.approx(top / 1.34 * 1.06 / 2**0.2)
+
+
+@pytest.mark.parametrize("steps", [1, 25])
+@pytest.mark.parametrize("offset", [1e6, 1e20])
+def test_silverman_window_preserves_a_quarter_step_at_a_large_offset(
+    steps: int,
+    offset: float,
+) -> None:
+    step = np.spacing(offset)
+    x = offset + step * np.array([-256, 0, 0, 0, 0, 0, steps, 256])
+    expected = 10 * step * steps / (4 * 1.34 * 8**0.2)
+    assert silverman.bandwidth(x, 10, np.float64) == pytest.approx(
+        expected,
+        rel=2e-12,
+        abs=0,
+    )
+
+
+def test_silverman_preserves_a_large_iqr_after_translation() -> None:
+    # IQR is 1,668,057,170,223. The window exceeds the middle gap by 0.397.
+    x = np.array([0.0, 2.0, 1_000_000_000_002.0, 3_672_228_680_892.0])
+    for offset in (0, 2**52):
+        assert silverman.bandwidth(x + offset, dtype=np.float64) > x[2] - x[1]
+
+
+def test_silverman_keeps_a_tie_when_the_constant_magnifies_rounding() -> None:
+    gap = 4_000_000_000_005 * 2.0**-12
+    x = np.repeat([-20 * gap, 0.0, gap, 20 * gap], [7, 17, 1, 7])
+    # IQR = gap / 4 and n ** (1/5) = 2.
+    for offset in (0, 2**40):
+        assert silverman.bandwidth(x + offset, 85.76, np.float64) >= 8 * gap
+
+
+@pytest.mark.parametrize("dtype", NARROW_TYPES)
+def test_silverman_avoids_rounding_to_a_subnormal_in_the_input_type(dtype: Any) -> None:
+    step = float(np.finfo(dtype).smallest_subnormal)
+    x = np.array([0, 0, 1, 1], dtype)
+    expected = step / np.sqrt(3) / 4**0.2
+    assert silverman.bandwidth(x * step) == pytest.approx(
+        1.06 * expected,
+        rel=2e-12,
+        abs=0,
+    )
+    assert silverman.bandwidth(x, 2 * step) == pytest.approx(
+        2 * expected,
+        rel=2e-12,
+        abs=0,
+    )
+
+
+def test_gaps_on_either_side_of_a_subnormal_silverman_window() -> None:
+    step = np.finfo(float).smallest_subnormal
+    x = np.array([-256, 0, 1, 1, 1, 256]) * step + np.finfo(float).tiny
+    # IQR is 3/4 of a step, so the window is about 0.86 of a step.
+    assert silverman.bandwidth(x, 2.2, np.float64) == 0
+    x = np.repeat([-3000.0, 0.0, 268.0, 3000.0], [250, 262, 262, 250])
+    assert silverman.bandwidth(x * step, dtype=np.float64) == 53 * step
+
+
 @pytest.mark.parametrize(
     ("iqr", "h"),
     [(268e12, 53e12), (71361537181181.0, 14112542800755.0), (2814e12, 556.5e12)],
@@ -341,3 +428,84 @@ def test_equal_gaps_of_large_computed_values_are_inside_the_knn_window(
     X = pd.DataFrame((2000000 + 100 * steps) * 1.0837, dtype=given)
     zeros = _zeros(X, np.float32)
     np.testing.assert_array_equal(zeros, np.abs(steps - steps.T) <= 1)
+
+
+@pytest.mark.parametrize("kind", ["numeric", "ratio_scale_interval"])
+@pytest.mark.parametrize("given", [np.float32, np.float64])
+def test_translating_exact_gaps_keeps_them_outside_the_knn_window(
+    kind: str,
+    given: Any,
+) -> None:
+    config = Config(feature_types={0: kind}, discretization="knn", data_type=np.float64)
+    for shift in (0, 1_000_000, 2**20 - 3):
+        X = np.array([[0], [1.0625], [2.5]], dtype=given) + shift
+        # The median is 1.25, so only the first gap is inside the window.
+        gower = Gower(config).fit(X)
+        assert gower(X[0], X[1]) == 0
+        assert calculate_matrix(gower, X)[1, 2] == gower(X[1], X[2]) == 0.575
+        Y = np.array([[0], [0.0625], [1.0625], [1.1875]], dtype=given) + shift
+        assert gower.fit(Y)(Y[0], Y[-1]) == 1
+
+
+def test_distant_duplicates_do_not_widen_the_knn_window() -> None:
+    X = np.array([1e6, 1e6 + 1.0625, 1e6 + 2.5, 2e6, 2e6])[:, None]
+    assert not _zeros(X, np.float64)[1, 2]
+
+
+def test_knn_keeps_equal_gaps_rounded_in_opposite_directions() -> None:
+    # Ties to even turn gaps of 17 steps into 16 and 18.
+    for steps in ([-0.5, 16.5, 33.5, 50.5], [-0.5, 16.5, 33.5, 44, 61]):
+        X = 10000 + np.array(steps) / 1024
+        rounded = X.astype(np.float32).astype(np.float64)
+        assert _zeros(rounded[:, None], np.float64).diagonal(1).all()
+
+
+def test_knn_keeps_a_rounded_gap_in_later_rows() -> None:
+    fitted = np.array([-4.3, -1, -0.7, 0.2, 0.5, 0.8], np.float32)
+    X = np.array([[-4.3], [-4.0]], np.float32)
+    assert _zeros(X, np.float32, fitted=fitted[:, None])[0, 1]
+    fitted = (np.array([-42, -25, -10, -2, 4, 8, 9]) / 3).astype(np.float32)
+    X = (np.array([[-41], [-34]]) / 3).astype(np.float32)
+    assert _zeros(X, np.float32, fitted=fitted[:, None])[0, 1]
+
+
+def test_knn_does_not_turn_the_whole_range_into_a_tie() -> None:
+    X = 2.0**48 + np.array([[0], [1], [16], [17]]) / 16
+    cfg = Config(
+        feature_types={0: "numeric"},
+        discretization=knn.NAME,
+        data_type=np.float64,
+    )
+    with pytest.warns(UserWarning, match="stores its values in steps"):
+        assert Gower(cfg).fit(X)(X[0], X[-1]) == 1
+
+
+def test_knn_keeps_a_gap_equal_to_the_average_of_two_gaps() -> None:
+    # The median of 0.12 and 0.22 is 0.17 before rounding to float32.
+    X = np.array([100.15, 100.16, 100.27, 100.38], np.float32)[:, None]
+    Y = np.array([[100.20], [100.37]], np.float32)
+    cfg = Config(feature_types={0: "numeric"}, discretization=knn.NAME)
+    assert Gower(cfg).fit(X)(Y[0], Y[1]) == 0
+
+
+def test_knn_keeps_the_smallest_positive_gap() -> None:
+    unit = np.finfo(float).smallest_subnormal
+    X = np.array([[0.0], [0.0], [1.0], [1.0], [256.0]]) * unit
+    config = Config(
+        feature_types={0: "numeric"},
+        discretization="knn",
+        data_type=np.float64,
+    )
+    gower = Gower(config).fit(X)
+    assert knn.bandwidth(X[:, 0]) == unit
+    assert calculate_matrix(gower, X)[0, 2] == gower(X[0], X[2]) == 0
+    # A gap of two units is above the median of one and two units.
+    uneven = np.array([[0.0], [1.0], [3.0]]) * unit
+    with pytest.warns(UserWarning, match="stores its values in steps"):
+        assert not _zeros(uneven, np.float64)[1, 2]
+
+
+def test_knn_can_average_huge_gaps() -> None:
+    with np.errstate(all="raise"):
+        assert knn.bandwidth(np.array([0.0, 0.0, 1.7e308, 1.7e308])) == 1.7e308
+        assert knn.bandwidth(np.array([-1e308, 0.0, 1e308, 1e308]), k=2) == 1.5e308
