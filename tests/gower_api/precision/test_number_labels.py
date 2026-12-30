@@ -158,6 +158,67 @@ def test_a_whole_number_in_a_float32_column_is_not_guessed(kind: str) -> None:
 
 @pytest.mark.parametrize("kind", KINDS)
 @pytest.mark.parametrize(
+    ("dtype", "label"),
+    [(np.float32, 0.1), (np.float16, float(np.float32(0.1)))],
+)
+def test_a_fraction_keeps_its_precision_in_arrays_and_rows(
+    kind: str,
+    dtype: Any,
+    label: float,
+) -> None:
+    df = pd.DataFrame({"c": [label, 2 * label, label], "x": [0, 1, 2]})
+    model = _fit(df, kind, data_type=np.float64)
+    narrow = np.asarray(model.transform(df), dtype=dtype)
+    raw = df.astype(object).iloc[1]
+    frame = pd.DataFrame(narrow, columns=df.columns)
+    expected = calculate_matrix(model, df)
+    assert expected[0, 1] == 0.75
+    rows: Any
+    mixed = [[c, np.float32(x)] for c, x in narrow]
+    views = [row.data for row in narrow]
+    for rows in (narrow, list(narrow), views, mixed, frame, frame.astype({"x": float})):
+        np.testing.assert_array_equal(calculate_matrix(model, rows, Y=df), expected)
+        np.testing.assert_array_equal(model.transform(rows), model.transform(df))
+    assert model([dtype(label), 0.0], df.iloc[1]) == 0.75
+    assert model(views[0], df.iloc[1]) == 0.75
+    first: Any
+    for first in (narrow[0], frame.iloc[0], frame.iloc[[0]]):
+        assert model(first, raw) == expected[0, 1]
+        assert model(raw, first) == expected[1, 0]
+        with pytest.raises(ValueError, match=REFUSED):
+            model(narrow[0].astype(float), raw)
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_narrow_fraction_beside_a_text_code(kind: str) -> None:
+    df = pd.DataFrame({"c": [0.1, 0.2, 0.1], "town": list("aba"), "x": [0, 1, 2]})
+    model = _fit(df, kind, data_type=np.float64)
+    codes = pd.DataFrame(model.transform(df))
+    expected = calculate_matrix(model, df)
+    for table in (codes.astype("float32"), codes.astype({"c": "float32"})):
+        saved = table.copy()
+        np.testing.assert_array_equal(calculate_matrix(model, df, Y=table), expected)
+        pd.testing.assert_frame_equal(table, saved)
+    narrow = codes.to_numpy(dtype=np.float32)
+    narrow.flags.writeable = False
+    assert model(narrow[0], df.iloc[1]) == expected[0, 1]
+    np.testing.assert_array_equal(calculate_matrix(model, narrow), expected)
+    missing = df.copy()
+    missing.iloc[1, 0] = np.nan
+    with_gap = np.asarray(model.transform(missing), dtype=np.float32)
+    sparse = pd.DataFrame(with_gap).astype({0: pd.SparseDtype("float32")})
+    np.testing.assert_array_equal(
+        calculate_matrix(model, sparse),
+        calculate_matrix(model, missing),
+    )
+    np.testing.assert_array_equal(
+        calculate_matrix(model, with_gap),
+        calculate_matrix(model, missing),
+    )
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize(
     ("label", "held"),
     [(5000000.4, 5000000.5), (3000000.3, 3000000.25), (1234567.1, 1234567.125)],
 )
@@ -331,6 +392,95 @@ def test_codes_may_stand_beside_columns_of_integers(labels: Any, kind: Any) -> N
     np.testing.assert_array_equal(calculate_matrix(gower, codes, Y=df), expected)
 
 
+@pytest.mark.parametrize("town", [["a", "b"], ["1", "2"]])
+def test_an_integer_id_keeps_all_digits_beside_a_town_code(town: list[str]) -> None:
+    df = pd.DataFrame({"id": [2**53, 3], "town": town, "x": [0, 1]})
+    model = _fit(df, "categorical_nominal", data_type=np.float64)
+    row = pd.DataFrame({"id": [2**53 + 1], "town": [0], "x": [0]})
+    mixed = row.astype({"x": float})
+    for data in (row, mixed, mixed.astype({"id": "Int64"}), row.astype("uint64")):
+        with pytest.raises(ValueError, match="column 0"):
+            calculate_matrix(model, df, Y=data)
+    with pytest.raises(ValueError, match="column 0"):
+        calculate_matrix(model, df, Y=row.to_numpy())
+    with pytest.raises(ValueError, match="column 0"):
+        model(row.iloc[0], df.iloc[0])
+    with pytest.raises(ValueError, match="column 0"):
+        model([2**53 + 1, 0, 0.0], df.iloc[0])
+
+
+def test_fitting_a_list_of_float_rows_keeps_their_label_type() -> None:
+    data = np.array([[2**60, 0], [3, 1]], dtype=np.float32)
+    config = Config(feature_types={0: "categorical_nominal", 1: "numeric"})
+    probe = np.array([[2**60 + 1, 0]], dtype=object)
+    model = Gower(config)
+    expected = model.fit(data).transform(probe)
+    np.testing.assert_array_equal(expected, [[float(2**60), 0]])
+    view: Any = data.data
+    np.testing.assert_array_equal(calculate_matrix(model, view), [[0, 1], [1, 0]])
+    rows: Any
+    for rows in (list(data), list(np.ma.asarray(data)), [pd.Series(r) for r in data]):
+        np.testing.assert_array_equal(model.fit(rows).transform(probe), expected)
+
+
+@pytest.mark.parametrize("mode", ["podani", "kaufman"])
+@pytest.mark.parametrize("unknown", [1.000000001, 1e-50])
+def test_rounding_cannot_make_an_unknown_ordinal_code_valid(
+    mode: str,
+    unknown: float,
+) -> None:
+    levels = ["low", "high"]
+    df = pd.DataFrame({"c": levels, "x": [0, 1]})
+    model = _fit(
+        df,
+        "categorical_ordinal",
+        categorical_ordinal_values_order={"c": levels},
+        categorical_ordinal_calculation_type=mode,
+        data_type=np.float32,
+    )
+    rows = np.array([[unknown, 1.0], [0.0, 0.0]])
+    with pytest.raises(ValueError, match=REFUSED):
+        calculate_matrix(model, df, Y=rows)
+    with pytest.raises(ValueError, match=REFUSED):
+        model(rows[0], rows[1])
+
+
+@pytest.mark.parametrize("policy", ["missing", "warning"])
+def test_one_bad_ordinal_code_leaves_valid_codes_alone(policy: Any) -> None:
+    config = Config(
+        feature_types={0: "categorical_ordinal", 1: "numeric"},
+        categorical_ordinal_values_order={0: ["low", "high"]},
+        handle_unseen_categorical_ordinal=policy,
+        data_type=np.float32,
+    )
+    model = Gower(config).fit(np.array([["low", 0], ["high", 1], ["low", 2]], object))
+    rows = np.array([[1e-50, 0.0], [1.0, 1.0], [0.0, 2.0]])
+    rows.flags.writeable = False
+    if policy == "warning":
+        with pytest.warns(UserWarning, match="ordinal"):
+            result = calculate_matrix(model, rows)
+    else:
+        result = calculate_matrix(model, rows)
+    np.testing.assert_array_equal(result[1], [0.5, 0.0, 0.75])
+
+
+@pytest.mark.parametrize("dtype", [np.float16, np.float32])
+def test_fit_does_not_cast_ordinal_text_to_the_input_dtype(dtype: Any) -> None:
+    config = Config(
+        feature_types={0: "categorical_ordinal", 1: "numeric"},
+        categorical_ordinal_values_order={0: ["1", "2"]},
+    )
+    with pytest.raises(ValueError, match="unknown categories"):
+        Gower(config).fit(np.array([[1, 0], [2, 1]], dtype=dtype))
+
+
+def test_a_sparse_fill_value_keeps_its_own_precision() -> None:
+    df = pd.DataFrame({"id": [20240103, 3, 20240103], "x": [0.0, 1.0, 2.0]})
+    model = _fit(df, "categorical_nominal", data_type=np.float64)
+    sparse = df.astype({"id": pd.SparseDtype("float32", fill_value=20240103)})
+    np.testing.assert_array_equal(model.transform(sparse), model.transform(df))
+
+
 def test_an_unknown_number_is_no_code_in_a_raw_table() -> None:
     """The code of 20240103 is 20240104, so the table and its town 1 are raw."""
     df = pd.DataFrame({"day": [20240103, 20240112], "town": ["a", "b"], "x": [0, 1]})
@@ -394,7 +544,10 @@ def test_a_gap_does_not_make_an_integer_a_code() -> None:
         with pytest.raises(ValueError, match=REFUSED):
             calculate_matrix(gower, df, Y=row)
         codes = np.asarray(gower.transform(df))
-        assert gower(codes[0], row) == calculate_matrix(gower, codes, Y=row)[0, 0] == 1
+        with pytest.raises(ValueError, match=REFUSED):
+            gower(codes[0], row)
+        with pytest.raises(ValueError, match=REFUSED):
+            calculate_matrix(gower, codes, Y=row)
 
 
 @pytest.mark.parametrize(
@@ -455,7 +608,7 @@ def test_integers_are_not_the_codes_of_labels_that_spell_them(kind: str) -> None
 def test_an_integer_label_beside_a_text_is_found_in_a_table_of_integers(
     label: int,
 ) -> None:
-    """The label has the code 0, the code 1 is that of "no"."""
+    """Keep the numeric label separate from the code assigned to "no"."""
     df = pd.DataFrame({"c": [label, "no", label], "x": [0.0, 1, 4]})
     gower = _fit(df, "binary_asymmetric")
     expected = calculate_matrix(gower, df)[::2, ::2]
@@ -476,11 +629,84 @@ def test_an_integer_label_beside_a_text_is_found_in_a_table_of_integers(
 
 @pytest.mark.parametrize("data_type", [np.float32, np.float64])
 def test_a_number_that_may_be_a_label_is_one_beside_a_raw_row(data_type: Any) -> None:
-    """The label 1 has the code 0, so a row of numbers does not tell what it holds."""
+    """The label 1 means absence even when the row holds only floats."""
     df = pd.DataFrame({"c": [1, "no", 1], "x": [0.0, 1, 4]})
     gower = _fit(df, "binary_asymmetric", data_type=data_type)
     row = np.array([1, 1.0])
     assert gower(row, df.iloc[0]) == gower(df.iloc[0], row) == 0.25
+    codes = np.asarray(gower.transform(df))
+    np.testing.assert_array_equal(codes[:, 0], [1, 0, 1])
+    expected = [0.0, 0.625, 1.0]
+    result = calculate_matrix(gower, df, Y=codes[:1])
+    np.testing.assert_array_equal(result[:, 0], expected)
+    for i, code in enumerate(codes):
+        assert gower(df.iloc[i], code) == gower(code, df.iloc[i]) == 0
+
+
+@pytest.mark.parametrize("dtype", ["Int64", "category"])
+def test_an_integer_cannot_take_a_text_code_in_a_mixed_column(dtype: str) -> None:
+    df = pd.DataFrame({"c": ["no", 1, "no"], "x": [0.0, 1, 2]})
+    model = _fit(df, "binary_asymmetric")
+    raw = pd.DataFrame({"c": [0], "x": [0.0]}).astype({"c": dtype})
+    with pytest.raises(ValueError, match=REFUSED):
+        calculate_matrix(model, df, Y=raw)
+    with pytest.raises(ValueError, match=REFUSED):
+        model([np.bool_(False), 0.0], df.iloc[1])
+
+
+def test_a_town_code_does_not_turn_an_integer_id_into_a_float_code() -> None:
+    df = pd.DataFrame({"c": [20240103, 20240112], "town": ["a", "b"], "x": [0, 1]})
+    model = _fit(df, "categorical_nominal", data_type=np.float32)
+    codes = np.asarray(model.transform(df))
+    for dtype in ("int64", "Int64", "category"):
+        raw = pd.DataFrame(codes.astype(int), columns=df.columns).astype({"c": dtype})
+        with pytest.raises(ValueError, match="column 0"):
+            calculate_matrix(model, codes, Y=raw)
+    with pytest.raises(ValueError, match="column 0"):
+        model(codes[0], [20240104, 0, 0.0])
+
+
+@pytest.mark.parametrize("dtype", ["bool", "boolean", "category"])
+@pytest.mark.parametrize("labels", [["a", "b"], ["0", "1"]])
+def test_a_boolean_is_not_a_text_code(dtype: str, labels: list[str]) -> None:
+    df = pd.DataFrame({"c": labels, "x": [0.0, 1]})
+    model = _fit(df, "binary_symmetric")
+    raw = df.assign(c=pd.Series([True, False], dtype=dtype))
+    with pytest.raises(ValueError, match=REFUSED):
+        calculate_matrix(model, df, Y=raw)
+
+
+def test_codes_beside_a_boolean_or_nullable_column() -> None:
+    df = pd.DataFrame(
+        {"c": [1, "no", 1], "x": [0.0, 1, 4], "town": [True, False, True]},
+    )
+    model: Any = _fit(df, "binary_asymmetric")
+    encoded = pd.DataFrame(model.transform(df)).assign(town=df.town)
+    expected = calculate_matrix(model, df)
+    np.testing.assert_array_equal(calculate_matrix(model, df, Y=encoded), expected)
+    assert model(encoded.iloc[[1]], df.iloc[1]) == 0
+
+    df = df.assign(c=[20240103, 20240112, 20240103]).drop(columns="town")
+    model = _fit(df, "categorical_nominal")
+    encoded = pd.DataFrame(model.transform(df)).astype({"x": "Int64"})
+    assert model(encoded.iloc[[0]], df.iloc[[0]]) == 0
+
+
+def test_widened_codes_of_mixed_labels_in_two_series() -> None:
+    df = pd.DataFrame({"c": ["no", 1, "no"], "x": [0.0, 1, 4]})
+    model = _fit(df, "binary_asymmetric")
+    encoded = pd.DataFrame(model.transform(df)).astype("Float64")
+    assert model(encoded.iloc[0], encoded.iloc[1]) == 0.625
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+def test_a_narrow_fraction_in_a_binary_column_with_text(dtype: Any) -> None:
+    df = pd.DataFrame({"c": ["yes", 0.1, "yes"], "x": [0.0, 1, 2]})
+    model = _fit(df, "binary_asymmetric", data_type=dtype)
+    value = np.array([[0.1, 1.0]], dtype=np.float32)
+    assert model(value[0], df.iloc[1]) == 0
+    assert calculate_matrix(model, df, Y=value)[1, 0] == 0
+    assert np.asarray(model.transform(value))[0, 0] == dtype(0.1)
 
 
 def test_two_rows_of_a_raw_table_are_not_taken_for_codes() -> None:

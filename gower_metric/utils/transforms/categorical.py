@@ -8,7 +8,7 @@ import pandas as pd
 
 from gower_metric._typing import AnyArray, FittedEncoder, FloatArray, FloatDType
 from gower_metric.utils.to_array import as_labels
-from gower_metric.utils.transforms.encoding import encode_categories
+from gower_metric.utils.transforms.encoding import encode_categories, label_list
 
 
 def _transform_column(
@@ -36,7 +36,7 @@ def _transform_column(
         nan_output = np.isnan(transformed_col)
         unseen_mask = non_null_mask & nan_output
         if unseen_mask.any():
-            unseen_vals = [*dict.fromkeys(col_arr[unseen_mask])]
+            unseen_vals = label_list(col_arr[unseen_mask])
             warnings.warn(
                 f"Unseen values {unseen_vals} in {kind} column {col_idx} "
                 f"not found in fitted categories. Treating as missing (np.nan).",

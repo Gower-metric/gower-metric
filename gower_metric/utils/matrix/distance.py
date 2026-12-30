@@ -40,6 +40,8 @@ from gower_metric.utils.to_array import (
     row_buffers,
     row_name,
 )
+from gower_metric.utils.transforms.categorical import transform_categorical_ordinal
+from gower_metric.utils.transforms.encoding import restore_fractions
 
 if TYPE_CHECKING:
     from gower_metric import Gower
@@ -74,6 +76,10 @@ def categories_survive(model: "Gower", arr: AnyArray, *, file: bool = False) -> 
         return True
     part = arr[..., cols]
     with np.errstate(over="ignore", under="ignore"):
+        if part.dtype.kind in "iu" and part.itemsize == np.dtype(np.int64).itemsize:
+            # NumPy would round both sides to float64 before comparing.
+            cast = part.astype(model.data_type)
+            return bool((part.astype(object) == cast.astype(object)).all())
         kept = part == part.astype(model.data_type)
         kept |= np.isnan(part) & (part.dtype.kind == "f")  # a missing value survives
         if kept.all() or not file:
@@ -82,6 +88,18 @@ def categories_survive(model: "Gower", arr: AnyArray, *, file: bool = False) -> 
         return bool(
             (lost == lost.astype(model.data_type).astype(str).astype(float)).all(),
         )
+
+
+def _may_round_integers(arr: AnyArray, X: DataFrameOrArray | Record) -> bool:
+    """Tell whether a common dtype could have rounded an integer in X."""
+    return (
+        arr.dtype == np.float64
+        and (not isinstance(X, np.ndarray) or isinstance(X, MaskedArray))
+        and (
+            np.fmax.reduce(arr, axis=None, initial=0) >= 2**53
+            or np.fmin.reduce(arr, axis=None, initial=0) <= -(2**53)
+        )
+    )
 
 
 def as_encoded(
@@ -106,13 +124,37 @@ def as_encoded(
 
     """
     nullable = arr.dtype == object
-    if isinstance(X, pd.DataFrame) and (nullable or model.recoded):
+    identifiers = model.recoded + model.integer_labels
+    if isinstance(X, pd.DataFrame) and (nullable or identifiers):
         types = [getattr(getattr(t, "categories", t), "dtype", t) for t in X.dtypes]
-        kinds = "iufb" if model.only_numbers else "iuf"
-        if nullable and all(t.kind in kinds for t in types):  # columns of numbers
+        if nullable and all(
+            t.kind in "iuf"
+            or (
+                t.kind == "b"
+                and j not in model.text_columns
+                and j not in model.text_labels
+            )
+            for j, t in enumerate(types)
+        ):
             arr = X.to_numpy(dtype=float, na_value=np.nan)
     if arr.dtype.kind not in _NUMERIC_DTYPE_KINDS:
         return None
+    if identifiers and arr.shape[-1:] == (model.n_feats,):
+        # Inspect the original column before a gap or another column widens it.
+        if isinstance(X, pd.DataFrame):
+            raw = any(types[j].kind in "iub" for j in identifiers)
+        elif isinstance(X, pd.Series):
+            raw = getattr(X.dtype, "categories", X).dtype.kind in "iu"
+        elif isinstance(X, (np.ndarray, memoryview)):
+            raw = np.asarray(X).dtype.kind != "f"
+        else:
+            original = as_array(X, object).reshape(arr.shape)
+            raw = any(
+                isinstance(v, (int, np.integer, np.bool_))
+                for v in original[..., identifiers].flat
+            )
+        if raw:
+            return None
     if (
         model.text_columns
         and arr.dtype.kind in "iuf"
@@ -128,7 +170,7 @@ def as_encoded(
             return None
         return arr if categories_survive(model, arr, file=True) else None
 
-    if beside is not None:
+    if beside is not None and not isinstance(X, pd.DataFrame):
         own = np.dtype(model.data_type)
         if arr.dtype == own != np.dtype(np.float64):
             return arr
@@ -146,36 +188,19 @@ def as_encoded(
             )
         ):
             return None
-    if model.recoded:  # codes are floats, a raw label may be an integer
-        if isinstance(X, pd.DataFrame):
-            raw = nullable or any(t.kind != "f" for t in types)
-            if alike or model.only_numbers or not nullable:
-                raw &= any(types[j].type is not model.data_type for j in model.recoded)
-        elif isinstance(X, np.ndarray):
-            raw = X.dtype.kind != "f"
-        elif isinstance(X, pd.Series):  # pandas turns integers of a row into floats
-            kind = getattr(X.dtype, "categories", X).dtype.kind
-            if alike:
-                raw = kind != "f" and (
-                    arr.dtype.kind != "f"
-                    or arr.shape != (model.n_feats,)
-                    or not any(not np.isnan(arr[j]) for j in model.text_labels)
-                )
-            else:
-                raw = kind in "iu" or (
-                    arr.dtype != np.dtype(model.data_type)
-                    and (beside is None or model.only_numbers)
-                )
-        else:
-            data_type = np.dtype(model.data_type)
-            raw = any(
-                isinstance(row, pd.Series) and row.to_numpy().dtype != data_type
-                for row in X
-            ) or any(
-                issubclass(t, (int, np.integer))
-                for t in {*map(type, as_array(X, object).flat)}
-            )
-        if raw:
+    if (
+        not alike
+        and (beside is None or model.only_numbers)
+        and any(j not in model.integer_labels for j in model.recoded)
+    ):
+        # pandas can turn a row of raw IDs into floats.
+        if isinstance(X, pd.Series) and arr.dtype != np.dtype(model.data_type):
+            return None
+        if isinstance(X, (list, tuple)) and any(
+            isinstance(row, pd.Series)
+            and row.to_numpy().dtype != np.dtype(model.data_type)
+            for row in X
+        ):
             return None
     return arr if categories_survive(model, arr) else None
 
@@ -212,25 +237,64 @@ def transform_for_kernel(
 def as_native(
     arr: AnyArray,
     X: DataFrameOrArray | Record,
-    dtype: FloatDType,
+    model: "Gower",
 ) -> FloatArray:
-    """Round integers directly when a mixed table has promoted them to float64."""
-    if (
-        arr.dtype == np.float64
-        and issubclass(dtype, np.float32)
-        and (not isinstance(X, np.ndarray) or isinstance(X, MaskedArray))
-        and (
-            np.fmax.reduce(arr, axis=None, initial=0) >= 2**53
-            or np.fmin.reduce(arr, axis=None, initial=0) <= -(2**53)
-        )
-    ):
+    """Round integers directly and never round an unknown code to a valid rank."""
+    dtype = model.data_type
+    before = arr
+    if issubclass(dtype, np.float32) and _may_round_integers(arr, X):
         values = (
             column_values(X, keep_integers=True)
             if isinstance(X, pd.Series)
             else as_array(X, object)
         )
         arr = as_floats(values, dtype).reshape(arr.shape)
-    return np.ascontiguousarray(arr, dtype=dtype)
+    result = np.ascontiguousarray(arr, dtype=dtype)
+    if before.shape[-1:] != (model.n_feats,):
+        return result
+    if isinstance(X, (pd.DataFrame, list, tuple)) or before.itemsize < result.itemsize:
+        source = None
+        for j in chain(
+            model.nominal_metadata,
+            model.binary_symmetric_metadata,
+            model.binary_asymmetric_metadata,
+        ):
+            if j in model.excluded_features:
+                continue
+            if isinstance(X, pd.DataFrame):
+                col = column_values(X.iloc[:, j], keep_integers=False)
+            elif isinstance(X, (list, tuple)):
+                if source is None:
+                    source = as_array(X, object).reshape(-1, model.n_feats)
+                col = source[:, j]
+            else:
+                col = before[..., j].reshape(-1)
+            if col.dtype != object and (
+                col.dtype.kind != "f" or col.itemsize >= result.itemsize
+            ):
+                continue
+            known = restore_fractions(model, j, col)
+            if known is not None:
+                if np.may_share_memory(result, before):
+                    result = result.copy()
+                dest = result.reshape(-1, model.n_feats)[:, j]
+                np.copyto(dest, known, where=~np.isnan(known))
+    if before.dtype.kind == "f" and before.itemsize > result.itemsize:
+        for j in model.categorical_ordinal_indices:
+            if j in model.excluded_features:
+                continue
+            col = before[..., j].reshape(-1)
+            codes = result[..., j].reshape(-1)
+            lost = (col != codes) & ~np.isnan(col)
+            if lost.any():
+                codes[lost] = transform_categorical_ordinal(
+                    col[lost],
+                    j,
+                    model.ordinal_metadata[j],
+                    model.handle_unseen_categorical_ordinal,
+                    dtype,
+                )
+    return result
 
 
 def _as_native_matrix(
@@ -259,7 +323,7 @@ def _as_native_matrix(
         )
 
     with np.errstate(over="ignore", under="ignore"):
-        return as_native(arr, X if record is None else record, model.data_type)
+        return as_native(arr, X if record is None else record, model)
 
 
 def _array_base(array: AnyArray) -> AnyArray:

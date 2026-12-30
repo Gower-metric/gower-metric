@@ -222,7 +222,8 @@ void compute_gower_matrix_xy(const CppConfig<T>& cfg, const T* x_data,
                              const std::size_t n_y, TOut* out,
                              bool similarity) {
   const auto nf = static_cast<std::size_t>(cfg.n_features);
-  if (n_x == 0 || n_y == 0) return;
+  if (n_x == 0) return gower_detail::raise_if_missing(cfg, y_data, n_y * nf);
+  if (n_y == 0) return gower_detail::raise_if_missing(cfg, x_data, n_x * nf);
 
   const bool parallel = static_cast<double>(n_x) * static_cast<double>(n_y) *
                                 static_cast<double>(nf) >=

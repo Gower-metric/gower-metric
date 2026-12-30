@@ -15,7 +15,7 @@ from gower_metric._typing import (
     ValueOrder,
 )
 from gower_metric.utils.to_array import as_labels
-from gower_metric.utils.transforms.encoding import _code_mapping, own_codes
+from gower_metric.utils.transforms.encoding import _code_mapping, _number, own_codes
 
 
 def _fit_encoder(
@@ -47,7 +47,16 @@ def _fit_encoder(
         options["handle_unknown"] = "use_encoded_value"
         options["unknown_value"] = np.nan
     encoder = OrdinalEncoder(**options)  # type: ignore[no-untyped-call]
-    encoder.fit(column.reshape(-1, 1))
+    try:
+        encoder.fit(column.reshape(-1, 1))
+    except OverflowError:
+        if categories is not None:
+            raise
+        # Some scikit-learn versions convert integers to float when checking for NaN.
+        for value in column:
+            if isinstance(value, int):
+                _number(value)
+        raise
     if encoder.categories_[0].ndim > 1:  # NumPy unpacks tuples of one length
         encoder.categories_ = [np.fromiter(sorted(set(column)), dtype=object)]
     fitted: FittedEncoder = encoder

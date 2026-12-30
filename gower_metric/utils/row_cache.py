@@ -19,7 +19,7 @@ from gower_metric._typing import (
     RecordKey,
     Transform,
 )
-from gower_metric.utils.to_array import as_array, loses_unit, to_array
+from gower_metric.utils.to_array import as_array, loses_type, to_array
 
 DEFAULT_MAXSIZE = 4096
 MAXSIZE_WIDTH = 256
@@ -41,7 +41,7 @@ def _record_key(record: Record) -> RecordKey:
     """
     if isinstance(record, np.ndarray):
         flat = record if record.ndim == 1 else record.ravel()
-        return tuple(flat if loses_unit(flat.dtype) else flat.tolist())
+        return tuple(flat if loses_type(flat.dtype) else flat.tolist())
     if isinstance(record, (pd.Series, pd.DataFrame)):
         return tuple(to_array(record).tolist())
     # Iterating a flatiter would consume it, but NumPy sees the whole row.

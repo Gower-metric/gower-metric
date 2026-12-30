@@ -127,7 +127,7 @@ class TestValidation:
         assert result.shape == (5, 5)
 
 
-def test_nullable_record_beside_codes_is_encoded() -> None:
+def test_nullable_integer_label_keeps_its_meaning_beside_codes() -> None:
     rows = pd.DataFrame({"a": [1, "no", 1], "b": [0.0, 1.0, 2.0]})
     cfg = Config(
         feature_types={"a": "binary_symmetric", "b": "numeric"},
@@ -136,7 +136,7 @@ def test_nullable_record_beside_codes_is_encoded() -> None:
     gower = Gower(cfg).fit(rows)
     codes = gower.transform(rows)
     other: Any = pd.Series([1, None], index=rows.columns, dtype="Int64")
-    assert_array_equal(calculate_matrix(gower, codes, Y=other).ravel(), [1, 0, 1])
+    assert_array_equal(calculate_matrix(gower, codes, Y=other).ravel(), [0, 1, 0])
 
 
 class TestTemporarySkipOor:

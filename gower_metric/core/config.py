@@ -33,13 +33,16 @@ OrdinalValueOrders = Mapping[Any, Sequence[str]]
 BinaryValueOrders = Mapping[Any, Sequence[object]]
 
 
+MAX_BINARY_UNIQUE_VALUES = 2
+
+
 def check_binary_values(
     binary_type: str,
     col_idx: object,
     values: Sequence[Any],
 ) -> None:
     """Check a binary order at configuration time and again when fitting."""
-    expected_binary_values = 2
+    expected_binary_values = MAX_BINARY_UNIQUE_VALUES
     if len(values) != expected_binary_values:
         msg = (
             f"Binary {binary_type} column {col_idx} must have exactly {expected_binary_values} values in order, "
@@ -47,7 +50,15 @@ def check_binary_values(
         )
         raise ValueError(msg)
 
-    if len(set(values)) != expected_binary_values or any(map(pd.isna, values)):
+    try:
+        unique = len(set(values))
+    except (TypeError, ValueError) as error:
+        msg = (
+            f"Binary {binary_type} values for column {col_idx} "
+            "must be hashable and comparable."
+        )
+        raise ValueError(msg) from error
+    if unique != expected_binary_values or any(map(pd.isna, values)):
         msg = f"Binary {binary_type} values for column {col_idx} must be unique and not missing, got {values}"
         raise ValueError(msg)
 

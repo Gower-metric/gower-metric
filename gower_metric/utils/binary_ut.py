@@ -6,11 +6,10 @@ from collections.abc import Sequence
 import numpy as np
 import pandas as pd
 
-from gower_metric._typing import BinaryMetadata, ObjectArray, ValueOrder
-from gower_metric.core.config import check_binary_values
+from gower_metric._typing import BinaryMetadata, FloatDType, ObjectArray, ValueOrder
+from gower_metric.core.config import MAX_BINARY_UNIQUE_VALUES, check_binary_values
 from gower_metric.utils.to_array import as_labels
-
-MAX_BINARY_UNIQUE_VALUES = 2
+from gower_metric.utils.transforms.encoding import label_codes
 
 
 def _is_presence_coding(values: object) -> bool:
@@ -29,6 +28,7 @@ def fit_binary_features(
     binary_indices: list[int],
     binary_value_order: ValueOrder = None,
     *,
+    data_type: FloatDType = np.float32,
     asymmetric: bool = False,
     col_names: Sequence[object] | None = None,
 ) -> dict[int, BinaryMetadata]:
@@ -42,11 +42,12 @@ def fit_binary_features(
             Creates full mapping for all expected values, even if not present in training data.
             If None, values are auto-detected from training data.
         asymmetric (bool): Whether these are asymmetric (presence/absence) features.
+        data_type (FloatDType): Precision of the stored codes.
         col_names (Sequence[object] | None): Column names, for error messages.
 
     Returns:
         dict[int, BinaryMetadata]: Metadata for binary features, including:
-            - mapping: dict mapping values to 0.0/1.0
+            - mapping: dict mapping values to their codes in binary order
             - is_explicit_order: bool indicating if explicit order was used
 
     Raises:
@@ -75,7 +76,7 @@ def fit_binary_features(
                 )
                 raise ValueError(msg)
 
-            mapping = {expected_vals[0]: 0.0, expected_vals[1]: 1.0}
+            mapping = label_codes(expected_vals, data_type)
 
             binary_metadata[j] = {"mapping": mapping, "is_explicit_order": True}
             continue
@@ -117,12 +118,7 @@ def fit_binary_features(
             }
 
         else:
-            mapping = {}
-            if len(unique_vals) > 0:
-                mapping[unique_vals[0]] = 0.0
-            if len(unique_vals) > 1:
-                mapping[unique_vals[1]] = 1.0
-
+            mapping = label_codes(unique_vals, data_type)
             binary_metadata[j] = {"mapping": mapping, "is_explicit_order": False}
 
     return binary_metadata

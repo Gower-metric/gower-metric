@@ -224,6 +224,7 @@ def build_cpp_config(self: "Gower") -> CppConfig | CppConfigF | CppConfigH:
     text_labels = {}
     time_code_counts = {}
     recoded = []
+    integer_labels = []
     only_numbers = True
     narrow = np.float16 if self.data_type is np.float16 else np.float32
     for j, c in {**kept, **ordinal}.items():
@@ -235,13 +236,24 @@ def build_cpp_config(self: "Gower") -> CppConfig | CppConfigF | CppConfigH:
             texts = np.array([isinstance(label, (str, bytes)) for label in c])
             if np.isnan(said).all():
                 text_columns.append(j)
-                if not texts.all() and any(
-                    isinstance(label, (pd.Timestamp, pd.Timedelta)) for label in c
-                ):
+                dates = {
+                    label
+                    for label in c
+                    if isinstance(label, (pd.Timestamp, pd.Timedelta))
+                }
+                if dates:
                     time_code_counts[j] = len(c)
-            elif texts.any():
+                    if any(
+                        pd.Timestamp(i) in dates or pd.Timedelta(i) in dates
+                        for i in range(1, len(c))
+                    ):
+                        integer_labels.append(j)
+            else:
                 text_labels[j] = c
-            other = (said < codes) | (said > codes)
+                if not texts.all() or np.isnan(said).any():
+                    integer_labels.append(j)
+            positions = np.arange(len(c))
+            other = (said < positions) | (said > positions)
             other &= ~texts | np.isin(said, codes)  # a text that spells a code
         else:
             with np.errstate(over="ignore", under="ignore"):
@@ -254,6 +266,7 @@ def build_cpp_config(self: "Gower") -> CppConfig | CppConfigF | CppConfigH:
         text_labels=text_labels,
         time_code_counts=time_code_counts,
         recoded=recoded,
+        integer_labels=integer_labels,
         only_numbers=only_numbers,
     )
 

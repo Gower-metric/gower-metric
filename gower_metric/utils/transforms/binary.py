@@ -7,9 +7,11 @@ import numpy as np
 import pandas as pd
 
 from gower_metric._typing import AnyArray, BinaryMetadata, FloatArray, FloatDType
-from gower_metric.utils.binary_ut import MAX_BINARY_UNIQUE_VALUES
+from gower_metric.core.config import MAX_BINARY_UNIQUE_VALUES
 from gower_metric.utils.transforms.encoding import (
     find_codes,
+    label_list,
+    label_repr,
     own_codes,
     sorted_labels,
 )
@@ -25,8 +27,8 @@ def _transform_binary(
 ) -> FloatArray:
     """Transform a binary feature column into its numeric representation.
 
-    Maps each value to 0.0 or 1.0 based on the fitted mapping, and handles
-    missing values (``NaN``) and unseen values according to ``handle_unseen``.
+    Use numeric labels as their own codes. For other labels use the fitted
+    mapping. Handle unseen values according to ``handle_unseen``.
 
     Args:
         col (AnyArray): 1-D array of raw values for a single column.
@@ -41,7 +43,7 @@ def _transform_binary(
 
     Returns:
         FloatArray: 1-D float array of the same length as *col*, with values
-        mapped to 0.0, 1.0, or ``np.nan``.
+        mapped to their fitted codes or ``np.nan``.
 
     Raises:
         ValueError: If an unseen value is encountered and *handle_unseen* is
@@ -62,28 +64,25 @@ def _transform_binary(
         matched |= ~np.isnan(transformed_col)
     codes = numbers or mapping
     labels = sorted_labels(codes)
-    try:
-        transformed_col[~matched] = find_codes(col[~matched], codes, labels, data_type)
-    except TypeError:  # a list or a dict in a cell
-        ask = ~matched & [*map(pd.api.types.is_hashable, col)]
-        transformed_col[ask] = find_codes(col[ask], codes, labels, data_type)
+    transformed_col[~matched] = find_codes(col[~matched], codes, labels, data_type)
     matched |= ~np.isnan(transformed_col)
 
     if not is_explicit and handle_unseen == "error" and col.dtype.kind not in "mM":
         values = col[~matched]
-        unique_transform_vals = set(
-            values if values.dtype == object else np.unique(values),
-        )
         fitted_vals = set(mapping.keys())
-        unseen_vals = unique_transform_vals - fitted_vals
+        try:
+            unique = set(values if values.dtype == object else np.unique(values))
+            unseen_vals = unique - fitted_vals
+        except (TypeError, ValueError):  # cannot count, report the first below
+            unseen_vals = set()
         total_unique = len(fitted_vals) + len(unseen_vals)
 
         if total_unique > MAX_BINARY_UNIQUE_VALUES:
             short_type = binary_type.replace("binary_", "")
             msg = (
                 f"Binary {short_type} column {col_idx} has {total_unique} unique values total "
-                f"(fitted: {sorted(fitted_vals, key=str)}, "
-                f"unseen: {sorted(unseen_vals, key=str)}). "
+                f"(fitted: {label_list(fitted_vals, sort=True)}, "
+                f"unseen: {label_list(unseen_vals, sort=True)}). "
                 f"Binary features must have at most {MAX_BINARY_UNIQUE_VALUES} values. "
                 f"Set handle_unseen_{binary_type} to 'missing' or 'warning' to count other values as missing, "
                 f"use {binary_type}_value_order to explicitly define the expected binary values, "
@@ -99,8 +98,8 @@ def _transform_binary(
         )
         unseen = pd.Series(col[~matched][:1], dtype=object)[0]
         unseen_msg = (
-            f"Value {unseen!r} in column {col_idx} {broken}. "
-            f"Expected one of {list(mapping.keys())}."
+            f"Value {label_repr(unseen)} in column {col_idx} {broken}. "
+            f"Expected one of {label_list(mapping)}."
         )
         if handle_unseen == "error":
             raise ValueError(unseen_msg)

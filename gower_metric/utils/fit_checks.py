@@ -25,7 +25,16 @@ def check_precision(model: "Gower", col_names: Sequence[object] | None) -> None:
             continue
         stored: dict[float, object] = {}
         for value, code in codes.items():
-            clash = stored.setdefault(float(model.data_type(code)), value)
+            with np.errstate(over="ignore", under="ignore"):
+                rounded = float(model.data_type(code))
+            if np.isinf(rounded) and value not in (np.inf, -np.inf):
+                name = col_names[j] if col_names is not None else j
+                msg = (
+                    f"Column {name!r} has a finite label whose code overflows "
+                    f"{np.dtype(model.data_type).name}. Use a wider data_type."
+                )
+                raise ValueError(msg)
+            clash = stored.setdefault(rounded, value)
             if clash is not value:
                 name = col_names[j] if col_names is not None else j
                 msg = (

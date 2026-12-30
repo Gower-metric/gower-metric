@@ -19,8 +19,10 @@ _MANY_FORMS = (date, np.datetime64, timedelta, np.timedelta64, Decimal, Fraction
 PER_NS = {"ps": 1000, "fs": 10**6, "as": 10**9}
 
 
-def loses_unit(dtype: np.dtype[Any]) -> bool:
-    """Whether casting to object gives a bare count instead of a date or duration."""
+def loses_type(dtype: np.dtype[Any], *, fitting: bool = False) -> bool:
+    """Tell whether casting to object drops a time unit or widens a float."""
+    if dtype.type in (np.float16, np.float32):
+        return not fitting
     if dtype.kind not in "mM":
         return False
     unit, _ = np.datetime_data(dtype)
@@ -32,6 +34,8 @@ def loses_unit(dtype: np.dtype[Any]) -> bool:
 def as_array(
     X: DataFrameOrArray | Record,
     dtype: type | None = None,
+    *,
+    fitting: bool = False,
 ) -> AnyArray:
     """Convert data to a NumPy array, keeping a missing value in a categorical column.
 
@@ -40,14 +44,21 @@ def as_array(
     Args:
         X (DataFrameOrArray | Record): the data.
         dtype (type | None): object for an array of objects, or None to keep the dtype.
+        fitting (bool): give the encoder Python floats when learning labels.
 
     Returns:
         AnyArray: the values of ``X``.
 
     """
     if isinstance(X, pd.Series):
-        if dtype is object and isinstance(X.dtype, pd.CategoricalDtype):
-            return np.asarray(X.array.astype(object))  # to_numpy may round integers
+        narrow = not fitting and X.dtype.type in (np.float16, np.float32)
+        if dtype is object and (narrow or isinstance(X.dtype, pd.CategoricalDtype)):
+            # Categorical.to_numpy may round integers.
+            return (
+                as_array(column_values(X, keep_integers=False), object)
+                if narrow
+                else np.asarray(X.array.astype(object))
+            )
         values = X.to_numpy(dtype=dtype)
         if (
             values.dtype == np.float64
@@ -69,9 +80,9 @@ def as_array(
         return arr
     if isinstance(X, (list, tuple)):
         X = [
-            as_array(r, dtype)[()]
+            as_array(r, dtype, fitting=fitting)[()]
             if isinstance(r, (MaskedArray, memoryview, pd.Series))
-            or (isinstance(r, np.ndarray) and loses_unit(r.dtype))
+            or (isinstance(r, np.ndarray) and loses_type(r.dtype, fitting=fitting))
             else r
             for r in X
         ]
@@ -98,10 +109,20 @@ def as_array(
             if any(issubclass(t, (str, bytes)) for t in kinds):
                 dtype = object  # a text array pads every cell to the longest label
     if isinstance(X, MaskedArray):
-        kept = as_array(X.data, dtype if X.dtype.kind in "biufc" else object)
+        kept = as_array(
+            X.data,
+            dtype if X.dtype.kind in "biufc" else object,
+            fitting=fitting,
+        )
         return np.where(X.mask, np.nan, kept) if X.mask.any() else kept
-    if dtype is object and isinstance(X, np.ndarray) and loses_unit(X.dtype):
-        return np.fromiter(X.flat, dtype=object, count=X.size).reshape(X.shape)
+    native = np.asarray(X) if isinstance(X, memoryview) else X
+    if (
+        dtype is object
+        and isinstance(native, np.ndarray)
+        and loses_type(native.dtype, fitting=fitting)
+    ):
+        values = np.fromiter(native.flat, dtype=object, count=native.size)
+        return values.reshape(native.shape)
     try:
         arr = np.asarray(X, dtype=dtype)
     except ValueError:  # a label may be a tuple
@@ -119,7 +140,13 @@ def as_array(
 
 
 def column_values(series: pd.Series, *, keep_integers: bool) -> AnyArray:
-    """Keep integers beside a missing value when rounding could change them."""
+    """Keep integer and float precision beside a missing value."""
+    if isinstance(series.dtype, pd.SparseDtype) and series.dtype.type in (
+        np.float16,
+        np.float32,
+    ):
+        # A sparse fill value can be more precise than the stored entries.
+        return np.fromiter(series.array, dtype=object, count=len(series))
     values = series.to_numpy()
     if keep_integers and values.dtype == np.float64 and series.dtype.kind != "f":
         return series.astype(object).to_numpy()
@@ -139,6 +166,11 @@ def to_array(
 
     """
     if isinstance(record, pd.DataFrame):
+        if len(record) == 1 and any(
+            t.type in (np.float16, np.float32) for t in record.dtypes
+        ):
+            cells = (record.iat[0, j] for j in range(record.shape[1]))
+            return np.fromiter(cells, dtype=object)
         return np.asarray(record.to_numpy(dtype=object)).ravel()
     return np.asarray(as_array(record, object), dtype=object).ravel()
 

@@ -3,6 +3,8 @@
 
 from collections.abc import Container, Iterable
 from contextlib import suppress
+from decimal import Decimal
+from fractions import Fraction
 from itertools import repeat
 from typing import TYPE_CHECKING, Any
 
@@ -23,14 +25,65 @@ _DATES = (pd.Timestamp, pd.Timedelta)
 SortedLabels = tuple[FloatArray, set[object]]
 
 
+def _number(value: Any) -> float:
+    """Report overflow even for Python integers too large for float64."""
+    try:
+        return float(value)
+    except OverflowError as error:
+        msg = "A label is too large for a finite code. Use a wider data_type."
+        raise ValueError(msg) from error
+
+
 def own_codes(values: Iterable[object]) -> dict[object, float] | None:
     """Code a column of numbers as itself; None if a value is not a number."""
     codes: dict[object, float] = {}
     for value in values:
-        if not isinstance(value, _NUMBERS):
+        if not isinstance(value, _NUMBERS) or (
+            isinstance(value, np.timedelta64) and not isinstance(value.item(), int)
+        ):
             return None
-        codes[value] = float(value)
+        codes[value] = _number(value)
     return codes
+
+
+def label_codes(values: Iterable[object], dtype: FloatDType) -> dict[object, float]:
+    """Reserve numeric labels first, keeping the declared order of binary states."""
+    keys = list(values)
+    numbers = own_codes(keys)
+    if numbers is not None:
+        return numbers
+    result = {key: float(i) for i, key in enumerate(keys)}
+    exact = any(isinstance(v, (Decimal, Fraction)) for v in keys)
+    used: set[float] = set()
+    pending = []
+    with np.errstate(over="ignore", under="ignore"):
+        for key in keys:
+            if not isinstance(key, (*_NUMBERS, Decimal, Fraction)) or isinstance(
+                key,
+                np.timedelta64,
+            ):
+                pending.append(key)
+                continue
+            if exact:
+                # Keep colliding decimals and integers as distinct labels.
+                with suppress(OverflowError):
+                    number = _number(key) if isinstance(key, int) else float(key)
+                    stored = float(dtype(number))
+                    value = int(key) if isinstance(key, np.integer) else key
+                    if np.isfinite(stored) and value == stored:
+                        result[key] = stored
+                        used.add(stored)
+                        continue
+                pending.append(key)
+            else:
+                result[key] = _number(key)
+                used.add(float(dtype(result[key])))
+    free = (float(i) for i in range(len(keys)) if i not in used)
+    for key in pending:
+        if result[key] in used:
+            result[key] = next(free)
+        used.add(result[key])
+    return result
 
 
 def _code_mapping(enc: FittedEncoder) -> dict[object, float]:
@@ -40,21 +93,12 @@ def _code_mapping(enc: FittedEncoder) -> dict[object, float]:
         enc (FittedEncoder): Encoder fitted on a single column.
 
     Returns:
-        dict: Mapping from fitted category to its integer code as a float.
-
-    Note:
-        Values are plain Python floats, not the model's ``data_type``. The
-        mapping is memoised per encoder and the output precision is a property
-        of the call, so keeping it dtype-agnostic lets one encoder serve any
-        requested precision; the conversion happens when the codes array is
-        built.
+        dict: Mapping from fitted category to its numeric code.
 
     """
     mapping = getattr(enc, _MAPPING_ATTR, None)
     if mapping is None:
-        mapping = own_codes(enc.categories_[0]) or {
-            category: float(code) for code, category in enumerate(enc.categories_[0])
-        }
+        mapping = label_codes(enc.categories_[0], getattr(enc, "dtype", np.float64))
         setattr(enc, _LABELS_ATTR, sorted_labels(mapping))
         setattr(enc, _MAPPING_ATTR, mapping)
     return mapping
@@ -62,12 +106,22 @@ def _code_mapping(enc: FittedEncoder) -> dict[object, float]:
 
 def sorted_labels(codes: dict[object, float]) -> SortedLabels | None:
     """Give number labels in order, and the floats of 2**53 or more among them."""
-    numbers = own_codes(codes)
-    if numbers is None:
+    numbers = []
+    long_floats: set[object] = set()
+    for key, code in codes.items():
+        if isinstance(key, (Decimal, Fraction, str, bytes)):
+            continue
+        if not isinstance(key, _NUMBERS) or isinstance(key, np.timedelta64):
+            return None
+        if code == float(key):
+            numbers.append(code)
+            if isinstance(key, float) and abs(key) >= 2**53:
+                long_floats.add(key)
+    if not numbers:
         return None
     ends = [np.inf, np.inf]
-    labels = np.concatenate((np.negative(ends), np.sort([*numbers.values()]), ends))
-    return labels, {v for v in codes if isinstance(v, float) and abs(v) >= 2**53}
+    labels = np.concatenate((np.negative(ends), np.sort(numbers), ends))
+    return labels, long_floats
 
 
 def _find_code(
@@ -107,12 +161,22 @@ def find_codes(
         pairs = zip(pd.Series(dates).astype(object), dates, strict=True)
         known = [codes[b] if b in codes else _find_code(a, codes) for a, b in pairs]
         return np.array(known, dtype=data_type)[where]
-    found = np.fromiter(
-        map(codes.get, values.tolist(), repeat(np.nan)),
-        dtype=data_type,
-        count=len(values),
-    )
-    left = np.flatnonzero(np.isnan(found))
+    try:
+        found = np.fromiter(
+            map(codes.get, values.tolist(), repeat(np.nan)),
+            dtype=data_type,
+            count=len(values),
+        )
+        left = np.flatnonzero(np.isnan(found))
+    except (TypeError, ValueError):  # some cells cannot be hashed or compared
+        found = np.full(len(values), np.nan, dtype=data_type)
+        ask = []
+        for i, value in enumerate(values):
+            with suppress(TypeError, ValueError):
+                found[i] = _find_code(value, codes)
+                if np.isnan(found[i]):
+                    ask.append(i)
+        left = np.asarray(ask, dtype=np.intp)
     cells: AnyArray = values[left]
     if left.size and labels is None and cells.dtype.kind in "iu":
         cells = cells.astype(object)  # integer nanoseconds from a pandas column
@@ -160,6 +224,57 @@ def find_codes(
     return found
 
 
+def restore_fractions(model: "Gower", j: int, values: AnyArray) -> FloatArray | None:
+    """Look up numeric labels at their input precision, leaving text codes alone."""
+    if j in model.nominal_metadata:
+        enc = model.nominal_metadata[j]
+        codes = _code_mapping(enc)
+        labels = getattr(enc, _LABELS_ATTR, None)
+    else:
+        binary = model.binary_symmetric_metadata.get(j)
+        if binary is None:
+            binary = model.binary_asymmetric_metadata[j]
+        codes = own_codes(binary["mapping"]) or binary["mapping"]
+        labels = sorted_labels(codes)
+    if labels is None:
+        return None
+    if values.dtype == object:
+        size = np.dtype(model.data_type).itemsize
+        fractional = np.array(
+            [
+                isinstance(v, (np.float16, np.float32))
+                and v.itemsize < size
+                and np.isfinite(v)
+                and not v.is_integer()
+                for v in values
+            ],
+            dtype=bool,
+        )
+    else:
+        fractional = np.isfinite(values) & (values != np.trunc(values))
+    if not fractional.any():
+        return None
+    result = np.full(values.shape, np.nan, dtype=model.data_type)
+    result[fractional] = find_codes(values[fractional], codes, labels, model.data_type)
+    return result
+
+
+def label_repr(value: object) -> str:
+    """Keep the unseen-value policy even if an integer has too many digits."""
+    try:
+        return repr(value)
+    except (TypeError, ValueError):
+        return f"<{type(value).__name__}>"
+
+
+def label_list(values: Iterable[object], *, sort: bool = False) -> str:
+    """List labels in a diagnostic, including unhashable cells."""
+    try:
+        return repr(sorted(values, key=str) if sort else [*dict.fromkeys(values)])
+    except (TypeError, ValueError):
+        return f"[{', '.join(map(label_repr, values))}]"
+
+
 def encode_categories(
     values: AnyArray,
     enc: FittedEncoder,
@@ -190,7 +305,7 @@ def encode_categories(
     if enc.handle_unknown == "error":
         unknown = np.isnan(codes)
         if unknown.any():
-            found = [*dict.fromkeys(values[unknown])]
+            found = label_list(values[unknown])
             msg = (
                 f"Found unknown categories {found} in column {col_idx} during transform"
             )

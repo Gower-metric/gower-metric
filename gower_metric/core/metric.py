@@ -97,11 +97,14 @@ _BLOCK = 1024
 """Rows whose numeric columns ``transform`` reads together."""
 
 
-def _raw_table(X: DataFrameOrArray) -> AnyArray:
-    """Keep dates and durations in nanoseconds native for whole-column operations."""
-    if type(X) is np.ndarray and X.dtype.isnative and X.dtype.str.endswith("[ns]"):
-        return X
-    return as_array(X, object)
+def _raw_table(X: DataFrameOrArray, *, fitting: bool = False) -> AnyArray:
+    """Keep time units and the precision of fractional labels during lookup."""
+    if type(X) is np.ndarray and X.dtype.isnative:
+        if X.dtype.str.endswith("[ns]") or (
+            not fitting and X.dtype.type in (np.float16, np.float32)
+        ):
+            return X
+    return as_array(X, object, fitting=fitting)
 
 
 def _equal(a: Any, b: Any) -> bool:
@@ -241,6 +244,7 @@ class Gower:
         self.text_labels: dict[int, dict[object, float]] = {}
         self.time_code_counts: dict[int, int] = {}
         self.recoded: list[int] = []
+        self.integer_labels: list[int] = []
         self.only_numbers: bool = False
         self.n_feats: int = 0
         self.fitted_columns: pd.Index[Any] | None = None
@@ -593,7 +597,7 @@ class Gower:
             for i, t in self.feature_types.items()
             if isinstance(i, int) and t == "ratio_scale_interval"
         ]
-        arr = cast("Any", _raw_table(X))
+        arr = cast("Any", _raw_table(X, fitting=True))
         if arr.ndim != _TABLE_NDIM:
             msg = f"X must be a two-dimensional table, got shape {arr.shape}."
             raise ValueError(msg)
@@ -734,12 +738,14 @@ class Gower:
             arr,
             self.binary_symmetric_indices,
             binary_value_order=self.binary_symmetric_value_order,
+            data_type=self.data_type,
         )
 
         self.binary_asymmetric_metadata = fit_binary_features(
             arr,
             self.binary_asymmetric_indices,
             binary_value_order=self.binary_asymmetric_value_order,
+            data_type=self.data_type,
             asymmetric=True,
             col_names=col_names,
         )
@@ -1061,7 +1067,7 @@ class Gower:
             x, y = raw_a if x is None else x, raw_b if y is None else y
 
         with np.errstate(over="ignore", under="ignore"):
-            x = as_native(x, a, self.data_type).reshape(-1)
-            y = as_native(y, b, self.data_type).reshape(-1)
+            x = as_native(x, a, self).reshape(-1)
+            y = as_native(y, b, self).reshape(-1)
 
         return self.data_type(kernel.calculate_distance(x, y) * other)

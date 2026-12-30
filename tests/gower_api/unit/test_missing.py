@@ -16,6 +16,37 @@ from gower_metric.utils.ranges import as_floats
 from gower_metric.utils.similarity import calculate_similarity
 
 
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize("matrix_type", ["distance", "similarity"])
+@pytest.mark.parametrize("strategy", ["raise_error", "ignore", "max_dist"])
+def test_missing_values_when_the_other_table_is_empty(
+    reverse: bool,
+    matrix_type: Any,
+    strategy: Any,
+) -> None:
+    data = np.array([[0, 0], [0, 1]], dtype=np.float32)
+    config = Config(
+        feature_types={0: "numeric", 1: "numeric"},
+        missing_strategy=strategy,
+    )
+    with pytest.warns(UserWarning, match="constant in the fitted data"):
+        gower = Gower(config).fit(data)
+
+    data[:, 0] = np.nan  # excluded at fit
+    empty = data[:0]
+    both = calculate_matrix(gower, empty, Y=empty.copy(), matrix_type=matrix_type)
+    assert both.shape == (0, 0)
+    X, Y = (empty, data) if reverse else (data, empty)
+    shape = (len(X), len(Y))
+    assert calculate_matrix(gower, X, Y=Y, matrix_type=matrix_type).shape == shape
+    data[-1, 1] = np.nan
+    if strategy == "raise_error":
+        with pytest.raises(ValueError, match="Missing values detected"):
+            calculate_matrix(gower, X, Y=Y, matrix_type=matrix_type)
+    else:
+        assert calculate_matrix(gower, X, Y=Y, matrix_type=matrix_type).shape == shape
+
+
 def test_missing_values_skip_nan() -> None:
     """Test that missing values are handled correctly (ignored) in Gower similarity."""
     data = [
