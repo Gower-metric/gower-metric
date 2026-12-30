@@ -16,7 +16,7 @@ import pandas as pd
 import pytest
 import scipy.sparse
 
-from gower_metric import Config, Gower, SharedMemoryError
+from gower_metric import Config, Gower, IllegalStateError, SharedMemoryError
 from gower_metric.utils.cpp_middleware.config_builder import publish
 from gower_metric.utils.matrix import distance
 from gower_metric.utils.matrix.distance import calculate_matrix
@@ -641,6 +641,36 @@ class TestMatrixCompute:
                 assert calculate_matrix(gower, X)[0, 1] == 1
             assert gower.numeric_ranges == [9]
 
+    def test_matrix_can_fit_after_a_failed_refit(self) -> None:
+        X = np.array([[0.0], [3.0]])
+
+        class Model(Gower):
+            @property
+            def is_fitted(self) -> bool:
+                fitted = super().is_fitted
+                if fitted and self is gower:
+                    with pytest.raises(ValueError, match="two-dimensional"):
+                        gower.fit(X[0])  # another fit fails just after the check
+                return fitted
+
+        gower = Model(Config(feature_types={0: "numeric"})).fit(4 * X)
+        with pytest.warns(UserWarning, match="calculate_matrix"):
+            assert calculate_matrix(gower, X)[0, 1] == 1
+        assert gower(*X) == 1
+
+    def test_refusing_a_copy_does_not_refit_the_original(self) -> None:
+        class Model(Gower):
+            @property
+            def is_fitted(self) -> bool:
+                return self is gower and super().is_fitted
+
+        X = np.array([[0.0], [3.0]])
+        gower = Model(Config(feature_types={0: "numeric"}))
+        gower.fit(4 * X)
+        with pytest.raises(IllegalStateError):
+            calculate_matrix(gower, X)
+        np.testing.assert_array_equal(gower.numeric_ranges, [12.0])
+
     def test_auto_fit_keeps_a_fit_finished_just_before_publication(
         self,
         monkeypatch: pytest.MonkeyPatch,
@@ -653,7 +683,7 @@ class TestMatrixCompute:
             publish(*args, **kwargs)
 
         monkeypatch.setattr(distance, "publish", late)
-        with pytest.warns(UserWarning, match="Calling"):
+        with pytest.warns(UserWarning, match="calculate_matrix"):
             assert calculate_matrix(gower, X)[0, 1] == 1
         assert gower(*X) == 0.25
 

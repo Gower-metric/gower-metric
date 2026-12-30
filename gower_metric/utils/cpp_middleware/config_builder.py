@@ -103,13 +103,25 @@ def unshared(model: "Gower") -> "Gower":
     return view
 
 
+_NOT_FITTED = "Operation not allowed: model is not fitted"
+
+
 def as_fitted(model: "Gower") -> "Gower":
-    """Return the model as it is now, which a ``fit`` in another thread leaves alone."""
+    """Require a fitted model for an operation that cannot fit its input."""
+    view = fitted_view(model)
+    if view is None:
+        raise IllegalStateError(_NOT_FITTED)
+    return view
+
+
+def fitted_view(model: "Gower") -> "Gower | None":
+    """Check and use the same snapshot even if a concurrent fit fails."""
     view = object.__new__(type(model))
     vars(view).update(vars(model))
     if not view.is_fitted:
-        msg = "Operation not allowed: model is not fitted"
-        raise IllegalStateError(msg)
+        if vars(view).get("_is_fitted", True):  # a subclass refused the copy
+            raise IllegalStateError(_NOT_FITTED)
+        return None
     if type(view).__base__ is object:
         vars(view).update(view._fitted_settings)  # noqa: SLF001
     else:  # a subclass can keep a setting behind a property

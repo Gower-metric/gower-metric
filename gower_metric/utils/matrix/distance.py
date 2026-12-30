@@ -29,6 +29,7 @@ from gower_metric.cpp.cpp_engine import _mapped_file
 from gower_metric.utils.cpp_middleware.config_builder import (
     CLASSES_BY_ITEMSIZE,
     as_fitted,
+    fitted_view,
     publish,
     unshared,
 )
@@ -649,16 +650,18 @@ def calculate_matrix(
         )
         raise ValueError(msg)
 
-    if not gower.is_fitted:
+    # A subclass may decide on the original instance. A refit can fail after that.
+    fitted = fitted_view(gower) if gower.is_fitted else None
+    if fitted is None:
         own = unshared(gower)
         own.fit(X)
         if own is not gower:
             publish(gower, own, only_if_unfitted=True)
-        gower = own
-        msg = "Calling .fit(X) inside .matrix(X)."
+        msg = "Calling .fit(X) inside calculate_matrix."
         warnings.warn(msg, UserWarning, stacklevel=2)
+        fitted = as_fitted(own)
 
-    gower = as_fitted(gower)
+    gower = fitted
     check_column_order(gower, X, Y)
 
     if data_type is None:
