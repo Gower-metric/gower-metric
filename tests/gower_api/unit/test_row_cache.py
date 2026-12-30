@@ -10,7 +10,10 @@ import pickle
 import signal
 import warnings
 import weakref
+from collections import OrderedDict
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import suppress
 from datetime import datetime
 from decimal import Decimal
 from typing import Any
@@ -23,7 +26,7 @@ import pytest
 
 from gower_metric import Config, Gower
 from gower_metric.utils.matrix.distance import _NUMERIC_DTYPE_KINDS, calculate_matrix
-from gower_metric.utils.row_cache import RowEncodeCache, _record_key
+from gower_metric.utils.row_cache import MAXSIZE_WIDTH, RowEncodeCache, _record_key
 from gower_metric.utils.similarity import calculate_similarity
 from gower_metric.utils.to_array import to_array
 
@@ -56,12 +59,15 @@ def _call_in_forked_child() -> None:
     data = _data()
     gower = Gower(Config(feature_types=FEATURE_TYPES)).fit(data)
     for model in (gower, pickle.loads(pickle.dumps(gower))):  # noqa: S301
-        with model._row_cache._lock:  # stands for a thread in the middle of a call
+        cache = model._row_cache
+        with ThreadPoolExecutor(max_workers=1) as worker:
+            worker.submit(cache._busy.setdefault, None, object()).result()
             pid = os.fork()
             if pid == 0:
                 signal.alarm(20)  # ends a child that hangs
                 model(data[0], data[1])
-                os._exit(0)
+                os._exit(0 if len(cache) == 2 else 1)
+            worker.submit(cache._busy.clear).result()
         assert os.waitpid(pid, 0)[1] == 0
 
 
@@ -175,6 +181,7 @@ class TestCacheIsInvisible:
 
         assert first == again
         assert not np.isnan(first)
+        assert len(gower._row_cache) == 2
 
     def test_a_date_beside_its_code_is_right_before_and_after_other_calls(self) -> None:
         X = np.array([[np.datetime64(day, "D")] for day in range(1, 6)], dtype=object)
@@ -234,7 +241,7 @@ class TestFastPathsStayEquivalent:
         self,
         wrap: Callable[[list[Any]], Any],
     ) -> None:
-        """The key is built from the raw record, bypassing ``to_array``."""
+        """The key matches what the encoder reads from the raw record."""
         values = [1.0, "a", 0]
         record = wrap(values)
 
@@ -284,6 +291,81 @@ class TestFastPathsStayEquivalent:
 
 
 class TestCacheLifecycle:
+    def test_a_busy_cache_does_not_block_another_thread(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        data = _data()
+        model = _fitted(data)
+        expected = model(*data[:2])
+        entries = model._row_cache._entries
+        move = entries.move_to_end
+
+        def nested(key: Any) -> None:
+            monkeypatch.setattr(entries, "move_to_end", move)
+            assert worker.submit(model, *data[:2]).result(timeout=5) == expected
+            assert model(*data[2:4]) == _fitted(data)(*data[2:4])
+            move(key)
+
+        monkeypatch.setattr(entries, "move_to_end", nested)
+        with ThreadPoolExecutor(max_workers=1) as worker:
+            assert model(*data[:2]) == expected
+        assert len(entries) == 2
+
+    @pytest.mark.parametrize("interrupt_at", [1, 2])
+    def test_interrupt_while_claiming_the_cache(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        interrupt_at: int,
+    ) -> None:
+        data = _data()
+        model = _fitted(data)
+
+        class Interrupt(dict[None, object]):
+            calls = 0
+
+            def setdefault(self, key: None, default: object = None, /) -> object:
+                owner = super().setdefault(key, default)
+                self.calls += 1
+                if self.calls == interrupt_at:
+                    raise KeyboardInterrupt
+                return owner
+
+        monkeypatch.setattr(model._row_cache, "_busy", Interrupt())
+        with pytest.raises(KeyboardInterrupt):
+            model(*data[:2])
+        model(*data[:2])
+        assert len(model._row_cache) == 2
+
+    def test_interrupt_during_insertion(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        data = _data()
+        model = _fitted(data)
+        cache = model._row_cache
+        cache.maxsize = 2
+        model(*data[:2])
+
+        class Interrupted(OrderedDict[Any, Any]):
+            def __setitem__(self, key: Any, value: Any) -> None:
+                super().__setitem__(key, value)
+                if self.armed:
+                    raise KeyboardInterrupt
+
+            armed = False
+
+        entries = Interrupted(cache._entries)
+        entries.armed = True
+        monkeypatch.setattr(cache, "_entries", entries)
+        with pytest.raises(KeyboardInterrupt):
+            model(*data[2:4])
+        assert len(cache) <= cache.maxsize
+        entries.armed = False
+        with ThreadPoolExecutor(max_workers=1) as worker:
+            worker.submit(model, *data[4:6]).result(timeout=5)
+        np.testing.assert_array_equal(
+            list(entries.values()),
+            model.transform(data[4:6]),
+        )
+
     def test_cache_populates(self) -> None:
         data = _data()
         gower = _fitted(data)
@@ -327,6 +409,19 @@ class TestCacheLifecycle:
 
         assert before != after
 
+    def test_shallow_copy_has_its_own_empty_cache(self) -> None:
+        data = _data()
+        gower = _fitted(data)
+        gower._row_cache.maxsize = 3
+        expected = gower(data[0], data[1])
+
+        other = copy.copy(gower)
+        assert other._row_cache.maxsize == 3
+        assert len(other._row_cache) == 0
+        assert other(data[0], data[1]) == expected
+        other(data[1], data[2])
+        assert len(gower._row_cache) == 2
+
     def test_pickle_drops_cache_but_keeps_results(self) -> None:
         data = _data()
         gower = _fitted(data)
@@ -363,6 +458,35 @@ class TestCacheLifecycle:
             gower(data[i], data[(i + 1) % len(data)])
 
         assert len(gower._row_cache) == 6
+
+    def test_cached_row_does_not_keep_its_evicted_partner_alive(self) -> None:
+        cache = RowEncodeCache(maxsize=1)
+        a = np.arange(MAXSIZE_WIDTH)
+        first, _ = cache.encode_pair(
+            a,
+            a + 1,
+            lambda rows: rows.astype(float),
+            np.float64,
+        )
+
+        assert first.flags.owndata
+        (row,) = cache._entries.values()
+        np.testing.assert_array_equal(row, a + 1)
+        assert row.flags.owndata
+
+    def test_shorter_rows_do_not_raise_the_value_limit(self) -> None:
+        cache = RowEncodeCache(maxsize=4)
+        for width in (2 * MAXSIZE_WIDTH, MAXSIZE_WIDTH):
+            a = np.arange(width)
+            cache.encode_pair(a, a + 1, lambda rows: rows.astype(float), np.float64)
+        assert sum(row.size for row in cache._entries.values()) <= 4 * MAXSIZE_WIDTH
+
+    def test_an_oversized_row_does_not_disable_caching(self) -> None:
+        cache = RowEncodeCache(maxsize=2)
+        for width in (2, 2 * MAXSIZE_WIDTH + 1, 3):
+            a = np.arange(width)
+            cache.encode_pair(a, a + 1, lambda rows: rows.astype(float), np.float64)
+        assert [row.size for row in cache._entries.values()] == [3, 3]
 
 
 class TestOutOfRangeStillReported:
@@ -403,6 +527,80 @@ class TestOutOfRangeStillReported:
 
 
 class TestUncacheableRecords:
+    def test_categorical_series_and_object_array_use_the_values_read(self) -> None:
+        rows = np.array([[2**60 + 1, "a"], [7, "b"]], dtype=object)
+        config = Config(
+            feature_types={0: "categorical_nominal", 1: "categorical_nominal"},
+        )
+        gower = Gower(config).fit(rows)
+        x = pd.Series([2**60 + 2, None], dtype=object).astype("category")
+        y = np.array(x.tolist(), dtype=object)
+        with suppress(ValueError):  # pandas may round a large integer beside NaN
+            gower(x, rows[0])
+        with pytest.raises(ValueError, match="unknown categories"):
+            gower(y, rows[0])
+
+    def test_overflow_is_checked_again(self) -> None:
+        rows = np.array([[0, "a"], [1, "b"]], dtype=object)
+        config = Config(
+            feature_types={0: "numeric", 1: "categorical_nominal"},
+            data_type=np.float32,
+        )
+        gower = Gower(config).fit(rows)
+        for _ in range(2):
+            with (
+                pytest.warns(RuntimeWarning, match="overflow"),
+                pytest.raises(ValueError, match="Out-of-range"),
+            ):
+                gower([1e40, "a"], rows[0])
+
+    def test_an_ignored_warning_does_not_silence_later_calls(self) -> None:
+        rows = np.array([[0, "a"], [1, "b"]], dtype=object)
+        config = Config(
+            feature_types={0: "numeric", 1: "categorical_nominal"},
+            handle_unseen_categorical_nominal="warning",
+        )
+        gower = Gower(config).fit(rows)
+        unseen = [1, "unknown"]
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            gower(unseen, rows[0])
+            warnings.simplefilter("error")
+            with pytest.raises(UserWarning, match="Unseen values"):
+                gower(unseen, rows[0])
+
+    def test_a_reused_flat_iterator_still_represents_the_whole_row(self) -> None:
+        rows = np.array([[0, "a"], [1, "a"]], dtype=object)
+        config = Config(feature_types={0: "numeric", 1: "categorical_nominal"})
+        gower = Gower(config).fit(rows)
+        a: Any = rows[0].flat
+        b: Any = rows[1].flat
+        next(a)
+        next(b)
+        for _ in range(3):
+            assert gower(a, b) == gower(rows[0], rows[1])
+
+    def test_a_mapping_view_cannot_spoil_the_cache(self) -> None:
+        rows = np.array([["a"], ["b"]], dtype=object)
+        config = Config(
+            feature_types={0: "categorical_nominal"},
+            handle_unseen_categorical_nominal="missing",
+        )
+        gower = Gower(config).fit(rows)
+        a: Any = {"value": "a"}.values()
+        b: Any = {"value": "b"}.values()
+        assert np.isnan(gower(a, b))
+        assert gower(rows[0], rows[1]) == 1
+        assert np.isnan(gower(a, b))
+
+    def test_a_nested_row_cannot_bypass_the_column_count_check(self) -> None:
+        rows = np.empty((2, 1), dtype=object)
+        rows[:, 0] = [("a", "b"), ("c", "d")]
+        gower = Gower(Config(feature_types={0: "categorical_nominal"})).fit(rows)
+        assert gower(rows[0], rows[1]) == 1
+        with pytest.raises(ValueError, match="got shape"):
+            gower(rows[0].tolist(), rows[1].tolist())
+
     def test_equal_rows_whose_values_do_not_compare(self) -> None:
         """``Decimal(1)`` and ``np.int64(1)`` have one hash, but ``==`` raises."""
         config = Config(feature_types={0: "numeric", 1: "categorical_nominal"})

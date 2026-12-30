@@ -272,7 +272,11 @@ class Gower:
         self.__dict__.setdefault("fitted_columns", None)
         self.__dict__.setdefault("_names", {})
         self.__dict__.setdefault("_placed", {})
-        self.__dict__.setdefault("_row_cache", RowEncodeCache())
+        self.__dict__["_row_cache"] = (
+            RowEncodeCache(self._row_cache.maxsize)
+            if "_row_cache" in state
+            else RowEncodeCache()
+        )
         if "_fitted_settings" not in state:
             vars(self)["_fitted_settings"] = self._settings() if self.is_fitted else {}
 
