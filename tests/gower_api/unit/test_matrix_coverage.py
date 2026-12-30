@@ -251,6 +251,11 @@ class TestMatrixCompute:
         [
             ["n", "b"],
             ["n", None],
+            pd.Index([pd.NA, None], dtype=object),
+            pd.Index([np.nan, None], dtype=object),
+            pd.Index([pd.NaT, np.nan], dtype=object),
+            pd.Index([float("nan"), np.datetime64("NaT", "ns")], dtype=object),
+            pd.Index([pd.NA, np.nan], dtype=object),
             [2020.0, np.nan],
             pd.DatetimeIndex(["2020-01-01", None]),
             pd.to_datetime([0, 3600], unit="s", utc=True).tz_convert("Europe/Warsaw"),
@@ -277,6 +282,21 @@ class TestMatrixCompute:
             assert model.transform(X).shape == X.shape
             with pytest.raises(ValueError, match="order they had in fit"):
                 model.transform(X.iloc[:, ::-1])
+
+    def test_previously_saved_nat_was_stored_as_nan(self) -> None:
+        columns = pd.DatetimeIndex(["2020-01-01", None])
+        X = pd.DataFrame([[0, 0], [1, 2]], columns=columns)
+        gower = Gower(Config(feature_types={0: "numeric", 1: "numeric"})).fit(X)
+        gower.fitted_columns = pd.Index([columns[0], np.nan], dtype=object)
+        assert gower.transform(X).shape == X.shape
+        with pytest.raises(ValueError, match="order they had in fit"):
+            gower.transform(X.iloc[:, ::-1])
+
+    def test_repeated_names_require_reordering_by_position(self) -> None:
+        X = pd.DataFrame([[0, 0, 0], [1, 2, 3]], columns=["a", "a", "b"])
+        gower = Gower(Config(feature_types=dict.fromkeys(range(3), "numeric"))).fit(X)
+        with pytest.raises(ValueError, match="by position"):
+            calculate_matrix(gower, X.iloc[:, ::-1])
 
     @pytest.mark.parametrize("change", ["position", "name", "order", "names", "types"])
     def test_a_second_fit_reads_the_column_names_again(self, change: str) -> None:

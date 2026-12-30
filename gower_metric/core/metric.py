@@ -49,6 +49,7 @@ from gower_metric.utils.fit_checks import (
     empty_features,
     plain_name,
     report_constant_features,
+    restore_name,
 )
 from gower_metric.utils.matrix.distance import (
     SKIPPING_OOR,
@@ -297,6 +298,12 @@ class Gower:
         self.__dict__.update(state)
         self.__dict__.pop("cpp_config", None)
         self.__dict__.setdefault("fitted_columns", None)
+        if self.fitted_columns is not None:
+            self.fitted_columns = pd.Index(
+                [*map(restore_name, self.fitted_columns.tolist())],
+                dtype=object,
+                tupleize_cols=False,
+            )
         self.__dict__.setdefault("_names", {})
         self.__dict__.setdefault("_placed", {})
         self.__dict__["_row_cache"] = (

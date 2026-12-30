@@ -21,6 +21,37 @@ from tests.conftest import NUMPY_NUMERIC_TYPES
 
 
 class TestFitErrors:
+    def test_infinity_cannot_be_fixed_by_a_wider_type(self) -> None:
+        config = Config(feature_types={0: "numeric"})
+        with pytest.raises(ValueError, match="finite values"):
+            Gower(config).fit(np.array([[0.0], [np.inf]]))
+
+    def test_precision_warning_does_not_bound_a_score_across_a_window(self) -> None:
+        X = 1.7e9 + np.arange(6)[:, None] * 1000
+        config = Config(feature_types={0: "numeric"}, discretization="knn")
+        with pytest.warns(UserWarning, match="steps of 128") as caught:
+            Gower(config).fit(X)
+        assert "up to" not in str(caught[0].message)
+
+    def test_float64_has_no_wider_data_type(self) -> None:
+        config = Config(feature_types={0: "numeric"}, data_type=np.float64)
+        with pytest.warns(UserWarning, match="steps of") as caught:
+            Gower(config).fit(np.array([[1.0], [np.nextafter(1.0, 2.0)]]))
+        assert "wider" not in str(caught[0].message)
+        assert "offset" not in str(caught[0].message)
+        config = Config(feature_types={0: "categorical_nominal"}, data_type=np.float64)
+        with pytest.raises(ValueError, match="same number") as exc:
+            Gower(config).fit(np.array([[2**53], [2**53 + 1]], dtype=object))
+        assert "wider" not in str(exc.value)
+
+    def test_colliding_labels_may_come_from_the_declared_order(self) -> None:
+        config = Config(
+            feature_types={0: "binary_symmetric"},
+            binary_symmetric_value_order={0: [1.0, 1.00000001]},
+        )
+        with pytest.raises(ValueError, match="labels 1"):
+            Gower(config).fit(np.ones((2, 1)))
+
     @pytest.mark.filterwarnings("error::RuntimeWarning")
     @pytest.mark.parametrize("kind", ["numeric", "ratio_scale_interval"])
     @pytest.mark.parametrize("method", ["range", "iqr"])
@@ -38,7 +69,8 @@ class TestFitErrors:
         )
         gower = Gower(cfg)
         with np.errstate(all="raise"):
-            with pytest.raises(ValueError, match=r"'value'.*float64 cannot hold"):
+            message = r"'value'.*float64 cannot hold.*Rescale"
+            with pytest.raises(ValueError, match=message):
                 gower.fit(rows)
             assert np.geterr()["over"] == "raise"
         assert not gower.is_fitted

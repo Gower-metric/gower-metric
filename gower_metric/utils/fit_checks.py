@@ -19,6 +19,8 @@ if TYPE_CHECKING:
 
 def check_precision(model: "Gower", col_names: Sequence[object] | None) -> None:
     """Refuse fitted codes or ranges that ``model.data_type`` cannot hold."""
+    precision = np.dtype(model.data_type).name
+    wider = " Use a wider data_type." if precision != "float64" else ""
     ordinal = {j: _code_mapping(e) for j, e in model.ordinal_metadata.items()}
     for j, codes in {**fitted_codes(model), **ordinal}.items():
         if j in model.excluded_features:  # dropped, so its codes are never read
@@ -31,21 +33,20 @@ def check_precision(model: "Gower", col_names: Sequence[object] | None) -> None:
                 name = col_names[j] if col_names is not None else j
                 msg = (
                     f"Column {name!r} has a finite label whose code overflows "
-                    f"{np.dtype(model.data_type).name}. Use a wider data_type."
+                    f"{precision}.{wider}"
                 )
                 raise ValueError(msg)
             clash = stored.setdefault(rounded, value)
             if clash is not value:
                 name = col_names[j] if col_names is not None else j
                 msg = (
-                    f"Column {name!r} ({model.feature_types[j]}) holds {clash} "
-                    f"and {value}, whose codes {np.dtype(model.data_type).name} "
-                    "stores as the same number. Use a wider data_type."
+                    f"Column {name!r} ({model.feature_types[j]}) has labels {clash} "
+                    f"and {value}, whose codes {precision} stores as the same number."
+                    f"{wider}"
                 )
                 raise ValueError(msg)
 
     limit = float(np.finfo(model.data_type).max)
-    precision = np.dtype(model.data_type).name
     for j, lo, hi, scale in (
         *zip(
             model.numeric_indices,
@@ -66,10 +67,15 @@ def check_precision(model: "Gower", col_names: Sequence[object] | None) -> None:
             continue
         if max(abs(float(lo)), abs(float(hi)), float(hi) - float(lo)) > limit:
             name = col_names[j] if col_names is not None else j
+            if not np.isfinite(lo) or not np.isfinite(hi):
+                advice = "Use finite values."
+            elif not np.isfinite(float(hi) - float(lo)):
+                advice = "Rescale the values before fitting."
+            else:
+                advice = "Use a wider data_type."
             msg = (
                 f"Column {name!r} spans {lo:g} to {hi:g}, which {precision} "
-                f"cannot hold: its largest number is {limit:g}. Use a wider "
-                "data_type."
+                f"cannot hold: its largest number is {limit:g}. {advice}"
             )
             raise ValueError(msg)
         with np.errstate(under="ignore"):
@@ -81,23 +87,27 @@ def check_precision(model: "Gower", col_names: Sequence[object] | None) -> None:
             loss = (
                 "as one number, so they all count as equal"
                 if lost
-                else f"in steps of {step:g} against a scale of {float(scale):g}, "
-                f"so its scores can be off by up to {step / float(scale):.1%}"
+                else f"in steps of {step:g} against a scale of {float(scale):g}"
             )
-            msg = (
-                f"Column {name!r}: {precision} stores its values {loss}. "
-                "Use a wider data_type."
-            )
+            msg = f"Column {name!r}: {precision} stores its values {loss}.{wider}"
             warnings.warn(msg, UserWarning, stacklevel=4)
 
 
-def _comparable(name: Any) -> Any:
-    """Return a column name with None for a missing part, as NaN does not equal NaN."""
+class _NaT:
+    """Represent pd.NaT in a pickle without a pandas version-specific loader."""
+
+
+def _comparable(name: Any, distinguish: bool) -> Any:
+    """Compare missing labels of the same kind even when NaN != NaN."""
     if isinstance(name, (str, int)):
         return name
     if isinstance(name, tuple):
-        return tuple(map(_comparable, name))
-    return None if pd.isna(name) else plain_name(name)
+        return tuple(_comparable(part, distinguish) for part in name)
+    if pd.isna(name):
+        if not distinguish:
+            return None
+        return (_NaT, float if isinstance(name, np.floating) else type(name))
+    return plain_name(name)
 
 
 def plain_name(name: Any) -> Any:
@@ -106,7 +116,14 @@ def plain_name(name: Any) -> Any:
         return tuple(map(plain_name, name))
     if isinstance(name, datetime) and name.tzinfo is not None:
         return name.astimezone(UTC)
-    return np.nan if name is pd.NaT else name
+    return _NaT if name is pd.NaT else name
+
+
+def restore_name(name: Any) -> Any:
+    """Restore a missing timestamp in a column name."""
+    if isinstance(name, tuple):
+        return tuple(map(restore_name, name))
+    return pd.NaT if name is _NaT else name
 
 
 def check_column_order(model: "Gower", *tables: object) -> None:
@@ -131,16 +148,31 @@ def check_column_order(model: "Gower", *tables: object) -> None:
             or any(map(columns.is_, cache.columns))  # a row of a table has a view
         ):
             continue
-        if columns.dtype != fitted.dtype or not columns.equals(fitted):
-            names, known = columns.tolist(), fitted.tolist()
-            if isinstance(known[0], tuple) or not set(names).isdisjoint(known):
-                names, known = [*map(_comparable, names)], [*map(_comparable, known)]
-                if names != known and Counter(names) == Counter(known):
-                    msg = (
-                        "The columns are not in the order they had in fit. "
-                        "Reorder them, e.g. X[gower.fitted_columns]."
-                    )
-                    raise ValueError(msg)
+        missing = any(
+            not isinstance(axis, pd.MultiIndex) and axis.hasnans
+            for axis in (columns, fitted)
+        )
+        if (
+            columns.dtype != fitted.dtype
+            or missing
+            or columns.inferred_type == "mixed"
+            or not columns.equals(fitted)
+        ):
+            current, original = columns.tolist(), fitted.tolist()
+            special = missing or any(isinstance(n, tuple) for n in original)
+            if special or not set(current).isdisjoint(original):
+                # Older pickles stored NaT as NaN. Detect those permutations too.
+                for distinguish in (True, False) if special else (True,):
+                    names = [_comparable(n, distinguish) for n in current]
+                    known = [_comparable(n, distinguish) for n in original]
+                    if names == known:
+                        break
+                    if Counter(names) == Counter(known):
+                        msg = (
+                            "The columns are not in the order they had in fit. "
+                            "Reorder them by position."
+                        )
+                        raise ValueError(msg)
         cache.columns = (columns, *cache.columns[:7])
         cache.passed[id(columns)] = columns
 
