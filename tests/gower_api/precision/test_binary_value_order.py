@@ -326,7 +326,7 @@ class TestBinaryValueOrderValidation(BaseTest):
     def test_validation_non_binary_column(self) -> None:
         with pytest.raises(
             ValidationError,
-            match=rf"contains non-{self.binary_type} columns",
+            match=rf"{self.binary_type}.*feature_types",
         ):
             self._config(
                 feature_types={0: "categorical_nominal"},

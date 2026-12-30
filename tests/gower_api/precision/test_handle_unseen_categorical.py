@@ -155,10 +155,69 @@ class TestHandleUnseenCategoricalOrdinalSpecific:
         """A repeated level is an error, also when the training data lack it."""
         cfg = _config(
             "categorical_ordinal",
-            values_order={0: ["low", "medium", "high", "high"]},
+            feature_types={0: "numeric", 1: "categorical_ordinal"},
+            values_order={1: ["low", "medium", "high", "high"]},
         )
-        with pytest.raises(ValueError, match="duplicate"):
-            Gower(cfg).fit(np.array([["low"], ["medium"]], dtype=object))
+        with pytest.raises(ValueError, match="column 1.*duplicate"):
+            Gower(cfg).fit(np.array([[0, "low"], [1, "medium"]], dtype=object))
+
+    def test_undeclared_level_at_fit_names_the_right_column(self) -> None:
+        cfg = _config(
+            "categorical_ordinal",
+            feature_types={0: "numeric", 1: "categorical_ordinal"},
+            values_order={1: ["low", "high"]},
+        )
+        rows = np.array([[0, "low"], [1, "column 0"], [2, "high"]], dtype=object)
+        with pytest.raises(ValueError, match="unknown categories.*'column 0'.*column 1"):
+            Gower(cfg).fit(rows)
+
+    def test_fit_warns_once_about_an_undeclared_level(self) -> None:
+        model = Gower(_config("categorical_ordinal", "warning"))
+        rows = np.array([["low"], ["hgih"], ["high"]], dtype=object)
+        for call in (model.fit, model.fit_transform, model.transform):
+            with pytest.warns(UserWarning, match="hgih.*column 0") as caught:
+                call(rows)
+            assert len(caught) == 1
+
+    def test_fit_transform_warns_for_the_levels_actually_transformed(self) -> None:
+        class Subset(Gower):
+            def fit(self, X: Any) -> "Subset":
+                return super().fit(X[[0, 2]])
+
+        class Copy(Gower):
+            def transform(self, X: Any) -> Any:
+                return super().transform(X.copy())
+
+        rows = np.array([["low"], ["hgih"], ["high"]], dtype=object)
+        for cls in (Subset, Copy):
+            model = cls(_config("categorical_ordinal", "warning"))
+            with pytest.warns(UserWarning, match="hgih.*column 0") as caught:
+                model.fit_transform(rows)
+            assert len(caught) == 1
+
+    def test_only_undeclared_levels_leave_nothing_to_compare(self) -> None:
+        cfg = _config("categorical_ordinal", "missing")
+        with pytest.raises(ValueError, match="nothing to compare.*declared"):
+            Gower(cfg).fit(np.array([["Low"], ["High"]], dtype=object))
+
+        cfg.conditional_distances = True
+        cfg.feature_types = {0: "categorical_ordinal", 1: "categorical_nominal"}
+        with pytest.raises(ValueError, match="step two.*declared"):
+            Gower(cfg).fit(np.array([["Low", "a"], ["High", "b"]], dtype=object))
+
+    @pytest.mark.parametrize(
+        ("level", "reason"),
+        [("Low", "no observed"), ("low", "constant")],
+    )
+    def test_exclusion_counts_only_declared_levels(self, level: str, reason: str) -> None:
+        cfg = _config(
+            "categorical_ordinal",
+            "missing",
+            feature_types={0: "categorical_ordinal", 1: "numeric"},
+        )
+        with pytest.warns(UserWarning, match=rf"{reason}.*declared"):
+            model = Gower(cfg).fit(np.array([[level, 0], ["High", 1]], dtype=object))
+        assert model.excluded_features == [0]
 
     def test_podani_keeps_a_declared_level_absent_at_fit(self) -> None:
         """Podani's mode codes every declared level by its position."""

@@ -296,8 +296,8 @@ class Config(BaseModel, extra="forbid"):
             ValueError: If prerequisites (mixed data types) are not met when enabled.
 
         """
-        if v and info.data:  # pragma: no branch
-            types = list(info.data.get("feature_types", {}).values())
+        if v and "feature_types" in info.data:
+            types = info.data["feature_types"].values()
             first = {"binary_symmetric", "binary_asymmetric", "categorical_nominal"}
             second = {"numeric", "ratio_scale_interval", "categorical_ordinal"}
             if not any(t in first for t in types) or not any(
@@ -390,21 +390,20 @@ class Config(BaseModel, extra="forbid"):
         if v is None:
             return v
 
-        if not info.data:  # pragma: no cover
-            return v
-
-        binary_cols = {
-            k for k, t in info.data.get("feature_types", {}).items() if t == binary_type
-        }
-
         for col_idx, values in v.items():
             check_binary_values(binary_type, col_idx, values)
 
-        extra_cols = set(v.keys()) - binary_cols if binary_cols else set(v.keys())
+        if "feature_types" not in info.data:
+            return v
+
+        binary_cols = {
+            k for k, t in info.data["feature_types"].items() if t == binary_type
+        }
+        extra_cols = v.keys() - binary_cols
         if extra_cols:
             msg = (
-                f"{binary_type}_value_order contains non-{binary_type} columns: {extra_cols}. "
-                f"Binary {binary_type} columns are: {binary_cols or 'none'}"
+                f"Invalid keys {extra_cols} in {binary_type}_value_order. Use the "
+                f"same keys as in feature_types for {binary_type}: {binary_cols or 'none'}."
             )
             raise ValueError(msg)
 

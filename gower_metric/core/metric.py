@@ -2,6 +2,8 @@
 # SPDX-License-Identifier: MIT
 
 import sys
+import warnings
+from threading import local
 from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
@@ -73,6 +75,7 @@ from gower_metric.utils.transforms import (
     transform_categorical_nominal,
     transform_categorical_ordinal,
 )
+from gower_metric.utils.transforms.encoding import label_list
 from gower_metric.utils.weight_scaling import scale_model_weights
 from gower_metric.weights.weights import get_weights
 
@@ -91,6 +94,8 @@ _KEYED_BY_COLUMN = {
     "binary_symmetric_value_order": " specified for binary symmetric values",
 }
 """Settings whose keys are column names or positions, with their part in an error."""
+
+_PENDING = local()
 
 _TABLE_NDIM = 2
 
@@ -382,13 +387,28 @@ class Gower:
         # Fit a copy so a running call can keep reading the previous fit.
         new = object.__new__(type(self))
         vars(new).update(self.__dict__, _is_fitted=False, _fitted_settings={})
+        transforming = getattr(_PENDING, "model", None) is self
         try:
+            if transforming:
+                _PENDING.model = new
             Gower._fit(new, X)
         except BaseException:  # and no stale model
             publish(self, None)
             raise
+        finally:
+            if transforming:
+                _PENDING.model = self
         publish(self, new)
         return self
+
+    def _fit_for_transform(self, X: DataFrameOrArray) -> None:
+        """Leave warnings about active ordinal columns to the upcoming transform."""
+        previous = getattr(_PENDING, "model", None)
+        try:
+            _PENDING.model = self
+            self.fit(X)
+        finally:
+            _PENDING.model = previous
 
     def _fit(self, X: DataFrameOrArray) -> None:  # noqa: C901, PLR0912, PLR0915
         """Do the work of ``fit`` on this instance itself."""
@@ -611,6 +631,8 @@ class Gower:
 
         self.n_feats = arr.shape[1]
         self.fitted_columns = X.columns if isinstance(X, pd.DataFrame) else None
+        if col_names is not None:
+            col_names = [self._names["", j] for j in range(self.n_feats)]
 
         int_keys = [k for k in self.feature_types if isinstance(k, int)]
         outside = [k for k in int_keys if not 0 <= k < self.n_feats]
@@ -721,8 +743,25 @@ class Gower:
                 raise ValueError(msg)
             counts_map = get_cardinalities_mapping(col)
             levels[j] = orders[j]
-            twice = len(set(levels[j])) < len(levels[j])  # the encoder refuses these
-            if self.categorical_ordinal_calculation_type == "kaufman" and not twice:
+            declared = set(levels[j])
+            if len(declared) < len(levels[j]):
+                msg = f"In column {j}, the predefined categories contain duplicate elements."
+                raise ValueError(msg)
+            strategy = self.handle_unseen_categorical_ordinal
+            if strategy != "missing" and (unseen := counts_map.keys() - declared):
+                found = label_list(unseen, sort=True)
+                if strategy == "error":
+                    msg = f"Found unknown categories {found} in column {j} during fit"
+                    raise ValueError(msg)
+                msg = (
+                    f"Unseen values {found} in ordinal column {j} are not in its "
+                    "declared order. Treating as missing (np.nan)."
+                )
+                # A dropped column is never read again by transform.
+                varies = len(counts_map) - len(unseen) > 1
+                if not varies or getattr(_PENDING, "model", None) is not self:
+                    warnings.warn(msg, UserWarning, stacklevel=3)
+            if self.categorical_ordinal_calculation_type == "kaufman":
                 # each rank occurs at least once (Kaufman & Rousseeuw, 1990)
                 levels[j] = [v for v in levels[j] if v in counts_map] or levels[j]
             counts_arr = np.asarray(
@@ -738,7 +777,7 @@ class Gower:
         self.weights = get_weights(
             n_features=self.n_feats,
             config=self.feature_weights,
-            col_names=cols if known else col_names,
+            col_names=cols if known or col_names is not None else None,
         )
 
         self.binary_symmetric_metadata = fit_binary_features(
@@ -748,13 +787,20 @@ class Gower:
             data_type=self.data_type,
         )
 
+        if col_names is not None and self.binary_asymmetric_indices:
+            # Only the keys in feature_types can be used to declare an order.
+            order_keys = [
+                self._names.get(("feature_types", j), j) for j in range(self.n_feats)
+            ]
+        else:
+            order_keys = None
         self.binary_asymmetric_metadata = fit_binary_features(
             arr,
             self.binary_asymmetric_indices,
             binary_value_order=self.binary_asymmetric_value_order,
             data_type=self.data_type,
             asymmetric=True,
-            col_names=col_names,
+            col_names=order_keys,
         )
 
         self.nominal_metadata = fit_nominal_features(
@@ -984,12 +1030,12 @@ class Gower:
         """
         own = unshared(self)
         if own is self:
-            self.fit(X)
+            self._fit_for_transform(X)
             return self.transform(X)
 
         previous = own._fitted_settings  # noqa: SLF001
         try:
-            own.fit(X)
+            own._fit_for_transform(X)
         finally:
             # Refusing sparse input leaves the fit untouched.
             if own._fitted_settings is not previous:  # noqa: SLF001

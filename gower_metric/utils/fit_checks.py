@@ -201,11 +201,12 @@ def empty_features(model: "Gower", arr: ObjectArray) -> list[int]:
         (model.ratio_scale_indices, model.ratio_mins),
     ):
         out.extend(j for pos, j in enumerate(indices) if np.isnan(mins[pos]))
-    scanned = [
-        *model.categorical_ordinal_indices,
-        *model.binary_symmetric_indices,
-        *model.binary_asymmetric_indices,
-    ]
+    out.extend(
+        j
+        for j in model.categorical_ordinal_indices
+        if not model.cat_ord_metadata[j]["counts"].any()
+    )
+    scanned = [*model.binary_symmetric_indices, *model.binary_asymmetric_indices]
     out.extend(j for j in scanned if pd.isna(arr[:, j]).all())
     return sorted(out)
 
@@ -217,6 +218,11 @@ def report_constant_features(
 ) -> None:
     """Warn about constant and empty features; refuse a fit with nothing to compare."""
     stored = model.weights.astype(model.data_type)
+    ordinal = (
+        " Only declared ordinal levels count as observed."
+        if not model.cat_ord_metadata.keys().isdisjoint(model.excluded_features)
+        else ""
+    )
     one = [*model.binary_symmetric_indices, *model.binary_asymmetric_indices]
     two = [*model.numeric_indices, *model.ratio_scale_indices]
     for step, cols in (
@@ -229,6 +235,7 @@ def report_constant_features(
                 f"step {step} of conditional_distances has nothing to compare: "
                 "each of its features is constant, has no observed value or "
                 f"has weight 0 in {np.dtype(model.data_type).name}"
+                + ("." + ordinal if ordinal and step == "two" else "")
             )
             raise ValueError(msg)
     if not model.excluded_features:
@@ -241,6 +248,7 @@ def report_constant_features(
         msg = (
             "Every feature is constant or has no observed value in the fitted "
             "data, so there is nothing to compare: " + ", ".join(names)
+            + ("." + ordinal if ordinal else "")
         )
         raise ValueError(msg)
     named = list(zip(model.excluded_features, names, strict=True))
@@ -251,6 +259,7 @@ def report_constant_features(
             + ", ".join(name for j, name in named if j in empty)
             + ". They are left out of every comparison, so the result is what "
             "you get without the column."
+            + ordinal
         )
         warnings.warn(msg, UserWarning, stacklevel=4)
     constant = [name for j, name in named if j not in empty]
@@ -263,5 +272,6 @@ def report_constant_features(
         "with Gower's formula, which divides by the range. Each is "
         "dropped from both the numerator and the denominator, so the "
         "result is what you get without the column."
+        + ordinal
     )
     warnings.warn(msg, UserWarning, stacklevel=4)

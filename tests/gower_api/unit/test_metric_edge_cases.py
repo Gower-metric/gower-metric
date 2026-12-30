@@ -21,6 +21,15 @@ from tests.conftest import NUMPY_NUMERIC_TYPES
 
 
 class TestFitErrors:
+    def test_fit_reports_the_position_for_an_integer_column_label(self) -> None:
+        rows = pd.DataFrame({1: ["yes", "no"], 2: [1, 1]})
+        cfg = Config(feature_types={0: "binary_asymmetric", 1: "numeric"})
+        with pytest.raises(ValueError, match="feature 0 is coded"):
+            Gower(cfg).fit(rows)
+        cfg.binary_asymmetric_value_order = {0: ["no", "yes"]}
+        with pytest.warns(UserWarning, match=r"constant.*: 1\."):
+            Gower(cfg).fit(rows)
+
     def test_infinity_cannot_be_fixed_by_a_wider_type(self) -> None:
         config = Config(feature_types={0: "numeric"})
         with pytest.raises(ValueError, match="finite values"):
@@ -120,6 +129,19 @@ class TestCallBeforeFit:
 
 
 class TestMatrixAutoFit:
+    def test_auto_fit_warns_once_for_each_table(self) -> None:
+        cfg = Config(
+            feature_types={0: "categorical_ordinal"},
+            categorical_ordinal_values_order={0: ["low", "high"]},
+            handle_unseen_categorical_ordinal="warning",
+        )
+        rows = np.array([["low"], ["hgih"], ["high"]], dtype=object)
+        with pytest.warns(UserWarning) as caught:
+            calculate_matrix(Gower(cfg), rows, Y=np.array([["other"]], dtype=object))
+        messages = [str(w.message) for w in caught]
+        assert sum("hgih" in msg for msg in messages) == 1
+        assert sum("other" in msg for msg in messages) == 1
+
     def test_matrix_without_fit_raises_warning(self) -> None:
         data = np.array([[1.0, 0], [2.0, 1], [3.0, 0]])
         cfg = Config(feature_types={0: "numeric", 1: "binary_symmetric"})

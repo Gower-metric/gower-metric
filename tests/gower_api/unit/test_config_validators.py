@@ -45,8 +45,13 @@ class TestFeatureTypeValidation:
         np.testing.assert_array_equal(model.fit(data.to_numpy()).weights, [1, 3])
 
     def test_invalid_feature_type_raises(self) -> None:
-        with pytest.raises(ValidationError, match="Invalid feature type"):
-            Config(feature_types={0: "unknown_type"}, data_type=DEFAULT_DTYPE)
+        with pytest.raises(ValidationError, match="Invalid feature type") as error:
+            Config(
+                feature_types={0: "unknown_type", 1: "binary_symmetric"},
+                binary_symmetric_value_order={1: [0, 1]},
+                conditional_distances=True,
+            )
+        assert error.value.error_count() == 1
 
     def test_valid_feature_types_pass(self) -> None:
         cfg = Config(feature_types={0: "numeric"}, data_type=DEFAULT_DTYPE)
@@ -178,7 +183,7 @@ class TestBinaryValueOrderValidation:
             )
 
     def test_asymmetric_extra_column_raises(self) -> None:
-        with pytest.raises(ValidationError, match="non-binary_asymmetric"):
+        with pytest.raises(ValidationError, match="binary_asymmetric.*feature_types"):
             Config(
                 feature_types={0: "binary_asymmetric"},
                 binary_asymmetric_value_order={0: [0, 1], 1: [0, 1]},
@@ -202,11 +207,18 @@ class TestBinaryValueOrderValidation:
             )
 
     def test_symmetric_extra_column_raises(self) -> None:
-        with pytest.raises(ValidationError, match="non-binary_symmetric"):
+        with pytest.raises(ValidationError, match="binary_symmetric.*feature_types"):
             Config(
                 feature_types={0: "binary_symmetric"},
                 binary_symmetric_value_order={0: [0, 1], 1: [0, 1]},
                 data_type=DEFAULT_DTYPE,
+            )
+
+    def test_binary_order_needs_the_same_key_as_the_type(self) -> None:
+        with pytest.raises(ValidationError, match="same key.*feature_types.*'flag'"):
+            Config(
+                feature_types={"flag": "binary_asymmetric"},
+                binary_asymmetric_value_order={0: [0, 1]},
             )
 
 
