@@ -25,6 +25,7 @@ from gower_metric._typing import (
     Record,
 )
 from gower_metric.core.exceptions import SharedMemoryError
+from gower_metric.cpp.cpp_engine import _mapped_file
 from gower_metric.utils.cpp_middleware.config_builder import (
     CLASSES_BY_ITEMSIZE,
     as_fitted,
@@ -342,16 +343,19 @@ def _array_base(array: AnyArray) -> AnyArray:
 def _shares_file(out: FloatArray, table: AnyArray) -> bool:
     """Check the bytes of a second mapping that the contiguous output would write."""
     target = _array_base(out)
-    if (
-        not isinstance(target, np.memmap)
-        or target.mode == "c"
-        or target.filename is None
-    ):
+    if not isinstance(target, np.memmap) or target.mode == "c" or target.offset is None:
         return False
     source = _array_base(table)
-    if not isinstance(source, np.memmap) or source.filename is None:
+    if not isinstance(source, np.memmap) or source.offset is None:
         return False
-    if source.filename != target.filename:
+    first = _mapped_file(source.ctypes.data)
+    second = _mapped_file(target.ctypes.data)
+    if first is not None and second is not None:
+        if first != second:
+            return False
+    elif source.filename is None or target.filename is None:
+        return False
+    elif source.filename != target.filename:
         try:
             if not os.path.samefile(source.filename, target.filename):
                 return False

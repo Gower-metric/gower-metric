@@ -3,6 +3,7 @@
 
 """Compatibility tests for the ``calculate_matrix`` entry point."""
 
+import sys
 import threading
 from contextvars import ContextVar
 from functools import partial
@@ -305,6 +306,33 @@ class TestOutBufferValidation:
         assert calculate_matrix(gower, X, out=out) is out
         assert_array_equal(out, [[0, 1], [1, 0]])
         assert_array_equal(X, [[1], [0]])
+
+    @pytest.mark.skipif(
+        sys.platform not in {"darwin", "linux"},
+        reason="needs live file identity",
+    )
+    @pytest.mark.parametrize("side", ["X", "Y"])
+    def test_out_after_renaming_a_mapped_file(self, tmp_path: Path, side: str) -> None:
+        path = tmp_path / "table"
+        moved = tmp_path / "moved"
+        data = np.memmap(path, np.float64, "w+", shape=(3, 3))
+        data[:] = np.arange(data.size).reshape(data.shape)
+        clean = np.array(data)
+        config = Config(feature_types=dict.fromkeys(range(3), "numeric"))
+        gower = Gower(config).fit(data)
+        X, Y = (data, clean) if side == "X" else (clean, data)
+        path.rename(moved)
+        other = np.memmap(path, np.float64, "w+", shape=data.shape)
+        other[:] = data
+        out = np.memmap(moved, np.float64, "r+", shape=data.shape)
+        moved.unlink()
+        with pytest.raises(SharedMemoryError):
+            calculate_matrix(gower, X, Y=Y, out=out)
+        assert_array_equal(data, clean)
+        expected = calculate_matrix(gower, clean)
+        assert calculate_matrix(gower, X, Y=Y, out=other) is other
+        assert_array_equal(other, expected)
+        assert_array_equal(data, clean)
 
     @pytest.mark.parametrize("nullable", [False, True])
     def test_out_over_one_column_of_a_mixed_frame(self, nullable: bool) -> None:

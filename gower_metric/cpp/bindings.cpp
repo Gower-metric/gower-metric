@@ -3,6 +3,8 @@
 
 #include <nanobind/nanobind.h>
 #include <nanobind/stl/map.h>
+#include <nanobind/stl/optional.h>
+#include <nanobind/stl/pair.h>
 #include <nanobind/stl/string.h>
 #include <nanobind/stl/vector.h>
 
@@ -19,6 +21,7 @@
 #include "matrix/matrix.hpp"
 #include "utils/config_converter.hpp"
 #include "utils/half_float.hpp"
+#include "utils/mapped_file.hpp"
 
 // Source
 // https://nanobind.readthedocs.io/en/latest/classes.html#classes
@@ -317,6 +320,8 @@ void register_config(const RegisterConfigParams<T>& params) {
 // NOLINTNEXTLINE(modernize-avoid-c-arrays,modernize-use-trailing-return-type)
 NB_MODULE(cpp_engine, m) {
   m.doc() = "Gower metric C++ core (nanobind bindings)";
+  m.def("_mapped_file", &gower_detail::mapped_file,
+        nb::call_guard<nb::gil_scoped_release>());
 #if defined(_OPENMP) && !defined(_WIN32)
   // Only OpenMP builds start a team. Registered once per process.
   static const int error = pthread_atfork(

@@ -69,6 +69,7 @@ install(TARGETS cpp_engine LIBRARY DESTINATION gower_metric/cpp)
 nanobind_add_stub(
   cpp_engine_stub
   MODULE cpp_engine
+  INCLUDE_PRIVATE
   OUTPUT cpp_engine.pyi
   PYTHON_PATH $<TARGET_FILE_DIR:cpp_engine>
   DEPENDS cpp_engine
