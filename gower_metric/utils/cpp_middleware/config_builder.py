@@ -219,6 +219,8 @@ def build_cpp_config(self: "Gower") -> CppConfig | CppConfigF | CppConfigH:
 
     ordinal = {j: _code_mapping(self.ordinal_metadata[j]) for j in data.ordinal_counts}
     text_columns = []
+    text_labels = {}
+    time_code_counts = {}
     recoded = []
     only_numbers = True
     narrow = np.float16 if self.data_type is np.float16 else np.float32
@@ -228,10 +230,16 @@ def build_cpp_config(self: "Gower") -> CppConfig | CppConfigF | CppConfigH:
             only_numbers = False
             labels = pd.Series([*c], dtype=object)
             said = pd.to_numeric(labels, errors="coerce").to_numpy()
+            texts = np.array([isinstance(label, (str, bytes)) for label in c])
             if np.isnan(said).all():
                 text_columns.append(j)
+                if not texts.all() and any(
+                    isinstance(label, (pd.Timestamp, pd.Timedelta)) for label in c
+                ):
+                    time_code_counts[j] = len(c)
+            elif texts.any():
+                text_labels[j] = c
             other = (said < codes) | (said > codes)
-            texts = np.array([isinstance(label, (str, bytes)) for label in c])
             other &= ~texts | np.isin(said, codes)  # a text that spells a code
         else:
             with np.errstate(over="ignore", under="ignore"):
@@ -241,6 +249,8 @@ def build_cpp_config(self: "Gower") -> CppConfig | CppConfigF | CppConfigH:
     # at once: another thread may already read them
     vars(self).update(
         text_columns=text_columns,
+        text_labels=text_labels,
+        time_code_counts=time_code_counts,
         recoded=recoded,
         only_numbers=only_numbers,
     )

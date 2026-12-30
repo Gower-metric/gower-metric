@@ -95,6 +95,13 @@ _BLOCK = 1024
 """Rows whose numeric columns ``transform`` reads together."""
 
 
+def _raw_table(X: DataFrameOrArray) -> AnyArray:
+    """Keep dates and durations in nanoseconds native for whole-column operations."""
+    if type(X) is np.ndarray and X.dtype.isnative and X.dtype.str.endswith("[ns]"):
+        return X
+    return as_array(X, object)
+
+
 def _equal(a: Any, b: Any) -> bool:
     """Tell whether a column has the same type or order in two settings."""
     one, two = (pd.Series([*values], dtype=object) for values in (a, b))
@@ -218,6 +225,8 @@ class Gower:
         self.ordinal_metadata: dict[int, FittedEncoder] = {}
         self.excluded_features: list[int] = []
         self.text_columns: list[int] = []
+        self.text_labels: dict[int, dict[object, float]] = {}
+        self.time_code_counts: dict[int, int] = {}
         self.recoded: list[int] = []
         self.only_numbers: bool = False
         self.n_feats: int = 0
@@ -358,7 +367,7 @@ class Gower:
 
     def _fit(self, X: DataFrameOrArray) -> None:  # noqa: C901, PLR0912, PLR0915
         """Do the work of ``fit`` on this instance itself."""
-        last, types = self._placed, self.feature_types
+        previous, last, types = self._names, self._placed, self.feature_types
         kept = types is last.get("feature_types")
         if not all(isinstance(k, (int, str)) for k in types):
             self.feature_types = types = {**Config.check_feature_types(types)}
@@ -480,6 +489,24 @@ class Gower:
             self._names = gone
             self._placed = {s: getattr(self, s) for s in _KEYED_BY_COLUMN}
 
+        for kind in ("binary_symmetric", "binary_asymmetric"):
+            setting = f"{kind}_value_order"
+            for j, order in (getattr(self, setting) or {}).items():
+                if isinstance(j, str) or self.feature_types.get(j) == kind:
+                    continue
+                # A named order can move while the types stay at their positions.
+                named = self._names.get((setting, j))
+                if isinstance(named, tuple) and any(
+                    s == setting
+                    and isinstance(old, tuple)
+                    and old[0] == named[0]
+                    and old[1] is order
+                    for (s, _), old in previous.items()
+                ):
+                    continue
+                msg = f"{setting} contains non-{kind} column {j}"
+                raise ValueError(msg)
+
         self.numeric_indices = [
             i
             for i, t in self.feature_types.items()
@@ -510,7 +537,7 @@ class Gower:
             for i, t in self.feature_types.items()
             if isinstance(i, int) and t == "ratio_scale_interval"
         ]
-        arr = cast("Any", as_array(X, object))
+        arr = cast("Any", _raw_table(X))
         if arr.ndim != _TABLE_NDIM:
             msg = f"X must be a two-dimensional table, got shape {arr.shape}."
             raise ValueError(msg)
@@ -736,7 +763,7 @@ class Gower:
         if isinstance(X, pd.DataFrame):
             df: pd.DataFrame = X
         else:
-            X_arr = as_array(X, object)
+            X_arr = _raw_table(X)
 
         plain = type(X) is np.ndarray and X.dtype.kind in "biuf"
 
@@ -773,6 +800,7 @@ class Gower:
                 column_values(
                     df.iloc[:, col_idx],
                     keep_integers=bool(self.recoded)
+                    or col_idx in self.time_code_counts
                     or issubclass(self.data_type, np.float32),
                 )
                 if is_df
@@ -924,8 +952,7 @@ class Gower:
         other = self.missing_strategy != "max_dist" or not is_same(a, b)
         kernel = cast("NativeKernel", self.cpp_config)
         check_column_order(self, a, b)
-        a_arr = a.to_numpy() if isinstance(a, pd.Series) else as_array(a)
-        b_arr = b.to_numpy() if isinstance(b, pd.Series) else as_array(b)
+        a_arr, b_arr = as_array(a), as_array(b)
 
         sure_x = as_encoded(self, a, a_arr, beside=b_arr)
         sure_y = as_encoded(self, b, b_arr, beside=a_arr)

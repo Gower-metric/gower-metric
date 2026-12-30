@@ -358,6 +358,76 @@ def test_codes_may_be_integers_if_no_label_spells_one(kind: str) -> None:
     np.testing.assert_array_equal(pairs, expected)
 
 
+@pytest.mark.parametrize("kind", [*KINDS, "categorical_ordinal"])
+@pytest.mark.parametrize("unseen", ["error", "missing"])
+def test_float64_codes_beside_a_raw_row_of_numeric_text(
+    kind: str,
+    unseen: str,
+) -> None:
+    df = pd.DataFrame({"c": ["1", "2", "1"], "x": [0, 1, 2]})
+    options: dict[str, Any] = {f"handle_unseen_{kind}": unseen}
+    if kind == "categorical_ordinal":
+        options["categorical_ordinal_values_order"] = {"c": ["1", "2"]}
+    gower = _fit(df, kind, data_type=np.float64, **options)
+    codes = np.asarray(gower.transform(df))
+    expected = gower(df.iloc[0], df.iloc[1])
+    assert calculate_matrix(gower, df, Y=codes)[0, 1] == expected
+    assert gower(df.iloc[0], codes[1]) == gower(codes[1], df.iloc[0]) == expected
+    assert gower([np.nan, 0], codes[1]) == gower(codes[1], [np.nan, 0]) == 0.5
+
+
+def test_a_row_of_text_codes_widened_to_float64() -> None:
+    df = pd.DataFrame({"c": ["1", "2", "1"], "x": [0, 1, 2]})
+    gower = _fit(df, "categorical_nominal", data_type=np.float32)
+    codes: Any = gower.transform(df)
+    row: Any = codes.astype(np.float64).iloc[1]
+    assert gower(df.iloc[0], row) == calculate_matrix(gower, df, Y=row)[0, 0] == 0.75
+
+
+def test_a_gap_does_not_make_an_integer_a_code() -> None:
+    df = pd.DataFrame({"c": ["1", "2", "1"], "x": [0, 1, 2]})
+    gower = _fit(df, "categorical_nominal", data_type=np.float64)
+    for dtype in ("Int64", "category"):
+        row: Any = pd.Series([1, None], dtype=object).astype(dtype)
+        with pytest.raises(ValueError, match=REFUSED):
+            gower(row, df.iloc[0])
+        with pytest.raises(ValueError, match=REFUSED):
+            calculate_matrix(gower, df, Y=row)
+        codes = np.asarray(gower.transform(df))
+        assert gower(codes[0], row) == calculate_matrix(gower, codes, Y=row)[0, 0] == 1
+
+
+@pytest.mark.parametrize(
+    ("known", "town", "dtype"),
+    [(20240103, None, np.float32), (2**53, 0, np.float64)],
+)
+def test_a_gap_does_not_round_an_integer_id_beside_codes(
+    known: int,
+    town: int | None,
+    dtype: Any,
+) -> None:
+    df = pd.DataFrame({"day": [known, 7], "town": ["1", "2"], "x": [0, 1]})
+    gower = _fit(df, "categorical_nominal", data_type=dtype)
+    codes = np.asarray(gower.transform(df))
+    row: Any = pd.Series([known + 1, town, None], dtype=object).astype("Int64")
+    with pytest.raises(ValueError, match=REFUSED):
+        gower(codes[0], row)
+    with pytest.raises(ValueError, match=REFUSED):
+        calculate_matrix(gower, codes, Y=row)
+
+
+def test_a_code_beside_a_missing_text_label() -> None:
+    rows: Any = [["1", 1, 0], ["2", "no", 1], [np.nan, 1, 2]]
+    cfg = Config(
+        feature_types={0: "categorical_nominal", 1: "binary_symmetric", 2: "numeric"},
+        binary_symmetric_value_order={1: [1, "no"]},
+        data_type=np.float64,
+    )
+    gower = Gower(cfg).fit(rows)
+    codes = np.asarray(gower.transform(rows))
+    assert gower(rows[1], codes[2]) == gower(rows[1], np.array(rows[2])) == 0.75
+
+
 @pytest.mark.parametrize("kind", ["categorical_nominal", "categorical_ordinal"])
 def test_integers_are_not_the_codes_of_labels_that_spell_them(kind: str) -> None:
     """The label "1" has the code 0, so the answer 1 would count as "2"."""

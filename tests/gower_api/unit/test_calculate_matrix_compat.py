@@ -18,6 +18,7 @@ from numpy.testing import assert_array_equal
 
 from gower_metric import Config, Gower, SharedMemoryError
 from gower_metric._typing import MatrixType
+from gower_metric.cpp import CppConfigF
 from gower_metric.utils.matrix import distance
 from gower_metric.utils.matrix.distance import calculate_matrix, temporary_skip_oor
 from gower_metric.utils.similarity import calculate_similarity
@@ -263,6 +264,46 @@ class TestOutBufferValidation:
         assert_array_equal(memory, np.arange(18))
         assert_array_equal(calculate_matrix(gower, X, out=Y), expected)
 
+    def test_out_over_an_array_in_an_object_cell(self) -> None:
+        X = np.array([[0.0], [3.0]])
+        out = np.arange(4.0).reshape(2, 2)
+        Y = X.astype(object)
+        Y[1, 0] = out[1:, 1:].reshape(())
+        gower = Gower(Config(feature_types={0: "numeric"})).fit(X)
+
+        with pytest.raises(SharedMemoryError):
+            calculate_matrix(gower, X, Y=Y, out=out)
+        assert_array_equal(out, np.arange(4.0).reshape(2, 2))
+
+    def test_cyclic_index_still_checks_the_next_cell(self) -> None:
+        X = pd.DataFrame({"a": [0.0, 3.0]})
+        out = np.arange(4.0).reshape(2, 2)
+        index = np.empty(2, dtype=object)
+        index[0] = index
+        index[1] = out[1:, 1:].reshape(())
+        X.index = np.array([index, 0.0], dtype=object)
+        gower = Gower(Config(feature_types={"a": "numeric"})).fit(X)
+
+        with pytest.raises(SharedMemoryError):
+            calculate_matrix(gower, X, out=out)
+        assert_array_equal(out, np.arange(4.0).reshape(2, 2))
+
+    def test_out_in_a_second_mapping_of_the_same_file(self, tmp_path: Path) -> None:
+        path = tmp_path / "shared"
+        data = np.memmap(path, np.float64, "w+", offset=8, shape=8)
+        X = np.asarray(data[6:0:-5, None])  # bytes 56:64 and 16:24
+        X[:] = [[1], [0]]
+        gower = Gower(Config(feature_types={0: "numeric"})).fit(X)
+        other = np.asarray(np.memmap(path, np.float32, "r+", offset=4))
+
+        for start in (1, 10):  # bytes 8:24 and 44:60
+            with pytest.raises(SharedMemoryError):
+                calculate_matrix(gower, X, out=other[start : start + 4].reshape(2, 2))
+        out = other[9:13].reshape(2, 2)  # bytes 40:56, between the rows
+        assert calculate_matrix(gower, X, out=out) is out
+        assert_array_equal(out, [[0, 1], [1, 0]])
+        assert_array_equal(X, [[1], [0]])
+
     @pytest.mark.parametrize("nullable", [False, True])
     def test_out_over_one_column_of_a_mixed_frame(self, nullable: bool) -> None:
         out = np.arange(9.0).reshape(3, 3)
@@ -394,8 +435,17 @@ class TestRaiseErrorStrategyReachesPython:
             given_as
         ]
 
-        with pytest.raises(ValueError, match=r"Missing values detected"):
+        with pytest.raises(SharedMemoryError):
             calculate_matrix(gower, X, Y=Y, out=out)
+        assert_array_equal(table, clean)
+
+        # Call the kernel directly to simulate a change during the calculation.
+        assert isinstance(gower.cpp_config, CppConfigF)
+        with pytest.raises(ValueError, match=r"Missing values detected"):
+            if Y is None:
+                gower.cpp_config.calculate_matrix(X, out, False)
+            else:
+                gower.cpp_config.calculate_matrix_xy(X, Y, out, False)
 
     def test_a_value_lost_to_the_diagonal_raises(self, tmp_path: Path) -> None:
         """The same for a table that the matrix copies: out[1, 1] is table[2, 0]."""
@@ -407,8 +457,12 @@ class TestRaiseErrorStrategyReachesPython:
         config = Config(feature_types=kinds, missing_strategy="raise_error")
         gower = Gower(config).fit(np.array(table))
 
-        with pytest.raises(ValueError, match=r"Missing values detected"):
+        with pytest.raises(SharedMemoryError):
             calculate_matrix(gower, table, out=out)
+
+        assert isinstance(gower.cpp_config, CppConfigF)
+        with pytest.raises(ValueError, match=r"Missing values detected"):
+            gower.cpp_config.calculate_matrix(table, out, False)
 
     def test_clean_data_still_computes(self) -> None:
         gower, data = self._fitted_with_missing()

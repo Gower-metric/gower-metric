@@ -319,6 +319,57 @@ class TestCategoricalNaNTransform:
         assert np.isnan(result.to_numpy()[0, 0])
 
 
+@pytest.mark.parametrize("kind", ["datetime64", "timedelta64"])
+@pytest.mark.parametrize("feature", ["categorical_nominal", "binary_symmetric"])
+def test_zero_in_nanoseconds_keeps_its_label_kind(kind: str, feature: str) -> None:
+    data = np.array([[0], [10**9]], dtype=f"{kind}[ns]")
+    other = "timedelta64" if kind == "datetime64" else "datetime64"
+    options: dict[str, Any] = {f"handle_unseen_{feature}": "missing"}
+    gower = Gower(Config(feature_types={0: feature}, **options)).fit(data)
+
+    np.testing.assert_array_equal(gower.transform(pd.DataFrame(data)), [[0], [1]])
+    numbers = data.astype(np.int64)
+    objects = np.array([list(r) for r in numbers], dtype=object)
+    for table in (numbers, pd.DataFrame(numbers), objects):
+        np.testing.assert_array_equal(gower.transform(table), [[np.nan], [1]])
+    nullable = pd.DataFrame({0: pd.Series([10**9, None], dtype="Int64")})
+    assert calculate_matrix(gower, data, Y=nullable)[0, 0] == 1
+    assert gower(data[0], data[1]) == 1
+    assert np.isnan(gower(np.zeros(1, dtype=f"{other}[ns]"), data[1]))
+    codes: Any = gower.transform(pd.DataFrame(data))
+    for dtype in ("float64", "Float32", "Float64", "Int64"):
+        copied = codes.astype(dtype)
+        assert calculate_matrix(gower, data, Y=copied)[0, 1] == 1
+        assert gower(data[0], copied.iloc[1]) == 1
+
+
+@pytest.mark.parametrize("kind", ["datetime64[ns]", "timedelta64[ns]"])
+def test_nanoseconds_round_directly_to_float32(kind: str) -> None:
+    """The two integers lie just inside the midpoints around one float32."""
+    middle = 2**53 + 2**30
+    data = np.array([[0], [middle - 2**29 + 1], [middle + 2**29 - 1]], dtype=kind)
+    gower = Gower(Config(feature_types={0: "numeric"}, data_type=np.float32)).fit(data)
+
+    tables: list[Any] = [data, pd.DataFrame(data), list(data)]
+    for table in tables:
+        np.testing.assert_array_equal(gower.transform(table), [[0], [middle], [middle]])
+
+
+@pytest.mark.parametrize("kind", ["datetime64", "timedelta64"])
+def test_a_change_of_time_unit_keeps_the_same_float32(kind: str) -> None:
+    data = np.array([[0], [72057856030933]], dtype=f"{kind}[us]")
+    micros = pd.DataFrame(data)
+    nanos = pd.DataFrame(data.astype(f"{kind}[ns]"))
+    cfg = Config(
+        feature_types={0: "numeric"},
+        data_type=np.float32,
+        out_of_range="error",
+    )
+    gower = Gower(cfg).fit(micros)
+    np.testing.assert_array_equal(gower.transform(micros), gower.transform(nanos))
+    assert calculate_matrix(gower, micros, Y=nanos)[1, 1] == 0
+
+
 def test_transform_keeps_float32_values_beside_text() -> None:
     numbers = np.array([0.1, 0.5, 0.9], dtype=np.float32)
     rows: Any = list(zip(numbers, "aba", strict=True))

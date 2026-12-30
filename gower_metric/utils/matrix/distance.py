@@ -1,6 +1,7 @@
 # Copyright (c) 2025 - 2026 the gower-metric developers
 # SPDX-License-Identifier: MIT
 
+import os
 import sys
 import warnings
 from collections.abc import Generator, Iterable
@@ -88,8 +89,7 @@ def as_encoded(
         model (gower_metric.Gower): fitted Gower instance.
         X (DataFrameOrArray | Record): a table or a record.
         arr (AnyArray): ``X`` as an array.
-        beside (AnyArray | None): a record that may be raw, so accept no guess unless
-            all labels are numbers.
+        beside (AnyArray | None): another record that may still hold raw labels.
         alike (bool): the record beside this one surely holds codes.
 
     Returns:
@@ -110,16 +110,31 @@ def as_encoded(
         and arr.shape[-1:] == (model.n_feats,)
         and not np.isnan(arr[..., model.text_columns]).all()
     ):
+        # NumPy's tolist turns dates and durations in nanoseconds into integers.
+        if any(
+            np.fmin.reduce(arr[..., j], axis=None) < 0
+            or np.fmax.reduce(arr[..., j], axis=None) >= count
+            for j, count in model.time_code_counts.items()
+        ):
+            return None
         return arr if categories_survive(model, arr, file=True) else None
 
     if beside is not None:
         own = np.dtype(model.data_type)
         if arr.dtype == own != np.dtype(np.float64):
             return arr
-        if (
-            not model.only_numbers
-            or beside.dtype.kind not in "iuf"
-            or not categories_survive(model, beside)
+        if model.only_numbers:
+            if beside.dtype.kind not in "iuf" or not categories_survive(model, beside):
+                return None
+        elif (  # a float can be a code for "1", but is not the text itself
+            arr.dtype.kind != "f"
+            or (beside.dtype.kind in "iuf" and arr.dtype != own)
+            or arr.shape[-1:] != (model.n_feats,)
+            or not any(
+                not np.isnan(v) and v not in labels
+                for j, labels in model.text_labels.items()
+                for v in arr[..., j].flat
+            )
         ):
             return None
     if model.recoded:  # codes are floats, a raw label may be an integer
@@ -127,10 +142,21 @@ def as_encoded(
             raw = nullable or any(t.kind != "f" for t in types)
             if alike or model.only_numbers or not nullable:
                 raw &= any(types[j].type is not model.data_type for j in model.recoded)
-        elif isinstance(X, np.ndarray) or (alike and isinstance(X, pd.Series)):
+        elif isinstance(X, np.ndarray):
             raw = X.dtype.kind != "f"
         elif isinstance(X, pd.Series):  # pandas turns integers of a row into floats
-            raw = arr.dtype != np.dtype(model.data_type)
+            kind = getattr(X.dtype, "categories", X).dtype.kind
+            if alike:
+                raw = kind != "f" and (
+                    arr.dtype.kind != "f"
+                    or arr.shape != (model.n_feats,)
+                    or not any(not np.isnan(arr[j]) for j in model.text_labels)
+                )
+            else:
+                raw = kind in "iu" or (
+                    arr.dtype != np.dtype(model.data_type)
+                    and (beside is None or model.only_numbers)
+                )
         else:
             data_type = np.dtype(model.data_type)
             raw = any(
@@ -138,7 +164,7 @@ def as_encoded(
                 for row in X
             ) or any(
                 issubclass(t, (int, np.integer))
-                for t in {*map(type, np.asarray(X, dtype=object).flat)}
+                for t in {*map(type, as_array(X, object).flat)}
             )
         if raw:
             return None
@@ -227,12 +253,63 @@ def _as_native_matrix(
         return as_native(arr, X if record is None else record, model.data_type)
 
 
-def _shares_memory(out: FloatArray, table: object) -> bool:
+def _array_base(array: AnyArray) -> AnyArray:
+    """Find the original mapping, even under a view or a memoryview."""
+    while True:
+        base = array.base
+        if isinstance(base, memoryview):
+            base = base.obj
+        elif not isinstance(base, np.ndarray):  # as_strided wraps the base
+            base = getattr(base, "base", None)
+        if not isinstance(base, np.ndarray) or base is array:
+            return array
+        array = base
+
+
+def _shares_file(out: FloatArray, table: AnyArray) -> bool:
+    """Check the bytes of a second mapping that the contiguous output would write."""
+    target = _array_base(out)
+    if (
+        not isinstance(target, np.memmap)
+        or target.mode == "c"
+        or target.filename is None
+    ):
+        return False
+    source = _array_base(table)
+    if not isinstance(source, np.memmap) or source.filename is None:
+        return False
+    if source.filename != target.filename:
+        try:
+            if not os.path.samefile(source.filename, target.filename):
+                return False
+        except OSError:  # the file may no longer have its original name
+            return False
+
+    start = (
+        int(target.offset) + out.ctypes.data - target.ctypes.data - int(source.offset)
+    )
+    mapped = np.ndarray(source.nbytes, dtype=np.uint8, buffer=source)
+    return np.shares_memory(table, mapped[max(0, start) : max(0, start + out.nbytes)])
+
+
+def _shares_memory(
+    out: FloatArray,
+    table: object,
+    seen: set[int] | None = None,
+) -> bool:
     """Check the original buffers before columns or rows are combined into a copy."""
-    if type(table) is np.ndarray:
-        return np.shares_memory(out, table)
     parts: Iterable[object]
-    if isinstance(table, (list, tuple)):
+    if type(table) is np.ndarray:
+        if np.shares_memory(out, table) or (
+            out.base is not None and table.base is not None and _shares_file(out, table)
+        ):
+            return True
+        if table.dtype.kind != "O":
+            return False
+        if seen is None:
+            seen = set()
+        parts = (v for v in table.flat if isinstance(v, (np.ndarray, memoryview)))
+    elif isinstance(table, (list, tuple)):
         parts = (
             row
             for row in table
@@ -270,8 +347,15 @@ def _shares_memory(out: FloatArray, table: object) -> bool:
     ):
         parts = (np.ma.getdata(table), np.ma.getmask(table))
     else:
-        return np.shares_memory(out, np.asarray(getattr(table, "asi8", table)))
-    return any(_shares_memory(out, part) for part in parts)
+        return _shares_memory(out, np.asarray(getattr(table, "asi8", table)), seen)
+    for part in parts:
+        if seen is not None and type(table) is np.ndarray:
+            if id(part) in seen:
+                continue
+            seen.add(id(part))
+        if _shares_memory(out, part, seen):
+            return True
+    return False
 
 
 def _validate_out(
@@ -441,12 +525,23 @@ def calculate_matrix(
         Y = None
     others = cast("AnyArray", [Y] if _is_record(Y) else Y)
     record = None
-    if (
-        isinstance(Y, pd.Series)
-        and as_encoded(gower, X, _as_table(gower, X)) is not None
-    ):
-        record = Y
-        others = Y.to_numpy()[np.newaxis]  # a row beside an encoded table is encoded
+    if isinstance(Y, pd.Series):
+        table = _as_table(gower, X)
+        alike = as_encoded(gower, X, table) is not None
+        values = as_array(Y)
+        if (
+            values.shape == (gower.n_feats,)
+            and as_encoded(
+                gower,
+                Y,
+                values,
+                beside=None if alike else table,
+                alike=alike,
+            )
+            is not None
+        ):
+            record = Y
+            others = values[np.newaxis]
     data = _as_native_matrix(gower, X)
     data_y = None if Y is None else _as_native_matrix(gower, others, record)
     shape = (len(data), len(data) if data_y is None else len(data_y))

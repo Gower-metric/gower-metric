@@ -155,14 +155,25 @@ class TestConditionalDistances(BaseTest):
                 data_type=self.dtype,
             )
 
-    def test_value_error_on_too_small_threshold_coeff(self) -> None:
-        f_types: dict[int | str, str] = {
-            0: "numeric",
-        }
+    def test_ratio_scale_alone_fills_the_second_step(self) -> None:
+        Config(
+            feature_types={0: "categorical_nominal", 1: "ratio_scale_interval"},
+            conditional_distances=True,
+            data_type=self.dtype,
+        )
 
-        with pytest.raises(ValueError):
+    def test_value_error_on_no_second_step(self) -> None:
+        with pytest.raises(ValueError, match="second step"):
             Config(
-                feature_types=f_types,
+                feature_types={0: "categorical_nominal"},
+                conditional_distances=True,
+                data_type=self.dtype,
+            )
+
+    def test_value_error_on_too_small_threshold_coeff(self) -> None:
+        with pytest.raises(ValueError, match="threshold_coeff must be at least 1"):
+            Config(
+                feature_types={0: "categorical_nominal", 1: "numeric"},
                 conditional_distances=True,
                 conditional_distances_threshold_coeff=0,
                 data_type=self.dtype,

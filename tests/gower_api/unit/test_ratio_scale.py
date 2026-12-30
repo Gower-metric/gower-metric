@@ -36,6 +36,14 @@ def test_ratio_scale_range_ndarray() -> None:
             assert pytest.approx(dist, rel=1e-6) == expected[i, j]
 
 
+def test_ratio_scale_uses_the_interquartile_range() -> None:
+    data = np.arange(9.0).reshape(-1, 1)
+    cfg = Config(feature_types={0: "ratio_scale_interval"}, scale_method="iqr")
+    gower = Gower(cfg).fit(data)
+    assert gower.ratio_ranges[0] == 4
+    assert gower(data[0], data[2]) == 0.5
+
+
 def test_ratio_scale_range_pandas() -> None:
     data = pd.DataFrame({"value": [1.0, 2.0, 3.0, 1.0]})
 

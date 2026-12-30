@@ -14,11 +14,12 @@ import pandas as pd
 from gower_metric._typing import (
     FloatArray,
     FloatDType,
+    ObjectArray,
     Record,
     RecordKey,
     Transform,
 )
-from gower_metric.utils.to_array import as_array, to_array
+from gower_metric.utils.to_array import as_array, loses_unit, to_array
 
 DEFAULT_MAXSIZE = 4096
 MAXSIZE_WIDTH = 256
@@ -40,7 +41,7 @@ def _record_key(record: Record) -> RecordKey:
     """
     if isinstance(record, np.ndarray):
         flat = record if record.ndim == 1 else record.ravel()
-        return tuple(flat.tolist())
+        return tuple(flat if loses_unit(flat.dtype) else flat.tolist())
     if isinstance(record, (pd.Series, pd.DataFrame)):
         return tuple(to_array(record).tolist())
     # Iterating a flatiter would consume it, but NumPy sees the whole row.
@@ -192,7 +193,7 @@ class RowEncodeCache:
             tuple[FloatArray, FloatArray]: Contiguous encoded records.
 
         """
-        rows = np.vstack((to_array(a).reshape(1, -1), to_array(b).reshape(1, -1)))
+        rows = cast("ObjectArray", as_array([to_array(a), to_array(b)], object))
         try:
             encoded = np.asarray(transform(rows))
         except TypeError:  # dates beside the numbers they are encoded to

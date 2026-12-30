@@ -76,11 +76,20 @@ def _find_code(
     kinds: Container[type] = (),
 ) -> float:
     """Look a label up, also a date by its nanoseconds and the other way round."""
+    if isinstance(value, np.integer) and not isinstance(value, np.timedelta64):
+        value = int(value)
     if isinstance(value, (int, *_DATES)) and value not in codes:
         with suppress(ValueError, OverflowError):  # too far for nanoseconds
             if isinstance(value, _DATES) and getattr(value, "tz", None) is None:
+                # Finer units keep their NumPy labels even for whole nanoseconds.
+                native = value.asm8
+                if (
+                    isinstance(next(iter(codes), None), type(native))
+                    and native in codes
+                ):
+                    return codes[native]
                 value = value.value or np.nan  # 0 is an ordinary number
-            elif type(value) is int:
+            elif type(value) is int and value:
                 dates = (t(value) for t in _DATES if t in kinds)
                 value = next((d for d in dates if d in codes), value)
     return codes.get(value, np.nan)
@@ -105,8 +114,10 @@ def find_codes(
     )
     left = np.flatnonzero(np.isnan(found))
     cells: AnyArray = values[left]
-    if left.size and values.dtype == object:
-        cells = as_labels(cells)
+    if left.size and labels is None and cells.dtype.kind in "iu":
+        cells = cells.astype(object)  # integer nanoseconds from a pandas column
+    if left.size and cells.dtype == object:
+        cells = as_labels(cells, lookup=True)
         # which kinds of dates to try, told from the labels only if they are few
         kinds = {*map(type, codes)} if len(codes) <= len(cells) else _DATES
         found[left] = [_find_code(v, codes, kinds) for v in cells]

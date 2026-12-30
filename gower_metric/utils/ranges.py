@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MIT
 
 import warnings
+from contextlib import suppress
 from datetime import date, timedelta
 from typing import Any
 
@@ -11,48 +12,84 @@ from pandas.api.types import infer_dtype
 
 from gower_metric._typing import AnyArray, DataFrameOrArray, FloatArray, FloatDType
 from gower_metric.core.config import OutOfRangeStrategy
-from gower_metric.utils.to_array import as_array, column_values
+from gower_metric.utils.to_array import PER_NS, as_array, column_values
+
+_COMPLEX = "A numeric column holds complex numbers."
 
 _DATELESS = {
     "boolean",
     "decimal",
     "floating",
     "integer",
+    "integer-na",
     "mixed-integer-float",
     "string",
 }
 """What pandas calls objects that are numbers or text without any date."""
 
 
-def _in_nanoseconds(values: Any) -> FloatArray:
+def _in_nanoseconds(values: Any, dtype: FloatDType) -> FloatArray:
     """Return dates since 1970 and durations in nanoseconds, NaT as NaN."""
-    if values.dtype.str.endswith(("Y]", "M]")):
-        values = values.astype(f"{values.dtype.kind}8[s]")
-    unit = np.ones((), f"m8{values.dtype.str[3:]}") / np.timedelta64(1, "ns")
+    if values.dtype.str.endswith("[ns]") and issubclass(dtype, np.float32):
+        # A float64 intermediate can put an integer exactly on a float32 midpoint.
+        return np.where(np.isnat(values), np.nan, values.astype(dtype))
+    if values.dtype.kind == "M" and values.dtype.str.endswith(("Y]", "M]")):
+        values = values.astype("M8[D]")
     count = values.astype(np.int64)
+    if values.dtype.str.endswith(("ps]", "fs]", "as]", "Y]", "M]")):
+        name, step = np.datetime_data(values.dtype)
+        per_ns = PER_NS.get(name, 1)
+        if per_ns == 1:  # apply the multiple after converting a single month or year
+            step *= int(np.ones((), f"m8[{name}]").astype("m8[ns]").astype(np.int64))
+        numbers = np.empty(count.shape)
+        single = issubclass(dtype, np.float32)
+        for i, n in enumerate(count.flat):
+            ticks = int(n) * step
+            whole, part = divmod(ticks, per_ns)
+            if single and not part and -(2**63) <= whole < 2**63:
+                numbers.flat[i] = np.float32(np.int64(whole))
+            else:
+                numbers.flat[i] = ticks / per_ns
+        return np.where(np.isnat(values), np.nan, numbers)
+    unit = np.ones((), f"m8{values.dtype.str[3:]}") / np.timedelta64(1, "ns")
     low = count % 2**16  # both products are exact, so only their sum is rounded
-    return np.where(np.isnat(values), np.nan, (count - low) * unit + low * unit)
+    numbers = (count - low) * unit + low * unit
+    if issubclass(dtype, np.float32) and 1 < unit <= np.iinfo(np.int64).max:
+        limit = np.iinfo(np.int64).max // int(unit)
+        fits = (count >= -limit) & (count <= limit)
+        exact = np.where(fits, count, 0) * int(unit)
+        numbers = np.where(fits, exact.astype(dtype), numbers)
+    return np.where(np.isnat(values), np.nan, numbers)
 
 
-def _without_dates(column: AnyArray) -> AnyArray:
+def _without_dates(column: AnyArray, dtype: FloatDType) -> AnyArray:
     """Return a column of objects with its dates or durations in nanoseconds."""
     missing = pd.isna(column) | [v is np.ma.masked for v in column]
     cells = column[~missing]
-    if {*map(type, cells)} == {date}:
-        cells = cells.astype("datetime64[D]")
-    try:
-        known = pd.Series(cells).infer_objects()
-    except ValueError:  # pandas 3 knows no duration in months
-        known = pd.Series(cells, dtype=object)
-    if known.dtype.kind == "c":
-        return known.to_numpy()
+    kinds = {*map(type, cells)}
+    if any(issubclass(t, (complex, np.complexfloating)) for t in kinds):
+        raise TypeError(_COMPLEX)
     numbers = np.full(column.shape, np.nan)
-    if known.dtype.kind in "mM":
-        unit = f"{known.dtype.kind}8[{known.dt.unit}]"
-        numbers[~missing] = _in_nanoseconds(known.to_numpy(unit))
-        return numbers
-    if int in {*map(type, cells)}:  # what NumPy makes of a date in nanoseconds
-        cells[:] = [v.item() if isinstance(v, np.generic) else v for v in cells]
+    if np.datetime64 in kinds or np.timedelta64 in kinds:
+        if len(kinds) == 1 and len(units := {v.dtype for v in cells}) == 1:
+            numbers[~missing] = _in_nanoseconds(cells.astype(units.pop()), dtype)
+            return numbers
+    elif any(issubclass(t, (date, timedelta)) for t in kinds):
+        if kinds == {date}:
+            cells = cells.astype("datetime64[D]")
+        with suppress(ValueError):
+            known = pd.Series(cells).infer_objects()
+            if known.dtype.kind in "mM":
+                unit = f"{known.dtype.kind}8[{known.dt.unit}]"
+                numbers[~missing] = _in_nanoseconds(known.to_numpy(unit), dtype)
+                return numbers
+    if int in kinds:  # NumPy turns a nanosecond into an integer
+        cells[:] = [
+            v.item()
+            if isinstance(v, np.generic) and v.dtype.str.endswith("[ns]")
+            else v
+            for v in cells
+        ]
     for box, *types in (
         (pd.Timestamp, date, np.datetime64),
         (pd.Timedelta, timedelta, np.timedelta64),
@@ -63,7 +100,10 @@ def _without_dates(column: AnyArray) -> AnyArray:
             raise TypeError(msg)
         if any(dated):  # each in its own unit
             numbers[~missing] = [
-                _in_nanoseconds(v if isinstance(v, types[-1]) else box(v).to_numpy())
+                _in_nanoseconds(
+                    v if isinstance(v, types[-1]) else box(v).to_numpy(),
+                    dtype,
+                )
                 for v in cells
             ]
             return numbers
@@ -87,16 +127,15 @@ def as_floats(values: AnyArray, dtype: FloatDType = np.float64) -> FloatArray:
     if (
         values.dtype.kind == "O"
         and values.size
-        and infer_dtype(values) not in _DATELESS
+        and infer_dtype(values, skipna=False) not in _DATELESS
     ):
         if values.ndim > 1:
             return np.column_stack([as_floats(column, dtype) for column in values.T])
-        values = _without_dates(values)
+        values = _without_dates(values, dtype)
     if values.dtype.kind in "mM":
-        values = _in_nanoseconds(values)
+        values = _in_nanoseconds(values, dtype)
     if values.dtype.kind == "c":
-        msg = "A numeric column holds complex numbers."
-        raise TypeError(msg)
+        raise TypeError(_COMPLEX)
     with np.errstate(under="ignore"):
         try:
             result = values.astype(dtype)

@@ -33,6 +33,25 @@ OrdinalValueOrders = Mapping[Any, Sequence[str]]
 BinaryValueOrders = Mapping[Any, Sequence[object]]
 
 
+def check_binary_values(
+    binary_type: str,
+    col_idx: object,
+    values: Sequence[Any],
+) -> None:
+    """Check a binary order at configuration time and again when fitting."""
+    expected_binary_values = 2
+    if len(values) != expected_binary_values:
+        msg = (
+            f"Binary {binary_type} column {col_idx} must have exactly {expected_binary_values} values in order, "
+            f"got {len(values)}: {values}"
+        )
+        raise ValueError(msg)
+
+    if len(set(values)) != expected_binary_values or any(map(pd.isna, values)):
+        msg = f"Binary {binary_type} values for column {col_idx} must be unique and not missing, got {values}"
+        raise ValueError(msg)
+
+
 class Config(BaseModel, extra="forbid"):
     """Configuration object to initialize Gower.
 
@@ -363,23 +382,12 @@ class Config(BaseModel, extra="forbid"):
         if not info.data:  # pragma: no cover
             return v
 
-        expected_binary_values = 2
-
         binary_cols = {
             k for k, t in info.data.get("feature_types", {}).items() if t == binary_type
         }
 
         for col_idx, values in v.items():
-            if len(values) != expected_binary_values:
-                msg = (
-                    f"Binary {binary_type} column {col_idx} must have exactly {expected_binary_values} values in order, "
-                    f"got {len(values)}: {values}"
-                )
-                raise ValueError(msg)
-
-            if len(set(values)) != expected_binary_values or any(map(pd.isna, values)):
-                msg = f"Binary {binary_type} values for column {col_idx} must be unique and not missing, got {values}"
-                raise ValueError(msg)
+            check_binary_values(binary_type, col_idx, values)
 
         extra_cols = set(v.keys()) - binary_cols if binary_cols else set(v.keys())
         if extra_cols:

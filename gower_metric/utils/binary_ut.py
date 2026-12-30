@@ -7,6 +7,7 @@ import numpy as np
 import pandas as pd
 
 from gower_metric._typing import BinaryMetadata, ObjectArray, ValueOrder
+from gower_metric.core.config import check_binary_values
 from gower_metric.utils.to_array import as_labels
 
 MAX_BINARY_UNIQUE_VALUES = 2
@@ -63,6 +64,8 @@ def fit_binary_features(
         if binary_value_order is not None and j in binary_value_order:
             order = np.fromiter(binary_value_order[j], dtype=object)
             expected_vals = [*as_labels(order)]
+            kind = "binary_asymmetric" if asymmetric else "binary_symmetric"
+            check_binary_values(kind, j, expected_vals)
 
             unexpected = set(valid_values) - set(expected_vals)
             if unexpected:

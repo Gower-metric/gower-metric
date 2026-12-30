@@ -143,6 +143,24 @@ class TestHandleUnseenValidation:
 
 
 class TestBinaryValueOrderValidation:
+    @pytest.mark.parametrize("kind", ["binary_symmetric", "binary_asymmetric"])
+    @pytest.mark.parametrize("order", [[0], [0, 1, 2], [0, 0], [0, np.nan]])
+    def test_refit_checks_binary_order(self, kind: str, order: list[object]) -> None:
+        X = np.array([[0, 1], [0, 2]])
+        gower = Gower(Config(feature_types={0: kind, 1: "numeric"})).fit(X)
+        setattr(gower, f"{kind}_value_order", {0: order})
+        with pytest.raises(ValueError, match=kind):
+            gower.fit(X)
+
+    @pytest.mark.parametrize("kind", ["binary_symmetric", "binary_asymmetric"])
+    @pytest.mark.parametrize("column", [1, 2])
+    def test_refit_checks_binary_column(self, kind: str, column: int) -> None:
+        X = np.array([[0, 1], [1, 2]])
+        gower = Gower(Config(feature_types={0: kind, 1: "numeric"})).fit(X)
+        setattr(gower, f"{kind}_value_order", {column: [0, 1]})
+        with pytest.raises(ValueError, match=kind):
+            gower.fit(X)
+
     def test_asymmetric_wrong_count_raises(self) -> None:
         with pytest.raises(ValidationError, match="exactly 2 values"):
             Config(

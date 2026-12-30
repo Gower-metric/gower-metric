@@ -234,6 +234,29 @@ def test_a_record_may_be_a_list_with_a_masked_cell() -> None:
     np.testing.assert_array_equal(calculate_matrix(gower, rows), [[0, 1], [1, 0]])
 
 
+def test_a_masked_label_in_a_list_is_missing() -> None:
+    rows: Any = [["a", 0], ["b", 1], [np.ma.masked, 0]]
+    config = Config(feature_types={0: "categorical_nominal", 1: "numeric"})
+    gower = Gower(config).fit(rows)
+    assert np.isnan(np.asarray(gower.transform(rows))[2, 0])
+    assert calculate_matrix(gower, rows)[0, 2] == gower(rows[0], rows[2]) == 0
+    assert gower(rows[0], np.asarray(rows[2], dtype=object)) == 0
+
+
+@pytest.mark.filterwarnings("error::UserWarning")
+def test_a_mask_in_a_list_of_codes_keeps_the_other_codes() -> None:
+    X: Any = [["a", 0], ["b", 1]]
+    config = Config(
+        feature_types={0: "categorical_nominal", 1: "numeric"},
+        handle_unseen_categorical_nominal="missing",
+    )
+    gower = Gower(config).fit(X)
+    rows = np.asarray(gower.transform(X)).tolist()
+    rows[0][1] = np.ma.masked
+    assert calculate_matrix(gower, rows)[0, 1] == gower(rows[0], rows[1]) == 1
+    np.testing.assert_array_equal(calculate_matrix(gower, X, Y=rows[0]), [[0], [1]])
+
+
 def test_integers_under_a_mask_are_not_codes() -> None:
     table = np.array([["1", 0], ["2", 1], ["3", 2]], dtype=object)
     kinds = {0: "categorical_nominal", 1: "numeric"}
@@ -280,7 +303,7 @@ def test_dates_and_durations_agree_in_every_unit(kind: str, unit: str) -> None:
 @pytest.mark.parametrize("wrap", [np.asarray, pd.DataFrame, lambda Z: [*map(list, Z)]])
 def test_each_duration_counts_in_its_own_unit(wrap: Any) -> None:
     """Beside the same durations as a number of hours."""
-    stays: list[Any] = [(48, "h"), (2160, "m"), (1, "D"), (120, "h"), (0, "3M")]
+    stays: list[Any] = [(48, "h"), (144, "15m"), (1, "D"), (120, "h"), (0, "3M")]
     cells: Any = np.empty((6, 2), dtype=object)
     cells[:, 0] = [*(np.timedelta64(n, unit) for n, unit in stays), np.ma.masked]
     cells[:, 1] = [48, 36, 24, 120, 0, 48]
@@ -316,6 +339,82 @@ def test_complex_numbers_are_refused(wrap: Any) -> None:
         calculate_matrix(gower, Z)
     with pytest.raises(TypeError, match="complex"):
         gower(X[0], X[1] + 1j)
+
+
+def test_a_complex_number_among_numeric_strings_is_refused() -> None:
+    X = np.array([["1"], [np.complex64(2 + 1j)]], dtype=object)
+    with pytest.raises(TypeError, match="complex"):
+        Gower(Config(feature_types={0: "numeric"})).fit(X)
+
+
+def test_a_complex_nan_is_missing_even_if_its_real_part_is_finite() -> None:
+    X = np.array([1, 4, np.complex64(complex(1, np.nan))], dtype=object)
+    np.testing.assert_array_equal(as_floats(X), [1, 4, np.nan])
+
+
+@pytest.mark.parametrize("kind", ["M8", "m8"])
+@pytest.mark.parametrize(
+    ("unit", "step"),
+    [("ps", 1e-3), ("fs", 1e-6), ("as", 1e-9), ("2ns", 2), ("3ps", 0.003)],
+)
+def test_time_units_survive_an_object_cast(kind: str, unit: str, step: float) -> None:
+    X = np.array([[-1], [0], [1]], dtype=f"{kind}[{unit}]")
+    ns = np.array([[-step], [0], [step]])
+    gower = Gower(Config(feature_types={0: "numeric"}, data_type=np.float64)).fit(X)
+    np.testing.assert_array_equal(gower.transform(X), ns)
+    np.testing.assert_array_equal(calculate_matrix(gower, X, Y=ns).diagonal(), 0)
+    assert gower(X[2], list(X[2])) == 0
+
+
+@pytest.mark.parametrize("kind", ["M8", "m8"])
+@pytest.mark.parametrize("feature", ["categorical_nominal", "binary_symmetric"])
+def test_equal_labels_in_nanoseconds_and_picoseconds(kind: str, feature: str) -> None:
+    X = np.array([[5], [7]], dtype=f"{kind}[ns]")
+    Y = X.astype(f"{kind}[ps]")
+    options: dict[str, Any] = {f"handle_unseen_{feature}": "missing"}
+    config = Config(feature_types={0: feature}, **options)
+    gower = Gower(config).fit(X)
+    np.testing.assert_array_equal(gower.transform(Y), gower.transform(X))
+    nearby = np.array([[5000], [5001]], dtype=f"{kind}[ps]")
+    np.testing.assert_array_equal(gower.transform(nearby), [[0], [np.nan]])
+    both = np.array([[X[0, 0]], [Y[0, 0]], [X[1, 0]]], dtype=object)
+    np.testing.assert_array_equal(gower.fit_transform(both), [[0], [0], [1]])
+    assert gower(X[0], Y[0]) == 0
+    assert calculate_matrix(gower.fit(nearby), nearby)[0, 1] == 1
+    assert gower(nearby[0], pd.DataFrame(X).iloc[0]) == 0
+
+
+def test_whole_nanoseconds_round_once_even_in_picoseconds() -> None:
+    X = np.array([[0], [2**53 + 2**29 + 1]], dtype="m8[ns]")
+    Y = X.astype("m8[ps]")
+    gower = Gower(Config(feature_types={0: "numeric"}, data_type=np.float32)).fit(X)
+    np.testing.assert_array_equal(gower.transform(Y), gower.transform(X))
+    ticks = np.array([3_074_457_345_618_258_872], dtype="m8[3ps]")
+    assert as_floats(ticks, np.float32)[0] == np.float32(9_223_372_036_854_776)
+
+
+def test_a_duration_has_one_value_for_every_partner() -> None:
+    gower: Any = Gower(Config(feature_types={0: "numeric"}, data_type=np.float64))
+    gower.fit(np.array([[0], [2000]]))
+    a, b, c = [np.timedelta64(1000, "ps")], [0], [np.timedelta64(0, "ps")]
+    for row in (a, np.asarray(a)):
+        assert gower(row, c) == gower(row, b) == gower(row, c) == 0.0005
+        assert gower(row, [1000]) == 0.4995
+
+
+def test_a_year_and_twelve_months_are_the_same_duration() -> None:
+    years = np.array([[0], [1], [2]], dtype="m8[Y]")
+    months = years.astype("m8[M]")
+    gower = Gower(Config(feature_types={0: "numeric"})).fit(years)
+    np.testing.assert_array_equal(
+        gower.transform(years),
+        years.astype("m8[ns]").astype(np.float32),
+    )
+    np.testing.assert_array_equal(
+        calculate_matrix(gower, years, Y=months).diagonal(),
+        0,
+    )
+    assert gower(years[1], list(months[1])) == 0
 
 
 def test_python_dates_are_numbers_and_do_not_mix_with_others() -> None:

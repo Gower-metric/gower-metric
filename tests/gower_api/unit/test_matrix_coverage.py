@@ -174,6 +174,10 @@ class TestMatrixCompute:
 
     def test_columns_in_another_order_are_refused(self) -> None:
         """A table with the columns of ``fit`` reordered is not read by position."""
+
+        class Row(pd.Series):
+            pass
+
         X = pd.DataFrame({"n": [0, 1, 0, 1], "b": [0, 0, 1, 1]})
         config = Config(feature_types={"n": "numeric", "b": "binary_asymmetric"})
         gower = Gower(config).fit(X)
@@ -184,6 +188,9 @@ class TestMatrixCompute:
             calculate_matrix(gower, other)
         with pytest.raises(ValueError, match="order they had in fit"):
             gower.transform([other.iloc[1]])  # type: ignore[arg-type]
+        rows: Any = [X.iloc[0].to_numpy(), Row(other.iloc[1])]
+        with pytest.raises(ValueError, match="order they had in fit"):
+            calculate_matrix(gower, X, Y=rows)
         with pytest.raises(ValueError, match="order they had in fit"):
             calculate_matrix(gower, X.to_numpy(), Y=other)
         with (

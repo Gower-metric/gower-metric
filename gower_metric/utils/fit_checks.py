@@ -107,8 +107,12 @@ def check_column_order(model: "Gower", *tables: object) -> None:
         fitted = model.fitted_columns
         if fitted is None:
             return
-        if isinstance(table, (list, tuple)) and pd.Series in {*map(type, table)}:
-            check_column_order(model, *table)
+        if isinstance(table, (list, tuple)) and any(
+            issubclass(t, pd.Series) for t in {*map(type, table)}
+        ):
+            for row in table:
+                if isinstance(row, pd.Series):
+                    check_column_order(model, row)
         if not isinstance(table, (pd.DataFrame, pd.Series)):
             continue
         columns = table.axes[-1]

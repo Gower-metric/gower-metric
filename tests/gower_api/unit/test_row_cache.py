@@ -13,7 +13,6 @@ import weakref
 from collections import OrderedDict
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import suppress
 from datetime import datetime
 from decimal import Decimal
 from typing import Any
@@ -535,10 +534,31 @@ class TestUncacheableRecords:
         gower = Gower(config).fit(rows)
         x = pd.Series([2**60 + 2, None], dtype=object).astype("category")
         y = np.array(x.tolist(), dtype=object)
-        with suppress(ValueError):  # pandas may round a large integer beside NaN
-            gower(x, rows[0])
+        for row in (x, y):
+            with pytest.raises(ValueError, match="unknown categories"):
+                gower(row, rows[0])
+
+    @pytest.mark.parametrize("dtype", ["category", "Int64"])
+    def test_a_gap_in_a_row_does_not_round_a_label(self, dtype: Any) -> None:
+        rows = np.array([[2**53, 0], [7, 1]])
+        config = Config(
+            feature_types={0: "categorical_nominal", 1: "numeric"},
+            data_type=np.float64,
+        )
+        gower = Gower(config).fit(rows)
+        pair_rows: Any = [
+            pd.Series([n, None], dtype=object).astype(dtype) for n in (2**53, 2**53 + 1)
+        ]
+        known, unseen = pair_rows
+        assert gower(known, rows[0]) == 0
+        for pair in ((known, unseen), (unseen, known)):
+            with pytest.raises(ValueError, match="unknown categories"):
+                gower(*pair)
         with pytest.raises(ValueError, match="unknown categories"):
-            gower(y, rows[0])
+            gower.transform(pair_rows)
+        for table in (rows, gower.transform(rows)):
+            with pytest.raises(ValueError, match="unknown categories"):
+                calculate_matrix(gower, table, Y=unseen)
 
     def test_overflow_is_checked_again(self) -> None:
         rows = np.array([[0, "a"], [1, "b"]], dtype=object)
