@@ -233,6 +233,20 @@ class TestOutOfRangeMatrix:
                 gower.transform(rows.assign(b=0.2))
             assert np.geterr()["under"] == "raise"
 
+    @pytest.mark.parametrize("kind", NUMERIC_TYPES)
+    def test_iqr_keeps_quarter_steps_after_translation(self, kind: FeatureType) -> None:
+        cfg = Config(
+            feature_types={0: kind},
+            data_type=np.float64,
+            scale_method="iqr",
+        )
+        # In steps from the minimum the quartiles are 1.5 and 5.75.
+        rows = 1e20 + np.spacing(1e20) * np.array([[8], [2], [5], [0], [np.nan]])
+        with pytest.warns(UserWarning, match="stores its values in steps"):
+            gower = Gower(cfg).fit(rows)
+        assert gower(rows[1], rows[2]) == 3 / 4.25
+        assert calculate_matrix(gower, rows)[1, 2] == 3 / 4.25
+
     def test_subnormal_quartiles_with_underflow_set_to_raise(self) -> None:
         rows = np.arange(6.0).reshape(-1, 1) * 1e-310
         cfg = Config(

@@ -4,6 +4,7 @@
 import warnings
 from contextlib import suppress
 from datetime import date, timedelta
+from fractions import Fraction
 from typing import Any
 
 import numpy as np
@@ -181,6 +182,16 @@ def scale_span(valid: FloatArray, method: str) -> float:
     if method == "range":
         span = valid.max() - valid.min()
     elif method == "iqr":
+        if valid.size > 1 and valid.dtype.kind in "fiu" and np.isfinite(valid).all():
+            # The linear quartiles use mirrored positions. Interpolate the
+            # two gaps exactly so a large offset cannot erase a quarter step.
+            i, r = divmod(valid.size - 1, 4)
+            indices = [i, i + 1, -i - 2, -i - 1]
+            points = np.partition(valid, indices, axis=None)[indices]
+            a, b, c, d = (Fraction(*x.as_integer_ratio()) for x in points.tolist())
+            with suppress(OverflowError):
+                return float(((4 - r) * (d - a) + r * (c - b)) / 4)
+        # Preserve NumPy's handling of non-finite inputs and overflowing spans.
         with np.errstate(under="ignore"):
             q75, q25 = np.percentile(valid, [75, 25])
         span = q75 - q25
@@ -207,7 +218,8 @@ def get_numeric_ranges(
 
     Returns:
         FloatArray:
-            - 1D array of length len(indices), where each entry is max(X[:, idx]) - min(X[:, idx]). For now we ignore NaNs. If all values are NaN or constant, range is set to 0.0.
+            - One range or interquartile range per selected column, ignoring
+              NaNs. A constant or entirely missing column has a span of zero.
 
     """
     ranges = np.empty(len(indices), dtype=float)

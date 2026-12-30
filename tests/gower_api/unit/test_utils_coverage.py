@@ -55,6 +55,15 @@ class TestScaleMethod:
         # The quartiles, by linear interpolation, are 3.25 and 7.75.
         assert result == 4.5
 
+    def test_iqr_rounds_only_the_final_difference(self) -> None:
+        offset = np.longdouble(2) ** np.finfo(np.longdouble).nmant
+        assert scale_span(offset + np.arange(4, dtype=np.longdouble), "iqr") == 1.5
+        step = np.finfo(float).smallest_subnormal
+        top = np.finfo(float).max
+        with np.errstate(all="raise"):
+            assert scale_span(np.array([0.0, 3 * step]), "iqr") == 2 * step
+            assert scale_span(np.array([-top, top]), "iqr") == top
+
     def test_unknown_method_raises(self) -> None:
         with pytest.raises(ValueError, match="Unknown method"):
             scale_span(np.array([1.0, 2.0]), "bad_method")
