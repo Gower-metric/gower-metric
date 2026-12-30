@@ -26,6 +26,7 @@ from gower_metric.core.exceptions import SharedMemoryError
 from gower_metric.utils.cpp_middleware.config_builder import (
     CLASSES_BY_ITEMSIZE,
     as_fitted,
+    publish,
     unshared,
 )
 from gower_metric.utils.fit_checks import check_column_order
@@ -331,7 +332,7 @@ def calculate_matrix(
         own = unshared(gower)
         own.fit(X)
         if not gower.is_fitted:  # a fit in another thread goes first
-            object.__setattr__(gower, "__dict__", own.__dict__)
+            publish(gower, own)
         gower = own
         msg = "Calling .fit(X) inside .matrix(X)."
         warnings.warn(msg, UserWarning, stacklevel=2)

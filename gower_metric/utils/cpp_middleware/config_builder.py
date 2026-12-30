@@ -1,6 +1,8 @@
 # Copyright (c) 2025 - 2026 the gower-metric developers
 # SPDX-License-Identifier: MIT
 
+import os
+import threading
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -50,24 +52,62 @@ _NO_FLOAT16 = (
 )
 
 
+_publishing = threading.RLock()
+
+
+def _renew_lock() -> None:
+    """Replace the lock in the child after a fork."""
+    global _publishing  # noqa: PLW0603
+    _publishing = threading.RLock()
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_renew_lock)
+
+
+def publish(model: "Gower", fitted: "Gower | None") -> None:
+    """Replace the fit without queuing an old __dict__ on free-threaded Python."""
+    state = (
+        vars(fitted)
+        if fitted is not None
+        else {"_is_fitted": False, "_fitted_settings": {}}
+    )
+    with _publishing:
+        old = vars(model).copy()  # run callbacks only after every field is in place
+        vars(model).update(state)
+    del old
+
+
 def unshared(model: "Gower") -> "Gower":
     """Return a model to fit, which a ``fit`` in another thread does not reach."""
-    if type(model).__base__ is not object or "fit" in vars(model):
+    if (
+        type(model).__base__ is not object
+        or "fit" in vars(model)
+        or "_is_fitted" not in vars(model)
+    ):
         return model  # its own fit may know only this object
     view = object.__new__(type(model))
-    object.__setattr__(view, "__dict__", model.__dict__)  # fit makes a new one
+    vars(view).update(vars(model))
     return view
 
 
 def as_fitted(model: "Gower") -> "Gower":
     """Return the model as it is now, which a ``fit`` in another thread leaves alone."""
     view = object.__new__(type(model))
-    object.__setattr__(view, "__dict__", model.__dict__)  # fit makes a new one
+    vars(view).update(vars(model))
     if not view.is_fitted:
         msg = "Operation not allowed: model is not fitted"
         raise IllegalStateError(msg)
+    if type(view).__base__ is object:
+        vars(view).update(view._fitted_settings)  # noqa: SLF001
+    else:  # a subclass can keep a setting behind a property
+        vars(view)["_is_fitted"] = False
+        for key, value in view._fitted_settings.items():  # noqa: SLF001
+            if key != "cpp_config":
+                object.__setattr__(view, key, value)
     if view.cpp_config is None:  # after unpickling
-        view.cpp_config = build_cpp_config(view)
+        object.__setattr__(view, "cpp_config", build_cpp_config(view))
+    vars(view)["_is_fitted"] = True
     return view
 
 
@@ -185,8 +225,11 @@ def build_cpp_config(self: "Gower") -> CppConfig | CppConfigF | CppConfigH:
         if other.any():
             recoded.append(j)
     # at once: another thread may already read them
-    self.text_columns = text_columns
-    self.recoded, self.only_numbers = recoded, only_numbers
+    vars(self).update(
+        text_columns=text_columns,
+        recoded=recoded,
+        only_numbers=only_numbers,
+    )
 
     cfg = config_cls()
     cfg.configure_arguments(data)  # type: ignore[arg-type]

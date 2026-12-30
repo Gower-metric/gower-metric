@@ -96,7 +96,7 @@ class Config(BaseModel, extra="forbid"):
     data_type: type[np.floating] | None = np.float32
     scale_method: Literal["range", "iqr"] = "range"
     discretization: Literal["silverman", "knn"] | None = None
-    silverman_constant: float = Field(default=1.06, gt=0)
+    silverman_constant: float = Field(default=1.06, gt=0, allow_inf_nan=False)
     missing_strategy: Literal["ignore", "max_dist", "raise_error"] = "ignore"
     categorical_ordinal_values_order: OrdinalValueOrders | None = Field(
         default={},
@@ -136,7 +136,11 @@ class Config(BaseModel, extra="forbid"):
         for key, val in v.items():
             whole = int(key) if isinstance(key, float) and key.is_integer() else key
             try:
-                column = str(whole) if isinstance(whole, str) else operator.index(whole)
+                column = (
+                    str.__str__(whole)
+                    if isinstance(whole, str)
+                    else operator.index(whole)
+                )
             except TypeError:
                 msg = f"Invalid key {key!r}: must be a column name (str) or position (int)"
                 raise ValueError(msg) from None
@@ -149,35 +153,50 @@ class Config(BaseModel, extra="forbid"):
             checked[column] = val
         return checked
 
+    @field_validator("data_type")
+    @classmethod
+    def check_data_type(cls, v: type[np.floating] | None) -> type[np.floating] | None:
+        """Require a concrete floating-point type."""
+        if v is not None and not issubclass(
+            v,
+            (np.float16, np.float32, np.float64, np.longdouble),
+        ):
+            msg = "data_type must be a concrete type such as numpy.float32 or numpy.float64."
+            raise ValueError(msg)
+        return v
+
     @model_validator(mode="after")
     def check_silverman_constant(self) -> "Config":
-        """Validate the Silverman constant.
-
-        If the user explicitly sets ``silverman_constant`` verify that ``discretization='silverman'``.
-        Also if the user explicitly sets ``k_neighbors`` verify that ``discretization='knn'``.
+        """Reject non-default settings that the selected methods would ignore.
 
         Returns:
             Config: The validated config instance.
 
         Raises:
-            UserWarning: If a constant was explicitly set without the required discretization method.
+            ValueError: If a setting requires another method.
 
         """
         if (
-            "silverman_constant" in self.model_fields_set
+            self.silverman_constant != Config.model_fields["silverman_constant"].default
             and self.discretization != "silverman"
         ):
             msg = (
                 "silverman_constant requires discretization='silverman', "
                 f"got discretization={self.discretization!r}"
             )
-            raise UserWarning(msg)
-        if "k_neighbors" in self.model_fields_set and self.discretization != "knn":
+            raise ValueError(msg)
+        if self.k_neighbors is not None and self.discretization != "knn":
             msg = (
                 "k_neighbors require discretization='knn', "
                 f"got discretization={self.discretization!r}"
             )
-            raise UserWarning(msg)
+            raise ValueError(msg)
+        if (
+            self.conditional_distances_threshold_coeff != 1
+            and not self.conditional_distances
+        ):
+            msg = "conditional_distances_threshold_coeff requires conditional_distances=True."
+            raise ValueError(msg)
         return self
 
     @field_validator("categorical_ordinal_values_order")

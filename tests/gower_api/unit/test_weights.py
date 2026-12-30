@@ -77,13 +77,15 @@ def test_weights_key_without_a_column_of_its_own_raises(
 
 
 @pytest.mark.parametrize("target", ["Config", "Gower"])
-def test_weight_set_after_config_is_refused_at_fit(target: str) -> None:
-    """Fit refuses a bad weight set on the model, or on the Config before the model."""
+def test_weight_set_after_config_is_refused(target: str) -> None:
+    """Check a changed weight when building the model or fitting it."""
     cfg = Config(feature_types={0: "numeric", 1: "numeric"})
     if target == "Config":
         cfg.feature_weights = {0: 1.0, 1: -1.0}
+        with pytest.raises(ValueError, match="finite and non-negative"):
+            Gower(cfg)
+        return
     gower = Gower(cfg)
-    if target == "Gower":
-        gower.feature_weights = {0: 1.0, 1: -1.0}
+    gower.feature_weights = {0: 1.0, 1: -1.0}
     with pytest.raises(ValueError, match="finite and non-negative"):
         gower.fit(np.array([[0.0, 0.0], [1.0, 2.0]]))

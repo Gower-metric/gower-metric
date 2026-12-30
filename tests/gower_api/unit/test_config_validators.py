@@ -3,18 +3,47 @@
 
 """Tests for Config field validators."""
 
+from enum import Enum
+
 import numpy as np
+import pandas as pd
 import pytest
 from pydantic import ValidationError
 
-from gower_metric import Config
+from gower_metric import Config, Gower
 from gower_metric.core.config import OutOfRangeStrategy
 from gower_metric.utils.discretization_types import knn, silverman
 
 DEFAULT_DTYPE = np.float64
 
 
+def test_explicit_defaults_round_trip() -> None:
+    cfg = Config(feature_types={0: "numeric"}, k_neighbors=None)
+    assert Config(**cfg.model_dump()) == cfg
+
+
+def test_abstract_float_type_raises() -> None:
+    class Abstract(np.floating):
+        pass
+
+    for dtype in (np.floating, Abstract):
+        with pytest.raises(ValidationError, match="data_type"):
+            Config(feature_types={0: "numeric"}, data_type=dtype)
+
+
 class TestFeatureTypeValidation:
+    def test_enum_column_names(self) -> None:
+        Column = Enum("Column", {"AGE": "age", "CODE": "0"}, type=str)
+
+        data = pd.DataFrame([[0, 1], [1, 0]], columns=list(Column))
+        cfg = Config(
+            feature_types=dict.fromkeys(Column, "numeric"),
+            feature_weights={Column.CODE: 3},
+        )
+        model = Gower(cfg).fit(data)
+        np.testing.assert_array_equal(model.weights, [1, 3])
+        np.testing.assert_array_equal(model.fit(data.to_numpy()).weights, [1, 3])
+
     def test_invalid_feature_type_raises(self) -> None:
         with pytest.raises(ValidationError, match="Invalid feature type"):
             Config(feature_types={0: "unknown_type"}, data_type=DEFAULT_DTYPE)
@@ -164,6 +193,16 @@ class TestBinaryValueOrderValidation:
 
 
 class TestConditionalDistancesValidation:
+    def test_threshold_without_conditional_distances_raises(self) -> None:
+        with pytest.raises(
+            ValidationError,
+            match="conditional_distances_threshold_coeff",
+        ):
+            Config(
+                feature_types={0: "numeric"},
+                conditional_distances_threshold_coeff=2,
+            )
+
     def test_invalid_conditional_distances_type(self) -> None:
         """Pydantic Literal[True, False] catches non-bool values."""
         with pytest.raises(ValidationError):
@@ -233,11 +272,11 @@ class TestSilvermanConstantConfigValidation:
         assert cfg.silverman_constant == c
 
     def test_set_silverman_constant_without_discretization_raises(self) -> None:
-        with pytest.raises(UserWarning):
+        with pytest.raises(ValidationError, match="silverman_constant"):
             Config(feature_types={0: "numeric"}, silverman_constant=0.9)
 
     def test_set_silverman_constant_with_discretization_knn_raises(self) -> None:
-        with pytest.raises(UserWarning):
+        with pytest.raises(ValidationError, match="silverman_constant"):
             Config(
                 feature_types={0: "numeric"},
                 silverman_constant=0.9,
@@ -245,19 +284,19 @@ class TestSilvermanConstantConfigValidation:
             )
 
     def test_set_knn_constant_without_discretization_raises(self) -> None:
-        with pytest.raises(UserWarning):
+        with pytest.raises(ValidationError, match="k_neighbors"):
             Config(feature_types={0: "numeric"}, k_neighbors=3)
 
     def test_set_knn_constant_with_discretization_silverman_raises(self) -> None:
-        with pytest.raises(UserWarning):
+        with pytest.raises(ValidationError, match="k_neighbors"):
             Config(
                 feature_types={0: "numeric"},
                 k_neighbors=3,
                 discretization=silverman.NAME,
             )
 
-    @pytest.mark.parametrize("invalid_value", [0, -1.0, -0.001])
-    def test_non_positive_value_raises(self, invalid_value: float) -> None:
+    @pytest.mark.parametrize("invalid_value", [0, -1.0, -0.001, np.inf])
+    def test_invalid_constant_raises(self, invalid_value: float) -> None:
         with pytest.raises(ValidationError):
             Config(
                 feature_types={0: "numeric"},

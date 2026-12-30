@@ -1,6 +1,7 @@
 # Copyright (c) 2025 - 2026 the gower-metric developers
 # SPDX-License-Identifier: MIT
 
+from functools import cached_property
 from typing import Any
 
 import numpy as np
@@ -10,6 +11,24 @@ import pytest
 from gower_metric import Config, Gower
 
 DEFAULT_DTYPE = np.float64
+
+
+def test_model_checks_changes_made_to_the_config() -> None:
+    class Extended(Config, extra="allow"):
+        tag: str = "extra"
+
+        @cached_property
+        def count(self) -> int:
+            return len(self.feature_types)
+
+    config = Extended.model_validate({"feature_types": {0: "numeric"}, "label": "age"})
+    assert config.count == 1
+    Gower(config)
+    with pytest.raises(ValueError, match="typo"):
+        Gower(Config(feature_types={0: "numeric"}).model_copy(update={"typo": 1}))
+    config.discretization = "silvermann"  # type: ignore[assignment]
+    with pytest.raises(ValueError, match="discretization"):
+        Gower(config)
 
 
 def test_models_of_one_config_share_no_setting() -> None:

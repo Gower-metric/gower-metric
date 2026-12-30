@@ -2,7 +2,6 @@
 # SPDX-License-Identifier: MIT
 
 import sys
-from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
@@ -36,6 +35,7 @@ from gower_metric.utils.categorical_ut import (
 from gower_metric.utils.cpp_middleware.config_builder import (
     as_fitted,
     build_cpp_config,
+    publish,
     unshared,
 )
 from gower_metric.utils.discretization_types import (
@@ -78,6 +78,8 @@ if TYPE_CHECKING:
 
     from gower_metric.cpp import CppConfig, CppConfigF, CppConfigH
 
+    _CppConfig = CppConfig | CppConfigF | CppConfigH
+
 _KEYED_BY_COLUMN = {
     "feature_types": "",
     "categorical_ordinal_values_order": " specified for categorical ordinal values",
@@ -88,13 +90,6 @@ _KEYED_BY_COLUMN = {
 
 _BLOCK = 1024
 """Rows whose numeric columns ``transform`` reads together."""
-
-
-def _copied(setting: Any) -> Any:
-    """Return a copy of a mapping in a ``Config``, which other models may use too."""
-    if not isinstance(setting, Mapping):
-        return setting
-    return {k: v.copy() if hasattr(v, "copy") else v for k, v in setting.items()}
 
 
 def _equal(a: Any, b: Any) -> bool:
@@ -140,9 +135,15 @@ class Gower:
             >>> gower = Gower(cfg)
 
         """
+        # A Config can change after validation. Validate and copy its fields again.
+        fields = vars(config).copy()
+        for key in fields.keys() - Config.model_fields.keys():
+            if key in type(config).model_fields or key not in config.model_fields_set:
+                del fields[key]
+        config = Config.model_validate(fields)
         self.feature_types: dict[int | str, str] = dict(config.feature_types)
 
-        self.feature_weights = _copied(config.feature_weights)
+        self.feature_weights = config.feature_weights
 
         self.data_type: FloatDType = (
             config.data_type if config.data_type is not None else np.float32
@@ -164,8 +165,8 @@ class Gower:
         self.scale_method: str = config.scale_method
 
         self.missing_strategy: str = config.missing_strategy
-        self.categorical_ordinal_values_order: OrdinalValueOrders | None = _copied(
-            config.categorical_ordinal_values_order,
+        self.categorical_ordinal_values_order: OrdinalValueOrders | None = (
+            config.categorical_ordinal_values_order
         )
 
         self.categorical_ordinal_calculation_type = (
@@ -184,13 +185,13 @@ class Gower:
         )
 
         self.handle_unseen_binary_asymmetric = config.handle_unseen_binary_asymmetric
-        self.binary_asymmetric_value_order: BinaryValueOrders | None = _copied(
-            config.binary_asymmetric_value_order,
+        self.binary_asymmetric_value_order: BinaryValueOrders | None = (
+            config.binary_asymmetric_value_order
         )
 
         self.handle_unseen_binary_symmetric = config.handle_unseen_binary_symmetric
-        self.binary_symmetric_value_order: BinaryValueOrders | None = _copied(
-            config.binary_symmetric_value_order,
+        self.binary_symmetric_value_order: BinaryValueOrders | None = (
+            config.binary_symmetric_value_order
         )
 
         self.handle_unseen_categorical_nominal = (
@@ -204,10 +205,10 @@ class Gower:
         self.skip_oor: bool = config.skip_out_of_range_validation
 
         self._is_fitted: bool = False
+        self._fitted_settings: dict[str, Any] = {}
         self._names: dict[tuple[str, object], object] = {}
         self._placed: dict[str, dict[object, object] | None] = {}
         self._row_cache = RowEncodeCache()
-        self.cpp_config: CppConfig | CppConfigF | CppConfigH | None = None
         self.binary_symmetric_metadata: dict[int, BinaryMetadata] = {}
         self.binary_asymmetric_metadata: dict[int, BinaryMetadata] = {}
         self.nominal_metadata: dict[int, FittedEncoder] = {}
@@ -219,6 +220,15 @@ class Gower:
         self.n_feats: int = 0
         self.fitted_columns: pd.Index[Any] | None = None
         self.weights: FloatArray = np.array([])
+
+    @property
+    def cpp_config(self) -> "_CppConfig | None":
+        """The native config belongs to the fit that created it."""
+        return self._fitted_settings.get("cpp_config")
+
+    @cpp_config.setter
+    def cpp_config(self, value: "_CppConfig | None") -> None:
+        self._fitted_settings["cpp_config"] = value
 
     @property
     def is_fitted(self) -> bool:
@@ -235,11 +245,11 @@ class Gower:
         """Return picklable state, dropping the native config handle.
 
         Returns:
-            dict[str, object]: Instance ``__dict__`` with ``cpp_config`` set to None.
+            dict[str, object]: Instance state without the native config.
 
         """
         state = self.__dict__.copy()
-        state["cpp_config"] = None
+        state["_fitted_settings"] = {**state["_fitted_settings"], "cpp_config": None}
         names = state["fitted_columns"]
         if names is not None:  # plain names, which every pandas can read
             plain = [*map(plain_name, names.tolist())]
@@ -255,14 +265,36 @@ class Gower:
 
         """
         self.__dict__.update(state)
-        self.__dict__.setdefault("cpp_config", None)
+        self.__dict__.pop("cpp_config", None)
         self.__dict__.setdefault("fitted_columns", None)
         self.__dict__.setdefault("_names", {})
         self.__dict__.setdefault("_placed", {})
         self.__dict__.setdefault("_row_cache", RowEncodeCache())
+        if "_fitted_settings" not in state:
+            vars(self)["_fitted_settings"] = self._settings() if self.is_fitted else {}
+
+    def _settings(self) -> dict[str, Any]:
+        """Keep the settings that transform and the native kernel read after fit."""
+        return {
+            "cpp_config": None,
+            "feature_types": dict(self.feature_types),
+            "data_type": self.data_type,
+            "missing_strategy": self.missing_strategy,
+            "out_of_range": self.out_of_range,
+            "skip_oor": self.skip_oor,
+            "categorical_ordinal_calculation_type": self.categorical_ordinal_calculation_type,
+            "conditional_distances": self.conditional_distances,
+            "conditional_distances_threshold_coeff": self.conditional_distances_threshold_coeff,
+            "handle_unseen_binary_asymmetric": self.handle_unseen_binary_asymmetric,
+            "handle_unseen_binary_symmetric": self.handle_unseen_binary_symmetric,
+            "handle_unseen_categorical_nominal": self.handle_unseen_categorical_nominal,
+            "handle_unseen_categorical_ordinal": self.handle_unseen_categorical_ordinal,
+        }
 
     def fit(self, X: DataFrameOrArray) -> "Self":
         """Fit the Gower model by computing numeric feature ranges.
+
+        Changes to model settings take effect on the next fit.
 
         Args:
             X (DataFrameOrArray): shape of (n_samples, n_features).
@@ -306,17 +338,15 @@ class Gower:
             msg = "Sparse matrices are currently not supported as direct input. Please convert to dense."
             raise ValueError(msg)
 
-        # fit a copy, so that an error leaves the settings of this model as they were
-        # (object.__setattr__, since a subclass may have its own)
+        # Fit a copy so a running call can keep reading the previous fit.
         new = object.__new__(type(self))
-        unfitted = {"_is_fitted": False, "cpp_config": None}
-        object.__setattr__(new, "__dict__", {**self.__dict__, **unfitted})
+        vars(new).update(self.__dict__, _is_fitted=False, _fitted_settings={})
         try:
             Gower._fit(new, X)
         except BaseException:  # and no stale model
-            object.__setattr__(self, "__dict__", {**self.__dict__, **unfitted})
+            publish(self, None)
             raise
-        object.__setattr__(self, "__dict__", new.__dict__)
+        publish(self, new)
         return self
 
     def _fit(self, X: DataFrameOrArray) -> None:  # noqa: C901, PLR0912, PLR0915
@@ -338,9 +368,12 @@ class Gower:
             if isinstance(k, str) and getattr(self, s) is last.get(s)
         }
         if cols is not None:
-            names: dict[tuple[str, object], object] = {
-                ("", i): k if isinstance(k, str) else i for i, k in enumerate(cols)
-            }
+            names: dict[tuple[str, object], object] = {}
+            positions: dict[str, int] = {}
+            for i, label in enumerate(cols):
+                names["", i] = str.__str__(label) if isinstance(label, str) else i
+                if isinstance(label, str):
+                    positions.setdefault(str.__str__(label), i)
             placed: dict[str, dict[object, object] | None] = {}
             for setting, purpose in _KEYED_BY_COLUMN.items():
                 given = getattr(self, setting)
@@ -349,23 +382,54 @@ class Gower:
                 keyed: dict[object, object] = {}
                 source: dict[object, object] = {}
                 items = [*(given or {}).items()]
+                follow: dict[object, str] = {}
                 if purpose:  # in an order a name wins over a position, so it comes last
                     items.sort(key=lambda item: isinstance(item[0], str))
+                    if given and self._names and ("", 0) not in self._names:
+                        for key, value in items:
+                            saved = self._names.get((setting, key))
+                            if not isinstance(saved, tuple) or saved[1] is not value:
+                                continue
+                            # Positional types and their orders must stay together.
+                            dest = positions.get(saved[0])
+                            if key not in types or (
+                                dest is not None
+                                and types.get(dest, types.get(saved[0])) == types[key]
+                            ):
+                                follow[key] = saved[0]
+                        # A new positional order pins its whole permutation chain.
+                        target = {
+                            positions[n]: j for j, n in follow.items() if n in positions
+                        }
+                        for start in given.keys() - follow.keys():
+                            fixed = start
+                            while fixed in target:
+                                fixed = target.pop(fixed)
+                                del follow[fixed]
                 for key, value in items:
                     k = key
-                    if not isinstance(key, str) and (same or key not in types):
+                    if not isinstance(key, str) and (
+                        same or key not in types or key in follow
+                    ):
                         # a position the last fit gave a name still means that column
-                        k = self._names.get(("feature_types", key), key)
-                        k = self._names.get((setting, key), k)
+                        column = self._names.get(("feature_types", key), key)
+                        k = self._names.get((setting, key), column)
+                        if isinstance(k, tuple):
+                            # Across an unnamed array, only the original order keeps its name.
+                            k = (
+                                k[0]
+                                if ("", key) in self._names
+                                else follow.get(key, column)
+                            )
                     if isinstance(k, str):
-                        if k not in cols:
+                        if k not in positions:
                             if purpose and k != key:
                                 names[setting, k] = value
                                 continue
                             msg = f"Column name '{k}'{purpose} not found in DataFrame."
                             raise ValueError(msg)
-                        i = cols.index(k)
-                        names[setting, i] = k
+                        i = positions[k]
+                        names[setting, i] = (k, value) if purpose else k
                     else:
                         i = k
                     if i in keyed and not _equal(keyed[i], value):
@@ -379,10 +443,11 @@ class Gower:
                             continue
                     keyed[i], source[i] = value, key
                 for (s, k), order in gone.items():
-                    if k not in cols:
+                    if k not in positions:
                         names[s, k] = order
-                    elif s == setting and k in types and cols.index(k) not in keyed:
-                        keyed[cols.index(k)] = order
+                    elif s == setting and k in types and positions[k] not in keyed:
+                        keyed[positions[k]] = order
+                        names[s, positions[k]] = (k, order)
                 # an array that moves no key leaves the dict of the user in place
                 moved = cols is col_names or [*keyed] != [*(given or ())]
                 placed[setting] = keyed if (given or keyed) and moved else given
@@ -390,11 +455,22 @@ class Gower:
             for setting, value in placed.items():
                 setattr(self, setting, value)
         else:
-            self._names = {
-                at: k
-                for at, k in self._names.items()
-                if at in gone or (kept and isinstance(at[1], int))
-            }
+            if any(isinstance(k, str) for k in types):
+                msg = "Column names in feature_types require a DataFrame."
+                raise ValueError(msg)
+            for (s, pos), saved in self._names.items():
+                if not isinstance(pos, int):
+                    continue
+                if isinstance(saved, tuple):
+                    if (getattr(self, s) or {}).get(pos) is saved[1]:
+                        gone[s, pos] = saved
+                elif s and s != "feature_types" and isinstance(saved, str):
+                    order = (last.get(s) or {}).get(pos)
+                    if order is not None and (getattr(self, s) or {}).get(pos) is order:
+                        gone[s, pos] = (saved, order)
+                elif kept:
+                    gone[s, pos] = saved
+            self._names = gone
             self._placed = {s: getattr(self, s) for s in _KEYED_BY_COLUMN}
 
         self.numeric_indices = [
@@ -590,6 +666,7 @@ class Gower:
         self.weights = scale_model_weights(self)
         report_constant_features(self, col_names, empty)
 
+        self._fitted_settings = self._settings()
         self.cpp_config = build_cpp_config(self)
         self._row_cache = RowEncodeCache(self._row_cache.maxsize)
 
@@ -639,7 +716,7 @@ class Gower:
             >>> data_transformed = gower.transform(data)
 
         """
-        skip_oor = self.skip_oor or SKIPPING_OOR.get() is self
+        skip_oor = SKIPPING_OOR.get() is self
         self = as_fitted(self)  # noqa: PLW0642
 
         is_df = isinstance(X, pd.DataFrame)
@@ -657,7 +734,7 @@ class Gower:
             msg = f"The model was fitted on {self.n_feats} columns, got shape {shape}."
             raise ValueError(msg)
 
-        if not skip_oor:
+        if not (skip_oor or self.skip_oor):
             enforce_oor_policy(
                 X if is_df or plain else X_arr,
                 strategy=self.out_of_range,
@@ -766,9 +843,7 @@ class Gower:
         try:
             own.fit(X)
         finally:  # a failed fit leaves no model, but every setting
-            unfitted = {**self.__dict__, "_is_fitted": False, "cpp_config": None}
-            new = own.__dict__ if own.is_fitted else unfitted
-            object.__setattr__(self, "__dict__", new)
+            publish(self, own if own.is_fitted else None)
         return own.transform(X)
 
     def __call__(self, a: Record, b: Record) -> np.floating:
@@ -803,21 +878,26 @@ class Gower:
             >>> distance = gower(data.iloc[0], data.iloc[1])
 
         """
-        if not self._is_fitted:
+        settings = self._fitted_settings
+        if "data_type" not in settings:
             msg = "Must call .fit(X) before computing distances."
             raise IllegalStateError(msg)
 
-        # a record is at 0 from itself, or at NaN if it has nothing to compare
-        other = self.missing_strategy != "max_dist" or not is_same(a, b)
-        kernel = cast("NativeKernel", self.cpp_config)
+        kernel = settings.get("cpp_config")
+        dtype: FloatDType = settings["data_type"]
         try:
-            if a.dtype.type is b.dtype.type is self.data_type and not (  # type: ignore[union-attr]
-                isinstance(a, MaskedArray) or isinstance(b, MaskedArray)
+            if (
+                kernel is not None
+                and a.dtype.type is b.dtype.type is dtype  # type: ignore[union-attr]
+                and not (isinstance(a, MaskedArray) or isinstance(b, MaskedArray))
             ):
-                return self.data_type(kernel.calculate_distance(a, b) * other)  # type: ignore[arg-type]
+                other = settings["missing_strategy"] != "max_dist" or not is_same(a, b)
+                return dtype(kernel.calculate_distance(a, b) * other)
         except (AttributeError, TypeError):
             pass
         self = as_fitted(self)  # noqa: PLW0642
+        # A record is at 0 from itself, or at NaN if it has nothing to compare.
+        other = self.missing_strategy != "max_dist" or not is_same(a, b)
         kernel = cast("NativeKernel", self.cpp_config)
         check_column_order(self, a, b)
         a_arr = a.to_numpy() if isinstance(a, pd.Series) else as_array(a)

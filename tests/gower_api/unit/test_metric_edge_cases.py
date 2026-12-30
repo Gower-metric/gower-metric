@@ -479,13 +479,15 @@ class TestFitValidation:
         with pytest.raises(ValueError, match=r"values order is missing"):
             gower.fit(data)
 
-    def test_named_feature_types_need_a_dataframe(self) -> None:
-        """Names are resolved against columns, which a bare array does not have.
-
-        No index bound can be checked, so the mismatch surfaces later instead.
-        """
+    @pytest.mark.parametrize("positions", [False, True])
+    def test_named_feature_types_need_a_dataframe(self, positions: bool) -> None:
+        """A bare array has no names, even if every position has a type too."""
         data = np.array([[1.0, 2.0], [3.0, 4.0]])
-        cfg = Config(feature_types={"a": "numeric", "b": "numeric"})
+        cfg = Config(
+            feature_types={0: "numeric", 1: "numeric", "a": "categorical_nominal"}
+            if positions
+            else {"a": "numeric", "b": "numeric"},
+        )
 
-        with pytest.raises(ValueError, match=r"no type for column\(s\) \[0, 1\]"):
+        with pytest.raises(ValueError, match=r"feature_types.*DataFrame"):
             Gower(cfg).fit(data)

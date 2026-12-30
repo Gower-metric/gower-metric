@@ -42,7 +42,7 @@ def get_weights(
         config = cast("Mapping[Any, float]", Config.check_feature_weights(config))
         named: dict[str, list[int]] = {}
         for i, name in enumerate(range(n_features) if col_names is None else col_names):
-            named.setdefault(str(name), []).append(i)
+            named.setdefault(name if isinstance(name, str) else str(name), []).append(i)
         weighted: set[int] = set()
         for key, val in config.items():
             columns = named.get(key, []) if isinstance(key, str) else [key]

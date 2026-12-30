@@ -46,4 +46,5 @@ def calculate_similarity(gower: "Gower", a: Record, b: Record) -> np.floating:
         >>> similarity = calculate_similarity(gower, data.iloc[0], data.iloc[1])
 
     """
-    return gower.data_type(1.0 - gower(a, b))
+    distance = gower(a, b)
+    return type(distance)(1.0 - distance)

@@ -396,6 +396,64 @@ class TestMatrixCompute:
         with pytest.raises(ValueError, match="'typo' specified for binary asymmetric"):
             gower.fit(X)
 
+    def test_a_missing_column_name_before_a_named_column(self) -> None:
+        cols = pd.Index([pd.NA, "x"], dtype=object)
+        X = pd.DataFrame([[0, 1], [1, 0]], columns=cols)
+        gower = Gower(Config(feature_types={0: "numeric", "x": "binary_symmetric"}))
+        assert gower.fit(X).binary_symmetric_indices == [1]
+
+    @pytest.mark.parametrize("restore_names", [False, True])
+    def test_named_orders_survive_an_array_with_new_types(
+        self,
+        restore_names: bool,
+    ) -> None:
+        """Only orders given anew by position belong to the array's positions."""
+        X = pd.DataFrame(np.eye(4), columns=list("abcd"))
+        types: dict[int | str, str] = dict.fromkeys(X.columns, "binary_asymmetric")
+        orders = {"a": [1, 0], "b": [0, 1], "c": [1, 0], "d": [0, 1]}
+        cfg = Config(feature_types=types, binary_asymmetric_value_order=orders)
+        gower: Any = Gower(cfg).fit(X)
+        gower.feature_types = dict.fromkeys(range(4), "binary_asymmetric")
+        gower.binary_asymmetric_value_order[2] = [0, 1]
+        gower.binary_asymmetric_value_order[3] = [1, 0]
+        gower.fit(X.to_numpy())
+        if restore_names:
+            gower.feature_types = types
+        gower.fit(X[["b", "a", "d", "c"]])
+        expected = {0: [0, 1], 1: [1, 0], 2: [0, 1], 3: [1, 0]}
+        assert gower.binary_asymmetric_value_order == expected
+
+    def test_mixed_keys_keep_both_named_orders(self) -> None:
+        X = pd.DataFrame(np.eye(3), columns=list("abc"))
+        cfg = Config(
+            feature_types=dict.fromkeys(X.columns, "binary_asymmetric"),
+            binary_asymmetric_value_order={"b": [0, 1], "a": [1, 0]},
+        )
+        gower: Any = Gower(cfg).fit(X)
+        gower.feature_types = dict.fromkeys(range(3), "binary_asymmetric")
+        gower.fit(X.to_numpy())
+        gower.binary_asymmetric_value_order = gower.binary_asymmetric_value_order.copy()
+        gower.feature_types = dict.fromkeys([0, "c", "a"], "binary_asymmetric")
+        gower.fit(X[["b", "c", "a"]])
+        assert gower.binary_asymmetric_value_order == {0: [0, 1], 2: [1, 0]}
+
+    def test_replacing_one_order_does_not_drop_the_others(self) -> None:
+        X = pd.DataFrame({"a": list("abcc"), "b": list("acba"), "c": list("bcaa")})
+        types = dict.fromkeys(X.columns, "categorical_ordinal")
+        orders = {"a": list("abc"), "b": list("cba"), "c": list("acb")}
+        cfg = Config(feature_types=types, categorical_ordinal_values_order=orders)
+        gower: Any = Gower(cfg).fit(X)
+        gower.feature_types = dict(enumerate(types.values()))
+        gower.fit(X.to_numpy())
+        gower.categorical_ordinal_values_order[0] = list("bac")
+        gower.feature_types = types
+        gower.fit(X[["b", "c", "a"]])
+        assert gower.categorical_ordinal_values_order == {
+            0: list("bac"),
+            1: list("cba"),
+            2: list("acb"),
+        }
+
     def test_types_given_by_position_for_an_array(self) -> None:
         """They keep their positions, as new types drop the names of the last table."""
         X = pd.DataFrame({"s": [0, 1, 1], "a": [1, 0, 1], "n": [1, 2, 4]})

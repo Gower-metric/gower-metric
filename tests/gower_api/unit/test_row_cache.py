@@ -3,11 +3,13 @@
 
 """Behaviour tests for the per-record encode cache used by ``Gower.__call__``."""
 
+import copy
 import multiprocessing
 import os
 import pickle
 import signal
 import warnings
+import weakref
 from collections.abc import Callable
 from datetime import datetime
 from decimal import Decimal
@@ -22,6 +24,7 @@ import pytest
 from gower_metric import Config, Gower
 from gower_metric.utils.matrix.distance import _NUMERIC_DTYPE_KINDS, calculate_matrix
 from gower_metric.utils.row_cache import RowEncodeCache, _record_key
+from gower_metric.utils.similarity import calculate_similarity
 from gower_metric.utils.to_array import to_array
 
 FEATURE_TYPES: dict[int | str, str] = {
@@ -60,6 +63,70 @@ def _call_in_forked_child() -> None:
                 model(data[0], data[1])
                 os._exit(0)
         assert os.waitpid(pid, 0)[1] == 0
+
+
+@pytest.mark.parametrize("method", ["fit", "fit_transform"])
+def test_refit_releases_the_old_cache(method: str) -> None:
+    data = _data()
+    model = _fitted(data)
+    old = weakref.ref(model._row_cache)
+    getattr(model, method)(data)
+    assert old() is None
+
+
+class _WithProperty(Gower):
+    @property
+    def missing_strategy(self) -> str:
+        return self._missing
+
+    @missing_strategy.setter
+    def missing_strategy(self, value: str) -> None:
+        self._missing = value
+
+
+def test_copy_of_read_only_model_rebuilds_its_kernel() -> None:
+    class Frozen(_WithProperty):
+        def __setattr__(self, key: str, value: object) -> None:
+            if self.is_fitted:
+                raise AttributeError(key)
+            super().__setattr__(key, value)
+
+    data = _data()
+    model = Frozen(Config(feature_types=FEATURE_TYPES)).fit(data)
+    assert copy.deepcopy(model)(*data[:2]) == model(*data[:2])
+
+
+def test_fitted_setting_backed_by_a_property() -> None:
+    data = np.array([[0, 0], [1, np.nan], [1, 1]], dtype=np.float32)
+    cfg = Config(
+        feature_types={0: "numeric", 1: "numeric"},
+        missing_strategy="max_dist",
+    )
+    model = _WithProperty(cfg).fit(data)
+    model.missing_strategy = "ignore"
+    assert model(data[1], data[1]) == 0
+    assert copy.deepcopy(model)(*data[1:]) == 0.5
+
+
+def test_changes_wait_for_the_next_fit_even_after_pickle() -> None:
+    data = np.array([[0, 0], [1, np.nan], [1, 1]], dtype=np.float32)
+    model = Gower(Config(feature_types={0: "numeric", 1: "numeric"})).fit(data)
+    model.missing_strategy = "max_dist"
+    model.data_type = np.float64
+    model.skip_oor = True
+    del model.feature_types[1]
+    for gower in (model, pickle.loads(pickle.dumps(model))):  # noqa: S301
+        np.testing.assert_array_equal(gower.transform(data), data)
+        with pytest.raises(ValueError, match="Out-of-range"):
+            gower.transform(data + 2)
+        a, b = data[1:]
+        assert gower(a, b) == 0
+        assert isinstance(calculate_similarity(gower, a, b), np.float32)
+        assert calculate_matrix(gower, data)[1, 2] == 0
+        gower.feature_types[1] = "numeric"
+        gower.fit(data)
+        assert gower(a, b) == 0.5
+        assert np.asarray(gower.transform(data + 2)).dtype == np.float64
 
 
 class TestCacheIsInvisible:
