@@ -14,8 +14,11 @@ import numpy as np
 import numpy.typing as npt
 import pandas as pd
 import pytest
+import scipy.sparse
 
 from gower_metric import Config, Gower, SharedMemoryError
+from gower_metric.utils.cpp_middleware.config_builder import publish
+from gower_metric.utils.matrix import distance
 from gower_metric.utils.matrix.distance import calculate_matrix
 
 
@@ -501,6 +504,9 @@ class TestMatrixCompute:
             gower.fit(table)  # as if another thread did it now
             return transform(self, X)
 
+        class Child(Gower):
+            pass
+
         class Value(float):
             def __float__(self) -> float:
                 if not gower.is_fitted:
@@ -512,16 +518,57 @@ class TestMatrixCompute:
             feature_types={0: "categorical_ordinal", 1: "numeric"},
             categorical_ordinal_values_order={0: list("abc")},
         )
-        gower = Gower(config)
         with monkeypatch.context() as patch:
             patch.setattr(Gower, "transform", late)
-            codes = np.asarray(gower.fit_transform(table[::2]))
-        np.testing.assert_array_equal(codes, [[0, 0], [1, 9]])
-        gower = Gower(config)
+            for model in (Gower, Child):
+                gower = model(config)
+                codes = np.asarray(gower.fit_transform(table[::2]))
+                np.testing.assert_array_equal(codes, [[0, 0], [1, 9]])
         X = np.array([["a", Value()], ["b", 3]], dtype=object)
+        for model in (Gower, Child):
+            gower = model(config)
+            with pytest.warns(UserWarning, match="Calling"):
+                assert calculate_matrix(gower, X)[0, 1] == 1
+            assert gower.numeric_ranges == [9]
+
+    def test_auto_fit_keeps_a_fit_finished_just_before_publication(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        X = np.array([[0.0], [3.0]])
+        gower = Gower(Config(feature_types={0: "numeric"}))
+
+        def late(*args: Any, **kwargs: Any) -> None:
+            gower.fit(4 * X)
+            publish(*args, **kwargs)
+
+        monkeypatch.setattr(distance, "publish", late)
         with pytest.warns(UserWarning, match="Calling"):
             assert calculate_matrix(gower, X)[0, 1] == 1
-        assert gower.numeric_ranges == [9]
+        assert gower(*X) == 0.25
+
+    @pytest.mark.parametrize("fitted", [False, True])
+    def test_rejected_fit_transform_keeps_a_fit_finished_during_validation(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        fitted: bool,
+    ) -> None:
+        X = np.array([[0.0], [3.0]])
+        gower = Gower(Config(feature_types={0: "numeric"}))
+        if fitted:
+            gower.fit(X)
+        sparse = scipy.sparse.csr_matrix(X)
+        issparse = scipy.sparse.issparse
+
+        def check(data: object) -> bool:
+            if data is sparse:
+                gower.fit(4 * X)
+            return issparse(data)
+
+        monkeypatch.setattr(scipy.sparse, "issparse", check)
+        with pytest.raises(ValueError, match="Sparse matrices"):
+            gower.fit_transform(sparse)  # type: ignore[arg-type]
+        assert gower(*X) == 0.25
 
     @pytest.mark.parametrize("bad", [False, True])
     @pytest.mark.parametrize("call", ["transform", "matrix", "pair"])

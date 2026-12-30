@@ -418,8 +418,8 @@ def calculate_matrix(
     if not gower.is_fitted:
         own = unshared(gower)
         own.fit(X)
-        if not gower.is_fitted:  # a fit in another thread goes first
-            publish(gower, own)
+        if own is not gower:
+            publish(gower, own, only_if_unfitted=True)
         gower = own
         msg = "Calling .fit(X) inside .matrix(X)."
         warnings.warn(msg, UserWarning, stacklevel=2)

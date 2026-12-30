@@ -3,11 +3,13 @@
 
 import os
 import threading
+from inspect import getattr_static
 from typing import TYPE_CHECKING
 
 import numpy as np
 import pandas as pd
 
+import gower_metric
 from gower_metric.core.exceptions import IllegalStateError
 from gower_metric.cpp import (
     HAS_FLOAT16,
@@ -65,7 +67,12 @@ if hasattr(os, "register_at_fork"):
     os.register_at_fork(after_in_child=_renew_lock)
 
 
-def publish(model: "Gower", fitted: "Gower | None") -> None:
+def publish(
+    model: "Gower",
+    fitted: "Gower | None",
+    *,
+    only_if_unfitted: bool = False,
+) -> None:
     """Replace the fit without queuing an old __dict__ on free-threaded Python."""
     state = (
         vars(fitted)
@@ -73,6 +80,8 @@ def publish(model: "Gower", fitted: "Gower | None") -> None:
         else {"_is_fitted": False, "_fitted_settings": {}}
     )
     with _publishing:
+        if only_if_unfitted and vars(model)["_is_fitted"]:
+            return
         old = vars(model).copy()  # run callbacks only after every field is in place
         vars(model).update(state)
     del old
@@ -80,12 +89,15 @@ def publish(model: "Gower", fitted: "Gower | None") -> None:
 
 def unshared(model: "Gower") -> "Gower":
     """Return a model to fit, which a ``fit`` in another thread does not reach."""
-    if (
-        type(model).__base__ is not object
-        or "fit" in vars(model)
-        or "_is_fitted" not in vars(model)
+    if "fit" in vars(model) or "_is_fitted" not in vars(model):
+        return model
+    if type(model) is not gower_metric.Gower and (
+        type(model).__getattribute__ is not object.__getattribute__
+        or getattr_static(model, "fit", None) is not gower_metric.Gower.fit
+        or getattr_static(model, "is_fitted", None) is not gower_metric.Gower.is_fitted
+        or getattr_static(model, "transform", None) is not gower_metric.Gower.transform
     ):
-        return model  # its own fit may know only this object
+        return model  # an override may need the original instance
     view = object.__new__(type(model))
     vars(view).update(vars(model))
     return view

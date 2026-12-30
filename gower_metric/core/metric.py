@@ -854,10 +854,20 @@ class Gower:
 
         """
         own = unshared(self)
+        if own is self:
+            self.fit(X)
+            return self.transform(X)
+
+        previous = own._fitted_settings  # noqa: SLF001
         try:
             own.fit(X)
-        finally:  # a failed fit leaves no model, but every setting
-            publish(self, own if own.is_fitted else None)
+        finally:
+            # Refusing sparse input leaves the fit untouched.
+            if own._fitted_settings is not previous:  # noqa: SLF001
+                publish(self, own if own.is_fitted else None)
+            del previous  # release the old native config before transforming
+        if type(self) is not Gower and SKIPPING_OOR.get() is self:
+            return transform_for_kernel(own, X)
         return own.transform(X)
 
     def __call__(self, a: Record, b: Record) -> np.floating:
