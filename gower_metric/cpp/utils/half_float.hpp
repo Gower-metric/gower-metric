@@ -12,7 +12,9 @@
 
 #include <cstdint>
 
-#if defined(__FLT16_MAX__)
+// GCC 11 and 12 on AArch64 define __FLT16_MAX__ without a C++ _Float16.
+#if defined(__FLT16_MAX__) && (!defined(__aarch64__) || defined(__clang__) || \
+                               !defined(__GNUC__) || __GNUC__ >= 13)
 #define GOWER_HAS_FLOAT16 1
 
 using float16 = _Float16;
@@ -38,6 +40,6 @@ struct nanobind::detail::type_caster<float16> {
   }
 };
 
-#endif  // __FLT16_MAX__
+#endif  // native _Float16
 
 // EOF

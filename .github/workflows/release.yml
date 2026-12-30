@@ -85,7 +85,9 @@ jobs:
           CIBW_TEST_REQUIRES: pytest pytest-cov
           CIBW_TEST_COMMAND: >-
             pytest --no-cov {project}/tests/gower_api {project}/tests/cpp &&
-            python -c "import zipfile; from gower_metric.cpp import HAS_FLOAT16;
+            python -I -c "import sys, sysconfig, zipfile; from gower_metric.cpp import HAS_FLOAT16;
+            assert not (sysconfig.get_config_var('Py_GIL_DISABLED') and sys._is_gil_enabled()),
+            'Importing the wheel enabled the GIL';
             assert HAS_FLOAT16;
             assert any('libgomp' in n or 'libomp' in n for n in zipfile.ZipFile(r'{wheel}').namelist())"
 
@@ -107,6 +109,15 @@ jobs:
       - name: Check that the tag matches the version in pyproject.toml
         if: github.ref_type == 'tag'
         run: test -f "dist/gower_metric-${GITHUB_REF_NAME#v}.tar.gz"
+
+      - name: Check the contents of the sdist
+        run: |
+          set -o pipefail
+          {
+            git ls-files CMakeLists.txt LICENSE.txt README.md gower_metric pyproject.toml
+            echo PKG-INFO
+          } | sort > "$RUNNER_TEMP/expected-files"
+          tar -tzf dist/*.tar.gz | cut -d/ -f2- | sort | diff -u "$RUNNER_TEMP/expected-files" -
 
       - name: Install from the sdist
         run: |
