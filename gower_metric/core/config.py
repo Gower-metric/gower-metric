@@ -197,7 +197,8 @@ class Config(BaseModel, extra="forbid"):
             v (OrdinalValueOrders | None): The validated order definitions.
 
         Raises:
-            ValueError: If any categorical ordinal column is missing an order definition.
+            ValueError: If any categorical ordinal column is missing an order definition,
+                or another column has one.
 
         """
         if not info.data:  # pragma: no cover
@@ -220,6 +221,10 @@ class Config(BaseModel, extra="forbid"):
                 if len(order_list) == 0:
                     msg = f"Empty values order for column '{col_key}'. At least one ordinal level is required."
                     raise ValueError(msg)
+        extra_cols = {*(v or {})} - ord_cols
+        if extra_cols and "feature_types" in info.data:
+            msg = f"categorical_ordinal_values_order contains non-categorical_ordinal columns: {extra_cols}."
+            raise ValueError(msg)
         return v
 
     @field_validator("conditional_distances")

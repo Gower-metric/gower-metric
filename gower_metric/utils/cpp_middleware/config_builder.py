@@ -50,6 +50,15 @@ _NO_FLOAT16 = (
 )
 
 
+def unshared(model: "Gower") -> "Gower":
+    """Return a model to fit, which a ``fit`` in another thread does not reach."""
+    if type(model).__base__ is not object or "fit" in vars(model):
+        return model  # its own fit may know only this object
+    view = object.__new__(type(model))
+    object.__setattr__(view, "__dict__", model.__dict__)  # fit makes a new one
+    return view
+
+
 def as_fitted(model: "Gower") -> "Gower":
     """Return the model as it is now, which a ``fit`` in another thread leaves alone."""
     view = object.__new__(type(model))

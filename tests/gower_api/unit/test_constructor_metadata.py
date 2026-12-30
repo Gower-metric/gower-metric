@@ -1,6 +1,8 @@
 # Copyright (c) 2025 - 2026 the gower-metric developers
 # SPDX-License-Identifier: MIT
 
+from typing import Any
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -8,6 +10,28 @@ import pytest
 from gower_metric import Config, Gower
 
 DEFAULT_DTYPE = np.float64
+
+
+def test_models_of_one_config_share_no_setting() -> None:
+    """A change in the settings of one model stays there."""
+    config = Config(
+        feature_types={
+            0: "categorical_ordinal",
+            1: "binary_symmetric",
+            2: "binary_asymmetric",
+        },
+        feature_weights={0: 1.0},
+        categorical_ordinal_values_order={0: ["a", "b"]},
+        binary_symmetric_value_order={1: ["n", "y"]},
+        binary_asymmetric_value_order={2: ["n", "y"]},
+    )
+    before = config.model_copy(deep=True)
+    gower: Any = Gower(config)
+    gower.feature_weights[0] = 9.0
+    gower.categorical_ordinal_values_order[0].reverse()
+    gower.binary_symmetric_value_order[0] = [0, 1]
+    gower.binary_asymmetric_value_order[2].reverse()
+    assert config == before
 
 
 class TestBinaryAbMapping:

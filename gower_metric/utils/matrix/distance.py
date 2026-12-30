@@ -26,6 +26,7 @@ from gower_metric.core.exceptions import SharedMemoryError
 from gower_metric.utils.cpp_middleware.config_builder import (
     CLASSES_BY_ITEMSIZE,
     as_fitted,
+    unshared,
 )
 from gower_metric.utils.fit_checks import check_column_order
 from gower_metric.utils.to_array import as_array, is_same
@@ -315,6 +316,7 @@ def calculate_matrix(
             ``X`` or ``Y`` has a wrong number of columns or a DataFrame has the
             columns of ``fit`` in another order.
         SharedMemoryError: If ``out`` shares memory with ``X`` or ``Y``.
+        TypeError: If ``data_type`` is an integer or bool type and ``out`` is None.
 
     """
     sparse = sys.modules.get("scipy.sparse")
@@ -326,7 +328,11 @@ def calculate_matrix(
         raise ValueError(msg)
 
     if not gower.is_fitted:
-        gower.fit(X)
+        own = unshared(gower)
+        own.fit(X)
+        if not gower.is_fitted:  # a fit in another thread goes first
+            object.__setattr__(gower, "__dict__", own.__dict__)
+        gower = own
         msg = "Calling .fit(X) inside .matrix(X)."
         warnings.warn(msg, UserWarning, stacklevel=2)
 
@@ -372,6 +378,6 @@ def calculate_matrix(
         kernel.calculate_matrix_xy(data, data_y, result, similarity)
 
     if out is None and result.dtype != np.dtype(data_type):
-        return result.astype(data_type)
+        return result.astype(data_type, casting="same_kind")
 
     return result

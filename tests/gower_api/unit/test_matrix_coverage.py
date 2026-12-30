@@ -3,6 +3,7 @@
 
 """Tests for matrix calculation and sparse conversion edge cases."""
 
+import copy
 import pickle
 from collections.abc import Callable
 from contextlib import suppress
@@ -64,6 +65,12 @@ class TestMatrixCompute:
         mat = calculate_matrix(gower, data)
         assert mat.dtype == np.float64
         assert mat.shape == (3, 3)
+
+    def test_matrix_integer_dtype_is_refused(self) -> None:
+        """Integers would cut the distances to 0 and 1."""
+        gower, data = self._get_fitted_gower()
+        with pytest.raises(TypeError, match="int32"):
+            calculate_matrix(gower, data, data_type=np.int32)  # type: ignore[arg-type]
 
     def test_matrix_float64_pandas(self) -> None:
         """Matrix with float64 + pandas input."""
@@ -172,6 +179,8 @@ class TestMatrixCompute:
             gower.transform(other)
         with pytest.raises(ValueError, match="order they had in fit"):
             calculate_matrix(gower, other)
+        with pytest.raises(ValueError, match="order they had in fit"):
+            gower.transform([other.iloc[1]])  # type: ignore[arg-type]
         with pytest.raises(ValueError, match="order they had in fit"):
             calculate_matrix(gower, X.to_numpy(), Y=other)
         with (
@@ -286,7 +295,7 @@ class TestMatrixCompute:
         for bad in (1j, "x"):  # a TypeError and a ValueError
             gower = pickle.loads(pickle.dumps(fitted))  # noqa: S301
             with pytest.raises((TypeError, ValueError), match=r"complex|convert"):
-                gower.fit(other.assign(n=bad))  # changes no setting
+                gower.fit_transform(other.assign(n=bad))  # changes no setting
             assert not gower.is_fitted
         order = ["b", "a", "c"]
         if change == "types":
@@ -300,7 +309,7 @@ class TestMatrixCompute:
         elif change == "position":
             gower.categorical_ordinal_values_order[0] = order
         elif change == "name":
-            old = gower.categorical_ordinal_values_order
+            old = copy.deepcopy(gower.categorical_ordinal_values_order)
             gower.categorical_ordinal_values_order = {"o": order, **old}
         else:
             gower.categorical_ordinal_values_order = {0: order}
@@ -311,7 +320,48 @@ class TestMatrixCompute:
             model(order).fit(other).transform(other),
         )
         gower.feature_types = {"n": "numeric"}  # the orders left over are not needed
-        assert gower.fit(X[["n"]]).n_feats == 1
+        assert gower.fit(X[["n"]]).fit(X[["n"]]).n_feats == 1
+        gower.feature_types = {0: "numeric"}
+        gower.fit(X[["n"]].to_numpy())
+        gower.feature_types = model(order).feature_types  # the order waited for "o"
+        np.testing.assert_array_equal(
+            gower.fit(other).transform(other),
+            model(order).fit(other).transform(other),
+        )
+
+    def test_an_array_has_the_names_of_the_last_table(self) -> None:
+        """A name in the weights or orders means the same column as in the types."""
+        X = pd.DataFrame({"1": [0, 0, 1], "2": [1, 2, 4], "3": [1, 2, 4]})
+        types = {"1": "binary_asymmetric", "2": "numeric", "3": "numeric"}
+        gower = Gower(Config(feature_types=types, feature_weights={"1": 3.0})).fit(X)
+        gower.binary_asymmetric_value_order = {"1": [1, 0]}
+        gower.fit(X.to_numpy())
+        np.testing.assert_array_equal(gower.weights, [3, 1, 1])
+        assert gower.binary_asymmetric_value_order == {0: [1, 0]}
+        gower.feature_weights = {"0": 3.0}  # no name, so the position
+        assert gower.fit(X.to_numpy()).weights[0] == 3
+        gower.feature_types = dict(enumerate(types.values()))
+        gower.feature_weights = {"3": 3.0}
+        assert gower.fit(X).fit(X.to_numpy()).weights[2] == 3
+
+    def test_types_set_after_config_are_checked_at_fit(self) -> None:
+        """They follow the rules of ``Config``, and each means one column."""
+        X = pd.DataFrame({"a": [1, 2, 4], "b": [1, 2, 4]})
+        gower = Gower(Config(feature_types={"a": "numeric", "b": "numeric"}))
+        gower.feature_types = dict.fromkeys(np.arange(2), "numeric")
+        assert gower.fit(X)(X.iloc[0], X.iloc[2]) == 1
+        gower.feature_types = {**gower.feature_types, "a": "categorical_nominal"}
+        assert gower.fit(X).feature_types == {0: "categorical_nominal", 1: "numeric"}
+        gower.feature_types = {0: "numeric", "a": "binary_symmetric", "b": "numeric"}
+        with pytest.raises(ValueError, match="gives column 'a' two values"):
+            gower.fit(X)
+        gower.feature_types = dict.fromkeys(range(-1, 2), "numeric")
+        with pytest.raises(ValueError, match="column index -1"):
+            gower.fit(X)
+        gower.feature_types = {"a": "numeric", "b": "categorical_nominal"}
+        gower.fit(X).feature_types[np.int64(2)] = "numeric"  # type: ignore[index]
+        gower.fit(X[["b", "a"]].assign(c=[1, 2, 4]))
+        assert gower.numeric_indices == [1, 2]
 
     def test_a_warning_at_fit_names_the_line_of_the_user(self) -> None:
         """An empty, a constant and a rounded column each point at the ``fit`` call."""
@@ -347,7 +397,7 @@ class TestMatrixCompute:
             gower.fit(X)
 
     def test_types_given_by_position_for_an_array(self) -> None:
-        """They keep their positions, as an array has no names to follow."""
+        """They keep their positions, as new types drop the names of the last table."""
         X = pd.DataFrame({"s": [0, 1, 1], "a": [1, 0, 1], "n": [1, 2, 4]})
         names = {"s": "binary_symmetric", "a": "binary_asymmetric", "n": "numeric"}
         types: dict[int | str, str] = dict(enumerate(names.values()))
@@ -381,6 +431,39 @@ class TestMatrixCompute:
         model.changes.clear()
         assert model.fit(X)([1], [2]) == Gower(config).fit(X)([1], [2])
         assert "feature_types" in model.changes
+
+    def test_a_fit_in_another_thread_and_a_fit_inside_a_call(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """The fit of the user stays, and the call works with its own."""
+        transform = Gower.transform
+
+        def late(self: Gower, X: Any) -> Any:
+            gower.fit(table)  # as if another thread did it now
+            return transform(self, X)
+
+        class Value(float):
+            def __float__(self) -> float:
+                if not gower.is_fitted:
+                    gower.fit(table)
+                return 1.0
+
+        table = np.array([["a", 0], ["b", 5], ["c", 9]], dtype=object)
+        config = Config(
+            feature_types={0: "categorical_ordinal", 1: "numeric"},
+            categorical_ordinal_values_order={0: list("abc")},
+        )
+        gower = Gower(config)
+        with monkeypatch.context() as patch:
+            patch.setattr(Gower, "transform", late)
+            codes = np.asarray(gower.fit_transform(table[::2]))
+        np.testing.assert_array_equal(codes, [[0, 0], [1, 9]])
+        gower = Gower(config)
+        X = np.array([["a", Value()], ["b", 3]], dtype=object)
+        with pytest.warns(UserWarning, match="Calling"):
+            assert calculate_matrix(gower, X)[0, 1] == 1
+        assert gower.numeric_ranges == [9]
 
     @pytest.mark.parametrize("bad", [False, True])
     @pytest.mark.parametrize("call", ["transform", "matrix", "pair"])

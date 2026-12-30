@@ -65,6 +65,13 @@ class TestOrdinalOrderValidation:
                 data_type=DEFAULT_DTYPE,
             )
 
+    def test_order_for_another_column_raises(self) -> None:
+        with pytest.raises(ValidationError, match="non-categorical_ordinal columns"):
+            Config(
+                feature_types={0: "numeric"},
+                categorical_ordinal_values_order={0: ["a", "b"]},
+            )
+
 
 class TestHandleUnseenValidation:
     """Pydantic Literal type checks catch invalid values before our validators run.
