@@ -8,6 +8,7 @@ import pandas as pd
 import pytest
 
 from gower_metric import Config, Gower
+from gower_metric.utils.matrix.distance import calculate_matrix
 from gower_metric.weights.weights import get_weights
 
 
@@ -89,3 +90,64 @@ def test_weight_set_after_config_is_refused(target: str) -> None:
     gower.feature_weights = {0: 1.0, 1: -1.0}
     with pytest.raises(ValueError, match="finite and non-negative"):
         gower.fit(np.array([[0.0, 0.0], [1.0, 2.0]]))
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+def test_a_small_weight_preserves_the_distance(dtype: type[np.floating]) -> None:
+    """In D'Orazio (2021), [5], a single positive weight cancels out."""
+    weight = float(np.finfo(dtype).tiny)
+    X = np.array([0, weight, 1], dtype)[:, None]
+    cfg = Config(
+        feature_types={0: "numeric"},
+        data_type=dtype,
+        feature_weights={0: weight},
+    )
+    model = Gower(cfg).fit(X)
+
+    assert model.weights[0] == weight
+    assert model(X[0], X[1]) == X[1, 0]
+    assert calculate_matrix(model, X)[0, 1] == X[1, 0]
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+def test_a_missing_large_weight_leaves_the_smaller_weights_in_proportion(
+    dtype: type[np.floating],
+) -> None:
+    """The observed columns have weights in ratio 1:3. Only the first differs."""
+    info = np.finfo(dtype)
+    tiny = float(info.tiny)
+    X = np.array([[0, 0, np.nan], [tiny, 0, 0], [1, 1, 1]], dtype)
+    cfg = Config(
+        feature_types=dict.fromkeys(range(3), "numeric"),
+        feature_weights={0: tiny, 1: 3 * tiny, 2: float(info.max) / 2},
+        data_type=dtype,
+    )
+    model = Gower(cfg).fit(X)
+
+    assert model(X[0], X[1]) == tiny / 4
+    assert calculate_matrix(model, X, Y=X[1:])[0, 0] == tiny / 4
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+@pytest.mark.parametrize("n", [3, 4])
+def test_two_products_together_round_up_to_the_smallest_distance(
+    dtype: type[np.floating],
+    n: int,
+) -> None:
+    """The numerator is just over 2*tiny, the denominator about 4/eps."""
+    info = np.finfo(dtype)
+    tiny, eps = float(info.tiny), float(info.eps)
+    weights = [tiny, 2 * tiny, 4 / eps, float(info.max) / 2]
+    X = np.array(
+        [[0, 0, 0, np.nan], [1 / 8 + 3 * eps / 8, 15 / 16 + eps / 2, 0, 0], [1] * 4],
+        dtype,
+    )[:, :n]
+    cfg = Config(
+        feature_types=dict.fromkeys(range(n), "numeric"),
+        feature_weights=dict(enumerate(weights[:n])),
+        data_type=dtype,
+    )
+    model = Gower(cfg).fit(X)
+
+    assert model(X[0], X[1]) == info.smallest_subnormal
+    assert calculate_matrix(model, X)[0, 1] == info.smallest_subnormal

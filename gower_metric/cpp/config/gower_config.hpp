@@ -118,6 +118,9 @@ struct CppConfig {
   int p_cat = 0;
   /// True when every weight is 1.
   bool uniform_weights = false;
+  /// Multiply twice: the required power of two can exceed the type's range.
+  T weight_scale = 1;
+  bool scale_per_pair = false;
   MissingStrategy missing_strategy = MissingStrategy::IGNORE;
   OutOfRangeStrategy out_of_range = OutOfRangeStrategy::CLIP;
   CategoricalOrdinalCalculationTypes categorical_ordinal_calculation_type =
@@ -144,6 +147,9 @@ struct CppConfig {
   /// Gower distance of two records, NaN when there is nothing to compare; with
   /// conditional distances, when a step it needs has nothing to compare.
   auto calculate_distance(const T* x, const T* y) const -> T;
+
+ private:
+  auto scaled_distance(const T* x, const T* y, T scale) const -> T;
 };
 
 // EOF

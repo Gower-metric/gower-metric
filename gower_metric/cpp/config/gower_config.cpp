@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <stdexcept>
 
 #include "../utils/config_converter.hpp"
@@ -156,10 +157,28 @@ void CppConfig<T>::configure_locked(const CppConfigData<T>& data) {
 
   feature_weights.clear();
   uniform_weights = true;
+  T smallest = 0;
+  T largest = 0;
   for (std::size_t i = 0; i < weights_size; ++i) {
     const double w = data.feature_weights.data()[i];
     feature_weights.push_back(static_cast<T>(w));
     if (w != 1) uniform_weights = false;
+    const T stored = feature_weights.back();
+    if (stored > 0 && (!smallest || stored < smallest)) smallest = stored;
+    largest = std::max(largest, stored);
+  }
+  if constexpr (sizeof(T) >= sizeof(float)) {
+    weight_scale = 1;
+    scale_per_pair = false;
+    if (!uniform_weights && smallest && std::isfinite(largest)) {
+      // Keep w * d normal even at the smallest positive d, if the sum fits.
+      using Limits = std::numeric_limits<T>;
+      const int shift = (Limits::digits - std::ilogb(smallest)) / 2;
+      const int top = std::ilogb(largest) + std::ilogb(n) + 2;
+      const int room = std::max(0, (Limits::max_exponent - top - 1) / 2);
+      weight_scale = std::ldexp(T(1), std::clamp(shift, 0, room));
+      scale_per_pair = shift > room;
+    }
   }
 
   const T* r_ptr = data.ranges.data();

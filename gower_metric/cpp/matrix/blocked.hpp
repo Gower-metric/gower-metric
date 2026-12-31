@@ -25,7 +25,7 @@ constexpr auto rows_per_tile() -> std::size_t {
 
 template <typename T>
 auto supports_blocked(const CppConfig<T>& cfg) -> bool {
-  if (cfg.conditional_distances) return false;
+  if (cfg.conditional_distances || cfg.scale_per_pair) return false;
   return true;
 }
 
@@ -110,7 +110,7 @@ inline auto weight_total(const CppConfig<T>& cfg) -> gower_detail::Acc<T> {
   const bool uniform = cfg.uniform_weights;
   const T* weights = cfg.feature_weights.data();
   const auto weight_of = [&](const int f) -> T {
-    return uniform ? T(1) : weights[f];
+    return uniform ? T(1) : weights[f] * cfg.weight_scale * cfg.weight_scale;
   };
 
   gower_detail::Acc<T> cat = 0;
@@ -179,7 +179,7 @@ inline void block(const CppConfig<T>& cfg, const BlockParams<T>& params,
     return y_soa + static_cast<std::size_t>(f) * y_stride + j0;
   };
   const auto weight_of = [&](const int f) -> T {
-    return uniform ? T(1) : weights[f];
+    return uniform ? T(1) : weights[f] * cfg.weight_scale * cfg.weight_scale;
   };
 
   const auto clean_col = [&](const int f) -> bool {

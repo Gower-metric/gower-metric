@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -56,10 +57,12 @@ struct StepOne {
 
 template <typename T>
 struct WeightedSum {
+  T scale;
   Acc<T> diff = 0;
   Acc<T> weight = 0;
 
-  void add(const T w, const T d) {
+  void add(T w, const T d) {
+    if constexpr (sizeof(T) >= sizeof(float)) w = w * scale * scale;
     diff += static_cast<Acc<T>>(w) * static_cast<Acc<T>>(d);
     weight += w;
   }
@@ -69,11 +72,16 @@ struct WeightedSum {
 
 template <typename T>
 auto CppConfig<T>::calculate_distance(const T* x, const T* y) const -> T {
+  return scaled_distance(x, y, weight_scale);
+}
+
+template <typename T>
+auto CppConfig<T>::scaled_distance(const T* x, const T* y, T scale) const -> T {
   using gower_detail::is_missing;
   using gower_detail::WeightedSum;
 
-  WeightedSum<T> cat;
-  WeightedSum<T> num;
+  WeightedSum<T> cat{scale};
+  WeightedSum<T> num{scale};
   gower_detail::StepOne step_one;
 
   const T* weights = feature_weights.data();
@@ -151,11 +159,18 @@ auto CppConfig<T>::calculate_distance(const T* x, const T* y) const -> T {
                                                      bandwidths.data(), i}));
   }
 
-  if (conditional_distances) {
-    return num.weight > T(0) ? static_cast<T>(num.diff / num.weight) : nan;
-  }
-
   const gower_detail::Acc<T> total_w = cat.weight + num.weight;
+  if constexpr (sizeof(T) >= sizeof(float)) {
+    // Missing values and shared absences can leave only the light weights.
+    using Limits = std::numeric_limits<T>;
+    if (scale_per_pair && scale == weight_scale && total_w > 0 &&
+        std::isfinite(total_w)) {
+      // Keep both the factor and the scaled sum finite.
+      const int shift = std::min(Limits::max_exponent - 1 - std::ilogb(scale),
+                                 (Limits::max_exponent - 2 - std::ilogb(total_w)) / 2);
+      if (shift > 0) return scaled_distance(x, y, std::ldexp(scale, shift));
+    }
+  }
   return total_w > T(0) ? static_cast<T>((cat.diff + num.diff) / total_w) : nan;
 }
 
