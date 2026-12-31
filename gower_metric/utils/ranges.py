@@ -405,6 +405,15 @@ def bounds_in_precision(
     return np.minimum(mins, rounded_mins), np.maximum(maxs, rounded_maxs)
 
 
+def gaps_in_eighths(x: FloatArray) -> bool:
+    """Check for multiples of one eighth between values, regardless of the origin."""
+    # Keep the remainder near zero. Ordinary modulo can round tiny negatives to 1/8.
+    remainder = np.fmod(x, 0.125)
+    remainder[remainder >= 0.0625] -= 0.125
+    remainder[remainder < -0.0625] += 0.125
+    return bool((remainder == remainder[:1]).all())
+
+
 def window_in_precision(h: float, x: FloatArray, data_type: FloatDType) -> float:
     """Widen a window to the widest gap that the model's precision rounds to it.
 
@@ -415,14 +424,12 @@ def window_in_precision(h: float, x: FloatArray, data_type: FloatDType) -> float
 
     Returns:
         float: the window to compare exact gaps with. It stays ``h`` where the type
-            holds the values, whole numbers or eighths, exactly.
+            holds all values exactly and their gaps are multiples of one eighth.
 
     """
     with np.errstate(over="ignore", invalid="ignore"):
-        eighths = x * 8
-        exact = (eighths == np.trunc(eighths)) & (x == x.astype(data_type))
         window = data_type(h)
-        if window in (0, np.inf) or exact.all():
+        if window in (0, np.inf) or (gaps_in_eighths(x) and (x == x.astype(data_type)).all()):
             return h
         below_max = np.nextafter(np.finfo(data_type).max, data_type(0))
         half = float(np.spacing(min(window, below_max))) / 2

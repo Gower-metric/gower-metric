@@ -7,7 +7,7 @@ from typing import Final
 import numpy as np
 
 from gower_metric._typing import FloatArray, FloatDType
-from gower_metric.utils.ranges import window_in_precision
+from gower_metric.utils.ranges import scale_span, window_in_precision
 
 MIN_SAMPLES: int = 2
 NAME: Final = "silverman"
@@ -41,31 +41,20 @@ def bandwidth(
     info = np.finfo(float)
     shift = int(x.dtype.kind == "f" and unit == np.finfo(x.dtype).maxexp)
     data = np.ldexp(x, -1, dtype=float) if shift else x
-    q75, q25 = np.percentile(data, [75, 25])
-    edge = max(abs(q25), abs(q75))
-    decay = n ** (-1 / 5)
-    # Centre if rounding a quartile could exceed the allowance below.
-    iqr = q75 - q25
-    step = math.ulp(edge)
-    multiplier = float(c) * decay / 1.34
-    room = max(4 * math.ulp(float(iqr) * multiplier), min(1 / 1024, 4 * step))
-    if iqr <= max(2 * info.tiny, 1e12 * step) or (
-        iqr < edge and step * multiplier >= room
-    ):
-        if edge < info.tiny / info.eps:
-            # Scale tiny gaps up, clipping only distant outliers.
-            centred = x - np.ldexp(q25, shift)
-            shift = -info.maxexp
-            data = np.ldexp(centred.clip(-0.5, 0.5), -shift)
-        else:
-            data = data - q25
-        q75, q25 = np.percentile(data, [75, 25])
-        if q75 == q25:
+    iqr = scale_span(data, "iqr")
+    if iqr < 2 * info.tiny:
+        # Keep fractional steps in the quartiles, clipping only distant outliers.
+        shift = -info.maxexp
+        data = np.ldexp(x.clip(-0.25, 0.25), -shift, dtype=float)
+        iqr = scale_span(data, "iqr")
+        if not iqr:
             return 0.0
-        unit = np.frexp(np.abs(data).max())[1]
+    data = np.subtract(data, data.min(), dtype=float)
+    unit = np.frexp(data.max())[1]
+    decay = n ** (-1 / 5)
     s = np.ldexp(np.ldexp(data, -unit).std(ddof=1, axis=0), unit)
     # Keep the powers of two out of the product until all factors are in.
-    scale, power = np.frexp(min(s, (q75 - q25) / 1.34))
+    scale, power = np.frexp(min(s, iqr / 1.34))
     factor, exponent = math.frexp(c)
     width = factor * scale * decay
     power += shift + exponent
@@ -82,9 +71,9 @@ def bandwidth(
         return float(max(h, 0.0))
     if h == np.inf:
         return float(h)
-    # Room for the rounding above, so that a gap equal to h stays inside.
-    room = 4 * np.spacing(max(h, np.ldexp(max(abs(q25), abs(q75)), shift)))
-    h += min(1e-12 * h, room, max(1 / 1024, 4 * np.spacing(h)))
+    # Keep ties within rounding of the width and IQR, independent of the offset.
+    room = 4 * math.ulp(max(h, np.ldexp(iqr, shift)))
+    h += min(1e-12 * h, room, max(1 / 1024, 2 * math.ulp(h)))
     h = float(min(h, info.max))
 
     return h if dtype is None else window_in_precision(h, x, dtype)

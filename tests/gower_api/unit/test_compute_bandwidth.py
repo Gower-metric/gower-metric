@@ -357,6 +357,48 @@ def test_silverman_preserves_a_large_iqr_after_translation() -> None:
         assert silverman.bandwidth(x + offset, dtype=np.float64) > x[2] - x[1]
 
 
+@pytest.mark.parametrize("kind", ["numeric", "ratio_scale_interval"])
+def test_translation_does_not_widen_the_silverman_window(kind: str) -> None:
+    # IQR = 268, n = 32, so the window is exactly 106.
+    gap = 106 + np.spacing(1e5)
+    x = np.repeat([0.0, gap, 268.0, 1000.0], [9, 1, 15, 7])[:, None]
+    cfg = Config(
+        feature_types={0: kind},
+        scale_method="iqr",
+        discretization="silverman",
+        data_type=np.float64,
+    )
+    for offset in (0.0, 1e5):
+        X = x + offset
+        gower = Gower(cfg).fit(X)
+        assert gower(X[0], [offset + 106]) == 0
+        assert calculate_matrix(gower, X)[0, 9] == gower(X[0], X[9]) == gap / 268
+
+
+@pytest.mark.parametrize("dtype", NARROW_TYPES)
+def test_exact_eighths_keep_their_gaps_after_a_shift(dtype: Any) -> None:
+    span, edge = (28.125, 60) if dtype is np.float16 else (53628.125, 120000)
+    gap = np.ceil(1.06 * span / 1.34 / 2 * 8) / 8
+    x = np.repeat([-edge, 0, gap, span, edge], [7, 2, 1, 15, 7])[:, None]
+    cfg = Config(
+        feature_types={0: "numeric"},
+        scale_method="iqr",
+        discretization="silverman",
+        data_type=dtype,
+    )
+    for offset in (0, 1 / 16):
+        X = x + offset
+        gower = Gower(cfg).fit(X)
+        assert calculate_matrix(gower, X)[7, 9] == gower(X[7], X[9]) == dtype(gap / span)
+
+
+def test_tiny_negative_values_do_not_look_like_exact_eighths() -> None:
+    step = 2.0**-70
+    x = np.array([-1024, -918, -756, -24]) * step
+    h = 106 * step * (1 - 1e-8)
+    assert window_in_precision(h, x, np.float32) >= 106 * step
+
+
 def test_silverman_keeps_a_tie_when_the_constant_magnifies_rounding() -> None:
     gap = 4_000_000_000_005 * 2.0**-12
     x = np.repeat([-20 * gap, 0.0, gap, 20 * gap], [7, 17, 1, 7])
@@ -380,6 +422,14 @@ def test_silverman_avoids_rounding_to_a_subnormal_in_the_input_type(dtype: Any) 
         rel=2e-12,
         abs=0,
     )
+
+
+@pytest.mark.filterwarnings("error::RuntimeWarning")
+def test_tiny_iqr_between_distant_outliers() -> None:
+    step = np.finfo(float).smallest_subnormal
+    x = np.array([-1, 0, 0, 0, step, step, step, 1])
+    h = silverman.bandwidth(x, 1e308, np.float64)
+    assert h == pytest.approx((1e308 * step) / 1.34 / 8**0.2, rel=2e-15, abs=0)
 
 
 def test_gaps_on_either_side_of_a_subnormal_silverman_window() -> None:
@@ -445,6 +495,24 @@ def test_translating_exact_gaps_keeps_them_outside_the_knn_window(
         assert calculate_matrix(gower, X)[1, 2] == gower(X[1], X[2]) == 0.575
         Y = np.array([[0], [0.0625], [1.0625], [1.1875]], dtype=given) + shift
         assert gower.fit(Y)(Y[0], Y[-1]) == 1
+
+
+@pytest.mark.filterwarnings("ignore:.*stores its values in steps")
+@pytest.mark.parametrize("dtype", NUMPY_NUMERIC_TYPES)
+def test_knn_uses_exact_eighths_between_values(dtype: Any) -> None:
+    start = 2 ** (np.finfo(dtype).nmant - 4)
+    X = np.array([0, 2, 4, 6, 8.125], dtype)[:, None]
+    cfg = Config(
+        feature_types={0: "numeric"},
+        discretization="knn",
+        data_type=dtype,
+        k_neighbors=1,
+    )
+    for offset in (start, start + 1 / 16, 2 * start):
+        data = X + dtype(offset)
+        gower = Gower(cfg).fit(data)
+        assert gower(data[3], data[4]) == dtype(2.125 / 8.125)
+        assert calculate_matrix(gower, data)[3, 4] == gower(data[3], data[4])
 
 
 def test_distant_duplicates_do_not_widen_the_knn_window() -> None:
