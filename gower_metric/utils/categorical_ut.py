@@ -120,7 +120,8 @@ def fit_ordinal_features(
         dict[int, FittedEncoder]: A dictionary mapping column index to the fitted encoder.
 
     Raises:
-        ValueError: If ordered_values is missing or incomplete.
+        ValueError: If ordered_values is None for an ordinal column.
+        KeyError: If the mapping has no entry for an ordinal column.
 
     """
     ordinal_metadata: dict[int, FittedEncoder] = {}

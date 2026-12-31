@@ -39,6 +39,7 @@ from gower_metric.utils.to_array import (
     as_array,
     column_values,
     is_same,
+    is_sequence,
     row_buffers,
     row_name,
 )
@@ -198,7 +199,7 @@ def as_encoded(
         # pandas can turn a row of raw IDs into floats.
         if isinstance(X, pd.Series) and arr.dtype != np.dtype(model.data_type):
             return None
-        if isinstance(X, (list, tuple)) and any(
+        if is_sequence(X) and any(
             isinstance(row, pd.Series)
             and row.to_numpy().dtype != np.dtype(model.data_type)
             for row in X
@@ -227,9 +228,9 @@ def _as_table(model: "Gower", X: DataFrameOrArray) -> AnyArray:
     return arr
 
 
-def _is_record(Y: DataFrameOrArray | None) -> bool:
-    """Whether ``Y`` is one record; a list is a table if each of its items is a row."""
-    if isinstance(Y, (list, tuple)):  # converting it to find out would cost too much
+def _is_record(Y: Record | None) -> bool:
+    """Whether ``Y`` is one record; a sequence is a table if each of its items is a row."""
+    if is_sequence(Y):  # converting it to find out would cost too much
         return any(
             issubclass(t, (str, bytes, Enum)) or not hasattr(t, "__len__")
             for t in {*map(type, Y)}
@@ -265,7 +266,7 @@ def as_native(
     result = np.ascontiguousarray(arr, dtype=dtype)
     if before.shape[-1:] != (model.n_feats,):
         return result
-    if isinstance(X, (pd.DataFrame, list, tuple)) or before.itemsize < result.itemsize:
+    if isinstance(X, pd.DataFrame) or is_sequence(X) or before.itemsize < result.itemsize:
         source = None
         for j in chain(
             model.nominal_metadata,
@@ -276,7 +277,7 @@ def as_native(
                 continue
             if isinstance(X, pd.DataFrame):
                 col = column_values(X.iloc[:, j], keep_integers=False)
-            elif isinstance(X, (list, tuple)):
+            elif is_sequence(X):
                 if source is None:
                     source = as_array(X, object).reshape(-1, model.n_feats)
                 col = source[:, j]
@@ -398,7 +399,17 @@ def _shares_memory(
         if seen is None:
             seen = set()
         parts = (v for v in table.flat if isinstance(v, (np.ndarray, memoryview)))
-    elif isinstance(table, (list, tuple)):
+    elif is_sequence(table):
+        # A sequence can expose an array as well as the individual row buffers.
+        if (
+            type(table) not in (list, tuple)
+            and any(
+                hasattr(table, name)
+                for name in ("__array__", "__array_interface__", "__array_struct__")
+            )
+            and _shares_memory(out, np.asarray(table), seen)
+        ):
+            return True
         parts = (
             row
             for row in table
@@ -450,14 +461,14 @@ def _shares_memory(
 def _validate_out(
     out: FloatArray,
     shape: tuple[int, ...],
-    *tables: DataFrameOrArray | None,
+    *tables: DataFrameOrArray | Record | None,
 ) -> FloatArray:
     """Validate a user-supplied output buffer for zero-copy native writes.
 
     Args:
         out (FloatArray): user-supplied output buffer.
         shape (tuple[int, ...]): expected shape ``(rows, cols)``.
-        *tables (DataFrameOrArray | None): the caller's ``X`` and ``Y``.
+        *tables (DataFrameOrArray | Record | None): the caller's ``X`` and ``Y``.
 
     Returns:
         FloatArray: the validated ``out`` (unchanged).
@@ -491,11 +502,10 @@ def _validate_out(
 
 @contextmanager
 def temporary_skip_oor(gower: "Gower") -> Generator[None]:
-    """Temporarily disable out-of-range (OOR) checking on a Gower instance.
+    """Temporarily skip the out-of-range check in ``gower.transform``.
 
-    For the duration of the context, ``gower.transform`` skips the check in the
-    current thread (or asyncio task) only; ``gower`` itself is not changed, so
-    other threads using the same instance keep checking.
+    Only the innermost model skips the check in the current context. Exiting
+    restores the previous setting. The model itself is unchanged.
 
     Args:
         gower (gower_metric.Gower): Fitted Gower instance.
@@ -504,8 +514,8 @@ def temporary_skip_oor(gower: "Gower") -> Generator[None]:
         None
 
     Notes:
-        Threads started inside the context inherit the skip where Python copies
-            the context into new threads.
+        A task or thread that inherits a copy of this context keeps its own
+        setting even after the parent exits.
 
     """
     token = SKIPPING_OOR.set((gower, False))
@@ -538,9 +548,12 @@ def _positions(rows: Iterable[object]) -> dict[object, int]:
     return positions
 
 
-def _shared_rows(X: DataFrameOrArray, Y: DataFrameOrArray) -> Iterable[tuple[int, int]]:
+def _shared_rows(
+    X: DataFrameOrArray,
+    Y: DataFrameOrArray | Record,
+) -> Iterable[tuple[int, int]]:
     """Locate a record on both sides of a cross matrix before encoding loses its identity."""
-    if isinstance(X, (list, tuple)) or isinstance(Y, (list, tuple)):
+    if is_sequence(X) or is_sequence(Y):
         if isinstance(X, pd.DataFrame) or isinstance(Y, pd.DataFrame):
             return
         rows = [Y] if _is_record(Y) else Y
@@ -594,7 +607,7 @@ def calculate_matrix(
     data_type: FloatDType | None = None,
     matrix_type: MatrixType = "distance",
     out: FloatArray | None = None,
-    Y: DataFrameOrArray | None = None,
+    Y: DataFrameOrArray | Record | None = None,
 ) -> FloatArray:
     """Return the pairwise Gower distance matrix.
 
@@ -614,14 +627,15 @@ def calculate_matrix(
             need not match the model's ``data_type``; when given, it overrides
             the ``data_type`` argument. It must not share memory with ``X`` or
             ``Y``. Default None.
-        Y (DataFrameOrArray | None): optional second set; when given,
-            returns the cross matrix X-vs-Y of shape (len(X), len(Y)). A 1-D
-            ``Y`` is one record and gives one column. A shared row view counts
-            as the record itself, even under ``max_dist``. Default None.
+        Y (DataFrameOrArray | Record | None): optional second table or single
+            record. A vector or Series gives one column. A shared row view that can
+            be identified uniquely on both sides counts as the record itself,
+            even under ``max_dist``. Default None.
 
     Returns:
         FloatArray:
-            Pairwise Gower distance or similarity matrix of shape (n_samples, n_samples).
+            Distances or similarities with one row per record in ``X``
+            and one column per record in ``Y``, or in ``X`` when ``Y`` is omitted.
 
     Note:
         If fit(X) was not called before computing the matrix, the model will be

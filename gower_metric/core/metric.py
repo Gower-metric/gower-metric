@@ -282,9 +282,8 @@ class Gower:
     def is_fitted(self) -> bool:
         """Whether the Gower instance has been fitted.
 
-        Returns
-        -------
-        bool: True if the instance has been fitted and is ready for use; otherwise False.
+        Returns:
+            bool: True if the instance has been fitted and is ready for use.
 
         """
         return getattr(self, "_is_fitted", False)
@@ -875,7 +874,9 @@ class Gower:
                 A DataFrame needs its columns in the order they had in ``fit``.
 
         Returns:
-            X_new: Transformed input data.
+            pd.DataFrame | FloatArray:
+                Encoded data, preserving the index and
+                columns for DataFrame inputs.
 
         Raises:
             IllegalStateError: If fit(X) was not performed before calling transform(X).
@@ -1043,7 +1044,9 @@ class Gower:
                 For DataFrame inputs, column names in feature_types are converted to indices.
 
         Returns:
-            X_new: Transformed input data.
+            pd.DataFrame | FloatArray:
+                Encoded data, preserving the index and
+                columns for DataFrame inputs.
 
         """
         own = unshared(self)
@@ -1072,7 +1075,9 @@ class Gower:
             b (Record): Second record of data.
 
         Returns:
-            np.floating: Gower distance in [0,1], or np.nan if no features are comparable.
+            np.floating:
+                Gower distance in [0, 1], or np.nan if a required step
+                has no comparable feature with positive weight.
 
         Raises:
             IllegalStateError: If fit(X) was not called before computing distance.

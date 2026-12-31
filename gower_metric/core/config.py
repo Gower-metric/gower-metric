@@ -89,8 +89,10 @@ class Config(BaseModel, extra="forbid"):
         categorical_ordinal_calculation_type (str): Optional calculation type for categorical
             ordinal features. Can be 'kaufman' or 'podani'. Default is 'kaufman' if omitted.
             'kaufman' ranks only the levels that occur in the fitted data, so each rank occurs at least once (Kaufman & Rousseeuw, 1990).
-        k_neighbors (int | None): Optional number of nearest neighbors for 'knn' discretization.
-            Default is None if omitted. If k_neighbors is None, it will be set to the square root of the number of points.
+        k_neighbors (int | None): For 'knn', the column window starts from the median
+            gap between sorted values k positions apart. With n observed values,
+            k defaults to the integer part of the square root of n and is capped at n - 1
+            when n is at least two.
         conditional_distances (bool): Default to False. If set to True, two-step approach will be
             triggered to calculate formula. More information in `references year 2021 -> chapter 3 <https://arxiv.org/abs/2101.02481>`_.
         conditional_distances_threshold_coeff (int): Value to be used as the numerator in the fraction (with p_cat as the denominator)
@@ -154,7 +156,7 @@ class Config(BaseModel, extra="forbid"):
             v (FeatureTypes): Mapping of features to their types.
 
         Returns:
-            v (FeatureTypes): The validated mapping, numpy keys made int or str.
+            FeatureTypes: The validated mapping, numpy keys made int or str.
 
         Raises:
             ValueError: If a key is not a str or an integer, or an unsupported
@@ -243,7 +245,7 @@ class Config(BaseModel, extra="forbid"):
             info (ValidationInfo): Validation context containing feature types.
 
         Returns:
-            v (OrdinalValueOrders | None): The validated order definitions.
+            OrdinalValueOrders | None: The validated order definitions.
 
         Raises:
             ValueError: If any categorical ordinal column is missing an order definition,
@@ -290,7 +292,7 @@ class Config(BaseModel, extra="forbid"):
             info (ValidationInfo): Validation context containing feature types.
 
         Returns:
-            v (bool): The validated flag.
+            bool: The validated flag.
 
         Raises:
             ValueError: If prerequisites (mixed data types) are not met when enabled.
@@ -324,7 +326,7 @@ class Config(BaseModel, extra="forbid"):
             v (WeightsType | None): The weights to check.
 
         Returns:
-            v (WeightsType | None): The validated weights, numpy keys made int or str.
+            WeightsType | None: The validated weights, numpy keys made int or str.
 
         Raises:
             ValueError: If a key is not a str or an integer, or any weight is
@@ -356,7 +358,7 @@ class Config(BaseModel, extra="forbid"):
             v (int): The coefficient to check.
 
         Returns:
-            v (int): The validated coefficient.
+            int: The validated coefficient.
 
         Raises:
             ValueError: If the coefficient is less than 1.

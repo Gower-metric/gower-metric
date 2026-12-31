@@ -22,8 +22,10 @@ AnyArray: TypeAlias = npt.NDArray[np.generic]
 FloatDType: TypeAlias = type[np.floating]
 """A float precision selected by configuration."""
 
-DataFrameOrArray: TypeAlias = pd.DataFrame | AnyArray
-"""A tabular input accepted at the public boundary."""
+DataFrameOrArray: TypeAlias = (
+    pd.DataFrame | AnyArray | Sequence[AnyArray | pd.Series | Sequence[object]]
+)
+"""A table as a DataFrame, a two-dimensional array or a sequence of rows."""
 
 Record: TypeAlias = AnyArray | pd.Series | pd.DataFrame | Sequence[object]
 """A single observation as a vector or a one-row table."""

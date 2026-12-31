@@ -11,6 +11,7 @@ import pandas as pd
 
 from gower_metric._typing import ObjectArray
 from gower_metric.core.exceptions import _warn_user
+from gower_metric.utils.to_array import is_sequence
 from gower_metric.utils.transforms.encoding import _code_mapping, fitted_codes
 
 if TYPE_CHECKING:
@@ -132,7 +133,7 @@ def check_column_order(model: "Gower", *tables: object) -> None:
         fitted = model.fitted_columns
         if fitted is None:
             return
-        if isinstance(table, (list, tuple)) and any(
+        if is_sequence(table) and any(
             issubclass(t, pd.Series) for t in {*map(type, table)}
         ):
             for row in table:
@@ -215,7 +216,7 @@ def report_constant_features(
     col_names: Sequence[object] | None,
     empty: Sequence[int],
 ) -> None:
-    """Warn about constant and empty features; refuse a fit with nothing to compare."""
+    """Warn about excluded features and reject an empty model or conditional step."""
     stored = model.weights.astype(model.data_type)
     ordinal = (
         " Only declared ordinal levels count as observed."

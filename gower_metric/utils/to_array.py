@@ -1,13 +1,14 @@
 # Copyright (c) 2025 - 2026 the gower-metric developers
 # SPDX-License-Identifier: MIT
 
+from collections import UserString
 from collections.abc import Iterable, Sequence
 from contextlib import suppress
 from datetime import MAXYEAR, MINYEAR, date, datetime, timedelta
 from decimal import Decimal
 from fractions import Fraction
 from itertools import chain
-from typing import Any
+from typing import Any, TypeGuard
 
 import numpy as np
 import pandas as pd
@@ -17,6 +18,19 @@ from gower_metric._typing import AnyArray, DataFrameOrArray, ObjectArray, Record
 
 _MANY_FORMS = (date, np.datetime64, timedelta, np.timedelta64, Decimal, Fraction)
 PER_NS = {"ps": 1000, "fs": 10**6, "as": 10**9}
+
+
+def is_sequence(data: object) -> TypeGuard[Sequence[Any]]:
+    """Identify sequences of rows or cells without unwrapping array buffers."""
+    if isinstance(data, (list, tuple)):
+        return True
+    if not isinstance(data, Sequence) or isinstance(data, (str, UserString, np.ndarray)):
+        return False
+    try:
+        memoryview(data)  # type: ignore[arg-type]  # Probe the buffer protocol on 3.11.
+    except TypeError:
+        return True
+    return False
 
 
 def loses_type(dtype: np.dtype[Any], *, fitting: bool = False) -> bool:
@@ -78,7 +92,7 @@ def as_array(
         if arr.dtype.kind in "iub" and X.isna().to_numpy().any():
             arr = X.to_numpy(dtype=float)
         return arr
-    if isinstance(X, (list, tuple)):
+    if is_sequence(X):
         X = [
             as_array(r, dtype, fitting=fitting)[()]
             if isinstance(r, (MaskedArray, memoryview, pd.Series))
@@ -162,7 +176,7 @@ def to_array(
         record (Record): feature values.
 
     Returns:
-        ObjectArray: 1D array of feature values, with original dtype preserved.
+        ObjectArray: A flat array of feature values with dtype object.
 
     """
     if isinstance(record, pd.DataFrame):

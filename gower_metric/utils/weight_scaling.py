@@ -18,7 +18,7 @@ def _size(weights: FloatArray, data_type: FloatDType) -> float:
 
 
 def _too_small(held: FloatArray, data_type: FloatDType) -> bool:
-    """Tell whether any of ``held`` is below the smallest normal ``data_type`` value."""
+    """Detect values below the normal range except exact nonzero float16 values."""
     if data_type is np.float16:
         held = held[(held == 0) | (held != held.astype(np.float16))]
     return bool((held < np.finfo(data_type).tiny).any())

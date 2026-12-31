@@ -5,7 +5,8 @@
 
 import copy
 import pickle
-from collections.abc import Callable
+from collections import UserList, deque
+from collections.abc import Callable, Sequence
 from contextlib import suppress
 from enum import Flag, IntEnum
 from typing import Any
@@ -214,6 +215,25 @@ class TestMatrixCompute:
             column = calculate_matrix(Gower(config).fit(table), table, Y=record)
             np.testing.assert_array_equal(column, [[0.0], [0.5]])
 
+    @pytest.mark.parametrize("container", [UserList, deque])
+    def test_row_sequences_keep_the_original_checks(self, container: type) -> None:
+        """Check column order and shared buffers before combining rows."""
+
+        @Sequence.register
+        class ArrayRow(np.ndarray[tuple[int, ...], np.dtype[np.float64]]):
+            pass
+
+        frame = pd.DataFrame({"a": [0.0, 1.0], "b": [2.0, 1.0]})
+        gower = Gower(Config(feature_types={"a": "numeric", "b": "numeric"})).fit(frame)
+        out = frame.to_numpy().copy()
+        with pytest.raises(SharedMemoryError):
+            calculate_matrix(gower, container(out), out=out)
+        with pytest.raises(SharedMemoryError):
+            calculate_matrix(gower, container(out.view(ArrayRow)), out=out)
+        np.testing.assert_array_equal(out, frame)
+        with pytest.raises(ValueError, match="order they had in fit"):
+            gower.transform(container([frame.iloc[0, ::-1]]))
+
     def test_columns_in_another_order_are_refused(self) -> None:
         """A table with the columns of ``fit`` reordered is not read by position."""
 
@@ -229,7 +249,7 @@ class TestMatrixCompute:
         with pytest.raises(ValueError, match="order they had in fit"):
             calculate_matrix(gower, other)
         with pytest.raises(ValueError, match="order they had in fit"):
-            gower.transform([other.iloc[1]])  # type: ignore[arg-type]
+            gower.transform([other.iloc[1]])
         rows: Any = [X.iloc[0].to_numpy(), Row(other.iloc[1])]
         with pytest.raises(ValueError, match="order they had in fit"):
             calculate_matrix(gower, X, Y=rows)

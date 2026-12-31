@@ -234,7 +234,7 @@ class TestConditionalDistancesValidation:
             )
 
     def test_invalid_conditional_distances_type(self) -> None:
-        """Pydantic Literal[True, False] catches non-bool values."""
+        """Pydantic accepts 0 and 1 as booleans but rejects 2."""
         with pytest.raises(ValidationError):
             Config(
                 feature_types={0: "numeric", 1: "categorical_nominal"},

@@ -20,8 +20,9 @@ def calculate_similarity(gower: "Gower", a: Record, b: Record) -> np.floating:
         b (Record): Second record of data.
 
     Returns:
-        np.floating: Gower similarity in [0,1], defined as 1 - distance(a, b),
-            or np.nan if no features are comparable.
+        np.floating:
+            Gower similarity in [0, 1], defined as 1 - distance(a, b),
+            or np.nan if a required step has no comparable feature with positive weight.
 
     Raises:
         IllegalStateError: If fit(X) was not called on ``gower``.

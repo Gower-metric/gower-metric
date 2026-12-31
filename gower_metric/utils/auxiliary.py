@@ -4,15 +4,14 @@
 import numpy as np
 import pandas as pd
 
-from gower_metric._typing import AnyArray, DataFrameOrArray
+from gower_metric._typing import AnyArray
 
 
-def all_ones_off_diagonal(X: DataFrameOrArray) -> bool:
+def all_ones_off_diagonal(X: pd.DataFrame | AnyArray) -> bool:
     """Return True if all off-diagonal elements are 1 (diagonal ignored).
 
     Args:
-        X (DataFrameOrArray): shape of (n_samples, n_features).
-            For DataFrame inputs, column names in feature_types are converted to indices.
+        X (pd.DataFrame | AnyArray): Square matrix of pairwise distances.
 
     Returns:
         bool: True if Gower distance between all pairs of samples is equal to 1.
@@ -36,6 +35,7 @@ def all_ones_off_diagonal(X: DataFrameOrArray) -> bool:
         >>> transformed_data = gower.transform(data)
         >>> pairwise_dist_result = pairwise_distances(transformed_data, metric=gower)
         >>> all_ones_off_diagonal(pairwise_dist_result)
+        False
 
     """
     arr: AnyArray
