@@ -1,3 +1,7 @@
+# Copyright (c) 2025 - 2026 the gower-metric developers
+# SPDX-License-Identifier: MIT
+
+import subprocess
 import sys
 from pathlib import Path
 
@@ -7,8 +11,8 @@ project = "Gower-metric"
 copyright = "2025 & 2026, gower-metric developers"  # noqa: A001
 author = "gower-metric developers"
 
-release = "1.0.0"
-version = "1.0.0"
+release = "0.1.0a1"
+version = "0.1.0"
 
 extensions = [
     "sphinx.ext.duration",
@@ -22,7 +26,17 @@ extensions = [
     "sphinx_copybutton",
     "sphinx-pydantic",
     "sphinx_new_tab_link",
+    "breathe",
 ]
+
+# Doxygen (1.9.2 or newer) reads the C++ headers, breathe shows them.
+docs_dir = Path(__file__).resolve().parent.parent
+doxygen_dir = docs_dir / "build" / "doxygen"
+doxygen_dir.mkdir(parents=True, exist_ok=True)
+subprocess.run(["doxygen", "Doxyfile"], cwd=docs_dir, check=True)  # noqa: S607
+
+breathe_projects = {"gower-metric": str(doxygen_dir / "xml")}
+breathe_default_project = "gower-metric"
 
 # enable google and numpy style docstrings
 napoleon_google_docstring = True

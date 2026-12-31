@@ -31,7 +31,7 @@ This project and everyone participating in it is governed by the
 ## Local Setup
 
 To set up your local development environment, it is highly recommended to use following tools:
-- Python 3.10 or higher
+- Python 3.11 or higher
 - [git](https://git-scm.com/)
 - [uv](https://docs.astral.sh/uv/)
 - [pre-commit](https://pre-commit.com/)
@@ -61,21 +61,25 @@ uv sync --group dev
 ```
 This will install all dependencies from `base` and `dev` group. You can replace `dev` with any other group name to install dependencies from that group.
 
+> [!NOTE]
+> If you're upgrading from a development build, refit on the original data and regenerate any encoded tables.
+> Older models may treat `NaT` and `NaN` column names as the same.
+
 ### Running Tests
 
-To run the tests, you can use `tox`. This will create a virtual environment and run the tests in it. You can run all tests using following command:
+To run the tests, you can use `tox`. This will create a virtual environment and run the tests in it. `tox.toml` asks for the [tox-uv](https://github.com/tox-dev/tox-uv) plugin, which creates these environments with uv and installs the locked versions from `uv.lock`. tox installs the plugin on its own when it is missing, or you can install both with `uv tool install tox --with tox-uv`. You can run all tests using following command:
 
 ```bash
-tox -e py310
+tox -e py311
 ```
-Where `py310` is the python version you want to use. You can also run tests for other python versions by replacing `py310` with `py311`, `py312`, etc. You can also run tests for all python versions using following command:
+Where `py311` is the python version you want to use. You can also run tests for other python versions by replacing `py311` with `py312`, `py313`, etc. You can also run tests for all python versions using following command:
 
 ```bash
-tox -r -e py310,py311,py312,py313,py314
+tox -r -e py311,py312,py313,py314,py315,py314t,py315t
 ```
 
 > [!NOTE]
-> The key difference between `tests` and `r_env_tests` is presence of [rpy2](https://rpy2.readthedocs.io/en/latest/) package, which requires [R](https://www.r-project.org) to be installed on your system. If you want to run tests that do not require R, feel free to use first group.
+> These environments use the `tests` group and need no R. The comparison with R runs in its own environment, `tox -e r`, which adds the `r_env_tests` group with the [rpy2](https://rpy2.readthedocs.io/en/latest/) package and requires [R](https://www.r-project.org) to be installed on your system.
 
 ### Test Coverage
 
@@ -107,6 +111,8 @@ To create the documentation, you can use [sphinx-autobuild](https://github.com/s
 ```bash
 uv sync --group docs
 ```
+
+The C++ pages also need [Doxygen](https://www.doxygen.nl) 1.9.2 or newer, e.g. `brew install doxygen` on macOS or `apt install doxygen` on Debian and Ubuntu.
 
 After that, you can run the following command to start the documentation server from the root directory of the project:
 

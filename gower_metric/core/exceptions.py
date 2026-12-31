@@ -1,2 +1,30 @@
+# Copyright (c) 2025 - 2026 the gower-metric developers
+# SPDX-License-Identifier: MIT
+
+import os
+import sys
+import warnings
+
+_PACKAGE = os.path.dirname(os.path.dirname(__file__)) + os.sep
+
+
+def _warn_user(message: str) -> None:
+    """Point to the caller, even when one public function calls another."""
+    if sys.version_info >= (3, 12):
+        warnings.warn(message, skip_file_prefixes=(_PACKAGE,))
+        return
+
+    level = 2
+    frame = sys._getframe().f_back
+    while frame is not None and frame.f_code.co_filename.startswith(_PACKAGE):
+        level += 1
+        frame = frame.f_back
+    warnings.warn(message, stacklevel=level)
+
+
 class IllegalStateError(RuntimeError):
     """Raised when an operation is attempted in an invalid object state."""
+
+
+class SharedMemoryError(ValueError):
+    """Raised when an output buffer shares memory with the data it is computed from."""

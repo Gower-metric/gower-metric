@@ -47,7 +47,9 @@ KNeighborsClassifier
     X_train = gower.transform(X_train)
     X_test = gower.transform(X_test)
 
-    knn = KNeighborsClassifier(n_neighbors=5, metric=gower, n_jobs=-1)
+    # "brute" compares records only. A tree, the default for a callable metric,
+    # also measures from averages of rows, which Gower refuses as non-records.
+    knn = KNeighborsClassifier(n_neighbors=5, metric=gower, algorithm="brute", n_jobs=-1)
     knn.fit(X_train, y_train)
 
     y_pred = knn.predict(X_test)

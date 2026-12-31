@@ -1,0 +1,508 @@
+# Copyright (c) 2025 - 2026 the gower-metric developers
+# SPDX-License-Identifier: MIT
+
+"""Compatibility tests for the ``calculate_matrix`` entry point."""
+
+import sys
+import threading
+from contextvars import ContextVar
+from functools import partial
+from pathlib import Path
+from typing import Any, cast
+
+import numpy as np
+import numpy.typing as npt
+import pandas as pd
+import pytest
+import scipy.sparse as sp
+from numpy.testing import assert_array_equal
+
+from gower_metric import Config, Gower, SharedMemoryError
+from gower_metric._typing import MatrixType
+from gower_metric.cpp import CppConfigF
+from gower_metric.utils.matrix import distance
+from gower_metric.utils.matrix.distance import calculate_matrix, temporary_skip_oor
+from gower_metric.utils.similarity import calculate_similarity
+
+FEATURE_TYPES: dict[int | str, str] = {
+    0: "ratio_scale_interval",
+    1: "categorical_nominal",
+    2: "binary_symmetric",
+}
+
+
+def _data() -> npt.NDArray[np.object_]:
+    return np.array(
+        [
+            [1.0, "a", 0],
+            [2.0, "b", 1],
+            [3.0, "a", 0],
+            [4.0, "c", 1],
+            [5.0, "b", 0],
+        ],
+        dtype=object,
+    )
+
+
+def _fitted() -> Gower:
+    data = _data()
+    return Gower(Config(feature_types=FEATURE_TYPES)).fit(data)
+
+
+def _pairwise(
+    gower: Gower,
+    rows: npt.NDArray[np.object_],
+    *,
+    similarity: bool = False,
+) -> npt.NDArray[np.floating]:
+    call = partial(calculate_similarity, gower) if similarity else gower
+    n = len(rows)
+    return np.array(
+        [[float(call(rows[i], rows[j])) for j in range(n)] for i in range(n)],
+        dtype=gower.data_type,
+    )
+
+
+class TestMatchesScalarPath:
+    @pytest.mark.parametrize("matrix_type", ["distance", "similarity"])
+    def test_matches_pairwise_distances(self, matrix_type: MatrixType) -> None:
+        gower = _fitted()
+        data = _data()
+
+        matrix = calculate_matrix(gower, data, matrix_type=matrix_type)
+        expected = _pairwise(gower, data, similarity=matrix_type == "similarity")
+
+        np.testing.assert_allclose(matrix, expected, rtol=0, atol=1e-6)
+
+    def test_data_type_override_is_applied(self) -> None:
+        gower = _fitted()
+
+        result = calculate_matrix(gower, _data(), data_type=np.float64)
+
+        assert result.dtype == np.float64
+
+    def test_out_buffer_is_written_in_place(self) -> None:
+        gower = _fitted()
+        data = _data()
+        buffer = np.empty((5, 5), dtype=gower.data_type)
+
+        returned = calculate_matrix(gower, data, out=buffer)
+
+        assert returned is buffer
+        np.testing.assert_allclose(buffer, _pairwise(gower, data), rtol=0, atol=1e-6)
+
+    def test_cross_matrix(self) -> None:
+        gower = _fitted()
+        data = _data()
+        query = data[:2]
+
+        cross = calculate_matrix(gower, data, Y=query)
+
+        assert cross.shape == (5, 2)
+        expected = np.array(
+            [[float(gower(row, other)) for other in query] for row in data],
+        )
+        np.testing.assert_allclose(cross, expected, rtol=0, atol=1e-6)
+
+
+class TestValidation:
+    def test_unknown_matrix_type_is_rejected(self) -> None:
+        gower = _fitted()
+
+        with pytest.raises(ValueError, match=r"Unknown matrix_type"):
+            calculate_matrix(gower, _data(), matrix_type="nonsense")  # type: ignore[arg-type]
+
+    def test_sparse_input_is_rejected(self) -> None:
+        gower = _fitted()
+        sparse: Any = sp.csr_matrix(np.eye(3))
+        with pytest.raises(ValueError, match=r"Sparse matrices"):
+            calculate_matrix(gower, sparse)
+        with pytest.raises(ValueError, match=r"Sparse matrices"):
+            calculate_matrix(gower, _data(), Y=sparse)
+        with pytest.raises(ValueError, match=r"Sparse matrices"):
+            gower.transform(sparse)
+
+    def test_unfitted_model_is_fitted_with_warning(self) -> None:
+        gower = Gower(Config(feature_types=FEATURE_TYPES))
+
+        with pytest.warns(UserWarning, match=r"Calling \.fit\(X\)"):
+            result = calculate_matrix(gower, _data())
+
+        assert gower.is_fitted
+        assert result.shape == (5, 5)
+
+
+def test_nullable_integer_label_keeps_its_meaning_beside_codes() -> None:
+    rows = pd.DataFrame({"a": [1, "no", 1], "b": [0.0, 1.0, 2.0]})
+    cfg = Config(
+        feature_types={"a": "binary_symmetric", "b": "numeric"},
+        binary_symmetric_value_order={"a": [1, "no"]},
+    )
+    gower = Gower(cfg).fit(rows)
+    codes = gower.transform(rows)
+    other: Any = pd.Series([1, None], index=rows.columns, dtype="Int64")
+    assert_array_equal(calculate_matrix(gower, codes, Y=other).ravel(), [0, 1, 0])
+
+
+class TestTemporarySkipOor:
+    @pytest.mark.parametrize("operation", ["pair", "matrix"])
+    def test_interrupt_when_skipping_the_range_check(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        operation: str,
+    ) -> None:
+        current: ContextVar[Gower | None] = ContextVar("current", default=None)
+
+        class Interrupt:
+            @staticmethod
+            def set(model: Gower) -> None:
+                current.set(model)
+                raise KeyboardInterrupt
+
+        monkeypatch.setattr(distance, "SKIPPING_OOR", Interrupt)
+        gower, data = _fitted(), _data()
+        call = (
+            partial(gower, data[0], data[1])
+            if operation == "pair"
+            else partial(calculate_matrix, gower, data)
+        )
+        with pytest.raises(KeyboardInterrupt):
+            call()
+        assert current.get() is None
+
+    def test_skips_the_check_without_touching_the_model(self) -> None:
+        gower = _fitted()
+        out_of_range = np.array([[99.0, "a", 0]], dtype=object)
+
+        with temporary_skip_oor(gower):
+            gower.transform(out_of_range)
+            assert gower.skip_oor is False
+            with pytest.raises(ValueError, match="cannot store"):
+                gower.transform(np.array([[np.inf, "a", 0]], dtype=object))
+
+        with pytest.raises(ValueError, match="Out-of-range"):
+            gower.transform(out_of_range)
+
+    def test_skips_only_in_its_own_thread(self) -> None:
+        gower = _fitted()
+        out_of_range = np.array([[99.0, "a", 0]], dtype=object)
+        opened, checked = threading.Event(), threading.Event()
+        raised: list[bool] = []
+
+        def transform_while_open() -> None:
+            opened.wait()
+            try:
+                gower.transform(out_of_range)
+            except ValueError:
+                raised.append(True)
+            checked.set()
+
+        other = threading.Thread(target=transform_while_open)
+        other.start()
+        with temporary_skip_oor(gower):
+            opened.set()
+            checked.wait()
+        other.join()
+
+        assert raised == [True]
+
+    def test_restores_after_exception(self) -> None:
+        gower = _fitted()
+        gower.skip_oor = False
+
+        with pytest.raises(RuntimeError), temporary_skip_oor(gower):
+            raise RuntimeError
+
+        assert gower.skip_oor is False
+
+
+class TestOutBufferValidation:
+    """A mismatched buffer must fail loudly, never be silently reallocated."""
+
+    def test_non_array_is_rejected(self) -> None:
+        gower = _fitted()
+
+        with pytest.raises(TypeError, match=r"out must be a numpy ndarray"):
+            calculate_matrix(gower, _data(), out=[[0.0] * 5] * 5)  # type: ignore[arg-type]
+
+    def test_wrong_shape_is_rejected(self) -> None:
+        gower = _fitted()
+        buffer = np.empty((4, 5), dtype=gower.data_type)
+
+        with pytest.raises(ValueError, match=r"out must have shape \(5, 5\)"):
+            calculate_matrix(gower, _data(), out=buffer)
+
+    def test_wrong_dtype_is_rejected(self) -> None:
+        """Only a width the kernel can write is accepted."""
+        gower = _fitted()
+        buffer = np.empty((5, 5), dtype=np.int64)
+
+        with pytest.raises(ValueError, match=r"out must have dtype"):
+            calculate_matrix(gower, _data(), out=cast("Any", buffer))
+
+    def test_non_contiguous_is_rejected(self) -> None:
+        gower = _fitted()
+        buffer = np.empty((5, 10), dtype=gower.data_type)[:, ::2]
+
+        with pytest.raises(ValueError, match=r"out must be C-contiguous"):
+            calculate_matrix(gower, _data(), out=buffer)
+
+    def test_read_only_is_rejected(self) -> None:
+        gower = _fitted()
+        buffer = np.empty((5, 5), dtype=gower.data_type)
+        buffer.flags.writeable = False
+
+        with pytest.raises(ValueError, match=r"out must be writable"):
+            calculate_matrix(gower, _data(), out=buffer)
+
+    def test_memory_of_the_data_is_rejected(self) -> None:
+        """Writing the matrix over the rows it is computed from would spoil it."""
+        assert issubclass(SharedMemoryError, ValueError)
+        memory = np.arange(18.0)  # the model computes on a float32 copy of it
+        X, Y = memory[:9].reshape(3, 3), memory[9:].reshape(3, 3)
+        gower = Gower(Config(feature_types=dict.fromkeys(range(3), "numeric"))).fit(X)
+        expected = calculate_matrix(gower, X)
+
+        shifted, narrow = memory[5:14], memory.view(np.float32)[:9]
+        for Z, out in ((None, X), (Y, X), (Y, Y), (None, shifted), (None, narrow)):
+            with pytest.raises(SharedMemoryError, match=r"out shares memory with"):
+                calculate_matrix(gower, X, Y=Z, out=out.reshape(3, 3))
+
+        assert_array_equal(memory, np.arange(18))
+        assert_array_equal(calculate_matrix(gower, X, out=Y), expected)
+
+    def test_out_over_an_array_in_an_object_cell(self) -> None:
+        X = np.array([[0.0], [3.0]])
+        out = np.arange(4.0).reshape(2, 2)
+        Y = X.astype(object)
+        Y[1, 0] = out[1:, 1:].reshape(())
+        gower = Gower(Config(feature_types={0: "numeric"})).fit(X)
+
+        with pytest.raises(SharedMemoryError):
+            calculate_matrix(gower, X, Y=Y, out=out)
+        assert_array_equal(out, np.arange(4.0).reshape(2, 2))
+
+    def test_cyclic_index_still_checks_the_next_cell(self) -> None:
+        X = pd.DataFrame({"a": [0.0, 3.0]})
+        out = np.arange(4.0).reshape(2, 2)
+        index = np.empty(2, dtype=object)
+        index[0] = index
+        index[1] = out[1:, 1:].reshape(())
+        X.index = np.array([index, 0.0], dtype=object)
+        gower = Gower(Config(feature_types={"a": "numeric"})).fit(X)
+
+        with pytest.raises(SharedMemoryError):
+            calculate_matrix(gower, X, out=out)
+        assert_array_equal(out, np.arange(4.0).reshape(2, 2))
+
+    def test_out_in_a_second_mapping_of_the_same_file(self, tmp_path: Path) -> None:
+        path = tmp_path / "shared"
+        data = np.memmap(path, np.float64, "w+", offset=8, shape=8)
+        X = np.asarray(data[6:0:-5, None])  # bytes 56:64 and 16:24
+        X[:] = [[1], [0]]
+        gower = Gower(Config(feature_types={0: "numeric"})).fit(X)
+        other = np.asarray(np.memmap(path, np.float32, "r+", offset=4))
+
+        for start in (1, 10):  # bytes 8:24 and 44:60
+            with pytest.raises(SharedMemoryError):
+                calculate_matrix(gower, X, out=other[start : start + 4].reshape(2, 2))
+        out = other[9:13].reshape(2, 2)  # bytes 40:56, between the rows
+        assert calculate_matrix(gower, X, out=out) is out
+        assert_array_equal(out, [[0, 1], [1, 0]])
+        assert_array_equal(X, [[1], [0]])
+
+    @pytest.mark.skipif(
+        sys.platform not in {"darwin", "linux"},
+        reason="needs live file identity",
+    )
+    @pytest.mark.parametrize("side", ["X", "Y"])
+    def test_out_after_renaming_a_mapped_file(self, tmp_path: Path, side: str) -> None:
+        path = tmp_path / "table"
+        moved = tmp_path / "moved"
+        data = np.memmap(path, np.float64, "w+", shape=(3, 3))
+        data[:] = np.arange(data.size).reshape(data.shape)
+        clean = np.array(data)
+        config = Config(feature_types=dict.fromkeys(range(3), "numeric"))
+        gower = Gower(config).fit(data)
+        X, Y = (data, clean) if side == "X" else (clean, data)
+        path.rename(moved)
+        other = np.memmap(path, np.float64, "w+", shape=data.shape)
+        other[:] = data
+        out = np.memmap(moved, np.float64, "r+", shape=data.shape)
+        moved.unlink()
+        with pytest.raises(SharedMemoryError):
+            calculate_matrix(gower, X, Y=Y, out=out)
+        assert_array_equal(data, clean)
+        expected = calculate_matrix(gower, clean)
+        assert calculate_matrix(gower, X, Y=Y, out=other) is other
+        assert_array_equal(other, expected)
+        assert_array_equal(data, clean)
+
+    @pytest.mark.parametrize("nullable", [False, True])
+    def test_out_over_one_column_of_a_mixed_frame(self, nullable: bool) -> None:
+        out = np.arange(9.0).reshape(3, 3)
+        column: Any = out[:, 1]
+        if nullable:
+            column = pd.arrays.FloatingArray(column, np.array([False, True, False]))
+        X = pd.DataFrame({"c": ["a", "b", "a"], "n": column}, copy=False)
+        types = {"c": "categorical_nominal", "n": "numeric"}
+        gower = Gower(Config(feature_types=types)).fit(X)
+        with pytest.raises(SharedMemoryError):
+            calculate_matrix(gower, X, out=out)
+        assert_array_equal(out, np.arange(9.0).reshape(3, 3))
+
+    def test_out_over_period_index(self) -> None:
+        dates = pd.period_range("2026-01-01", periods=9, freq="D")
+        out = dates.asi8.view(np.float64).reshape(3, 3)
+        X = pd.DataFrame({"n": [0.0, 1.0, 2.0]}, index=dates[:3])
+        gower = Gower(Config(feature_types={"n": "numeric"})).fit(X)
+        before = dates.asi8.copy()
+        with pytest.raises(SharedMemoryError):
+            calculate_matrix(gower, X, out=out)
+        assert_array_equal(dates.asi8, before)
+
+    def test_out_over_interval_endpoints(self) -> None:
+        out = np.arange(9.0).reshape(3, 3)
+        edges = out[:, 0]
+        intervals = pd.arrays.IntervalArray.from_arrays(edges, edges + 1, copy=False)
+        X = pd.DataFrame({"c": intervals}, copy=False)
+        gower = Gower(Config(feature_types={"c": "categorical_nominal"})).fit(X)
+        with pytest.raises(SharedMemoryError):
+            calculate_matrix(gower, X, out=out)
+        assert_array_equal(out, np.arange(9.0).reshape(3, 3))
+
+    @pytest.mark.parametrize("rows", [list, tuple])
+    def test_out_over_one_row_of_y(self, rows: Any) -> None:
+        X = np.arange(9.0).reshape(3, 3)
+        out = X.copy()
+        Y = rows([X[0], X[1], out[-1]])
+        gower = Gower(Config(feature_types=dict.fromkeys(range(3), "numeric"))).fit(X)
+        with pytest.raises(SharedMemoryError):
+            calculate_matrix(gower, X, Y=Y, out=out)
+        assert_array_equal(out, X)
+
+
+class TestNativeConfigLifecycle:
+    def test_missing_native_config_is_rebuilt(self) -> None:
+        """Unpickling drops the handle, so the matrix path must restore it."""
+        gower = _fitted()
+        gower.cpp_config = None
+
+        result = calculate_matrix(gower, _data())
+
+        assert gower.cpp_config is not None
+        assert result.shape == (5, 5)
+
+    def test_skip_oor_bypasses_the_range_check(self) -> None:
+        train = np.array([[1.0, "a", 0], [5.0, "b", 1]], dtype=object)
+        probe = np.array([[99.0, "a", 0], [5.0, "b", 1]], dtype=object)
+        cfg = Config(
+            feature_types=FEATURE_TYPES,
+            out_of_range="error",
+            skip_out_of_range_validation=True,
+        )
+        gower = Gower(cfg).fit(train)
+
+        assert calculate_matrix(gower, probe).shape == (2, 2)
+
+
+class TestRaiseErrorStrategyReachesPython:
+    """``missing_strategy='raise_error'`` must raise, not abort the process."""
+
+    N_ROWS = 400
+    N_FEATURES = 20
+
+    def _fitted_with_missing(self) -> tuple[Gower, npt.NDArray[np.floating]]:
+        rng = np.random.default_rng(0)
+        data = np.ascontiguousarray(
+            rng.normal(size=(self.N_ROWS, self.N_FEATURES)),
+            dtype=np.float32,
+        )
+        data[7, 3] = np.nan
+        cfg = Config(
+            feature_types=dict.fromkeys(range(self.N_FEATURES), "numeric"),
+            missing_strategy="raise_error",
+        )
+        return Gower(cfg).fit(data), data
+
+    def test_square_path_raises(self) -> None:
+        gower, data = self._fitted_with_missing()
+
+        with pytest.raises(ValueError, match=r"Missing values detected"):
+            calculate_matrix(gower, data)
+
+    def test_cross_path_raises(self) -> None:
+        gower, data = self._fitted_with_missing()
+
+        with pytest.raises(ValueError, match=r"Missing values detected"):
+            calculate_matrix(gower, data, Y=data[:50])
+
+    @pytest.mark.parametrize("rows", [1, 2])
+    def test_a_missing_value_raises_and_leaves_out_alone(self, rows: int) -> None:
+        gower, data = self._fitted_with_missing()
+        out = np.full((rows, rows), 7, dtype=np.float32)
+
+        with pytest.raises(ValueError, match=r"Missing values detected"):
+            calculate_matrix(gower, data[8 - rows : 8], out=out)
+
+        assert (out == 7).all()
+
+    @pytest.mark.parametrize("given_as", ["X", "X of two", "Y"])
+    def test_a_value_lost_during_the_calculation_raises(
+        self,
+        given_as: str,
+        tmp_path: Path,
+    ) -> None:
+        """The table and out share a file, so the last cell puts a NaN in the table."""
+        shared = np.memmap(tmp_path / "shared", np.float32, "w+", shape=23)
+        table = shared[15:].reshape(4, 2)
+        table[:] = [[1, 0], [1, 1], [1, 2], [0, 3]]
+        out = np.memmap(tmp_path / "shared", np.float32, "r+")[:16].reshape(4, 4)
+        cfg = Config(
+            feature_types={0: "binary_asymmetric", 1: "numeric"},
+            conditional_distances=True,
+            missing_strategy="raise_error",
+        )
+        clean = np.array(table)
+        gower = Gower(cfg).fit(clean)
+        X, Y = {"X": (table, None), "X of two": (table, clean), "Y": (clean, table)}[
+            given_as
+        ]
+
+        with pytest.raises(SharedMemoryError):
+            calculate_matrix(gower, X, Y=Y, out=out)
+        assert_array_equal(table, clean)
+
+        # Call the kernel directly to simulate a change during the calculation.
+        assert isinstance(gower.cpp_config, CppConfigF)
+        with pytest.raises(ValueError, match=r"Missing values detected"):
+            if Y is None:
+                gower.cpp_config.calculate_matrix(X, out, False)
+            else:
+                gower.cpp_config.calculate_matrix_xy(X, Y, out, False)
+
+    def test_a_value_lost_to_the_diagonal_raises(self, tmp_path: Path) -> None:
+        """The same for a table that the matrix copies: out[1, 1] is table[2, 0]."""
+        shared = np.memmap(tmp_path / "shared", np.float32, "w+", shape=17)
+        table = shared[1:9].reshape(4, 2)
+        table[:] = [[1, 1], [0, 0], [0, 1], [1, 0]]
+        out = np.memmap(tmp_path / "shared", np.float32, "r+")[:16].reshape(4, 4)
+        kinds: dict[int | str, str] = dict.fromkeys(range(2), "binary_asymmetric")
+        config = Config(feature_types=kinds, missing_strategy="raise_error")
+        gower = Gower(config).fit(np.array(table))
+
+        with pytest.raises(SharedMemoryError):
+            calculate_matrix(gower, table, out=out)
+
+        assert isinstance(gower.cpp_config, CppConfigF)
+        with pytest.raises(ValueError, match=r"Missing values detected"):
+            gower.cpp_config.calculate_matrix(table, out, False)
+
+    def test_clean_data_still_computes(self) -> None:
+        gower, data = self._fitted_with_missing()
+        clean = np.nan_to_num(data)
+
+        result = calculate_matrix(gower, clean)
+
+        assert result.shape == (self.N_ROWS, self.N_ROWS)
+        assert np.isfinite(np.asarray(result)).all()

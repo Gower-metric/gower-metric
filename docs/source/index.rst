@@ -10,7 +10,7 @@ Main features include:
 - Support for mixed data types (categorical, numerical, binary)
 - Easy integration with pandas DataFrames and NumPy arrays
 - Customizable weighting for different variable types
-- SciPy sparse matrix support
+- Works as a ``metric`` in SciPy and scikit-learn, and its dense matrices convert to ``scipy.sparse``
 - Podani's support
 - Friendly MIT License
 
@@ -42,9 +42,8 @@ Future improvements
 We understand that there are still some features missing in the current version of the package. Here are some of the planned improvements for future releases:
 
 - Numerical pipeline optimizations.
-   Currently, the package is optimized for clarity and correctness, but we plan to enhance its performance using lower-level languages (Cython) or Numba for JIT compilation.
-- GPU parallelization support.
-   Leveraging GPU capabilities can significantly speed up computations, especially for large datasets. We plan to explore libraries like CuPy or RAPIDS for this purpose.
+   All computation already runs in a C++17 engine with OpenMP. We plan further speedups, among them a function for
+   paired distances (row *i* of X against row *i* of Y only), with results unchanged bit for bit.
 - Conditional distances support.
    Here is the problem. For now, conditional distances optimization is not being done iteratively. It compares calculated results with set, by user, threshold.
    That's it. It is possible to make it iterative, so the algorithm will keep changing the threshold until it reaches desired state. However,
@@ -52,7 +51,9 @@ We understand that there are still some features missing in the current version 
 - Advanced weights optimization techniques.
    Currently, the package supports basic weight handling methodology. We plan to implement more advanced handling, saving and loading weights to/from files.
 - Kernel density estimator bandwidth selection methods.
-   Currently, the package supports Silverman's rule of thumb for bandwidth selection. We plan to add more methods, such as Scott's rule.
+   With ``discretization="silverman"``, the window follows D'Orazio (2021), eq. [8].
+   The default ``silverman_constant`` is 1.06. The ``"knn"`` option uses a single window per column
+   based on the median spacing of sorted values. We plan to add more selectors.
 
 If you have any suggestions or would like to contribute to these improvements, please feel free to reach out.
 

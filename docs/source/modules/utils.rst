@@ -5,14 +5,16 @@ Utils submodule
 .. toctree::
    :maxdepth: 4
 
-   utils/aux
+   utils/auxiliary
    utils/binary_ut
    utils/cat_ord_ut
    utils/categorical_ut
-   utils/kde_types
-   utils/knn_bandwidth
+   utils/discretization_types
+   utils/fit_checks
    utils/matrix
-   utils/missing
    utils/ranges
+   utils/row_cache
+   utils/similarity
    utils/to_array
    utils/transforms
+   utils/weight_scaling

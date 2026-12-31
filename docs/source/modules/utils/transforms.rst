@@ -10,3 +10,4 @@ numeric representation during ``Gower.transform()``.
 
    transforms/binary
    transforms/categorical
+   transforms/encoding

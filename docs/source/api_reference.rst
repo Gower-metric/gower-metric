@@ -12,18 +12,18 @@ This section contains the complete API reference for all modules in the gower-me
      - Description
    * - :doc:`modules/core`
      - Core functionality for computing Gower distance
-   * - :doc:`modules/distances`
-     - Distance calculation functions
    * - :doc:`modules/utils`
      - Utility functions
    * - :doc:`modules/weights`
      - Weight calculation methods
+   * - :doc:`modules/cpp`
+     - C++ engine that computes the distances
 
 .. toctree::
    :maxdepth: 2
    :hidden:
    
    modules/core
-   modules/distances
    modules/utils
    modules/weights
+   modules/cpp

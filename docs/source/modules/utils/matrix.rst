@@ -10,5 +10,4 @@ Matrix
 .. toctree::
     :maxdepth: 1
 
-    matrix/calculate_matrix
-    matrix/convert_matrix
+    matrix/distance

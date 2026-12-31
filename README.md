@@ -9,9 +9,10 @@ Welcome to the Gower-metric library! This library provides an implementation of 
 - [Documentation](#documentation)
 - [Installation](#installation)
 - [Quick start](#quick-start)
+- [Matrices and threads](#matrices-and-threads)
 - [Examples](#examples)
 - [History](#history)
-- [Citation](#citation)
+- [Citation](CITATION.cff)
 - [References](#references)
 
 ## Introduction
@@ -26,15 +27,27 @@ Implementation of Gower's Metric in Python.
 
 ## Compatibility matrix
 
-| | Python 3.10 | Python 3.11 | Python 3.12 | Python 3.13 | Python 3.14 |
-|:---:|:-----------:|:-----------:|:-----------:|:-----------:|:-----------:|
-| Linux | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Windows | ✅ | ✅ | ✅ | ✅ | ✅ |
-| macOS | ✅ | ✅ | ✅ | ✅ | ✅ |
+| | Python 3.11 | Python 3.12 | Python 3.13 | Python 3.13t<sup>1)</sup> | Python 3.14 | Python 3.14t | Python 3.15 | Python 3.15t |
+|:---:|:-----------:|:-----------:|:-----------:|:-----------:|:-----------:|:-----------:|:-----------:|:-----------:|
+| Linux | ✅ | ✅ | ✅ | ❌ | ✅ | ✅ | ✅ | ✅ |
+| Windows | ✅ | ✅ | ✅ | ❌ | ✅ | ✅ | ✅ | ✅ |
+| macOS | ✅ | ✅ | ✅ | ❌ | ✅ | ✅ | ✅ | ✅ |
 
-Legend: ✅ - supported and tested, 🚧 - work in progress
+<sup>1)</sup> No wheels: [cibuildwheel v4.0.0](https://cibuildwheel.pypa.io/en/stable/changelog/#v400) removed the experimental free-threaded CPython 3.13 builds. Free-threaded CPython 3.14t and 3.15t are supported.
 
-Supported and tested numerical scalar types: `numpy.float16`, `np.float32`, `np.float64`.
+Wheels are built for x86-64 and ARM64: Linux with glibc 2.28 or newer, macOS 11 or newer and Windows. On ARM Macs, scikit-learn's own wheels need macOS 12.
+
+Supported and tested numerical scalar types:
+
+| Data type | Linux | macOS | Windows |
+|:---:|:---:|:---:|:---:|
+| `numpy.float16` | ✅ | ✅ | ✅<sup>2)</sup> |
+| `numpy.float32` | ✅ | ✅ | ✅ |
+| `numpy.float64` | ✅ | ✅ | ✅ |
+
+Legend: ✅ - supported and tested, ❌ - not supported
+
+<sup>2)</sup> The Windows wheels are built with clang-cl. MSVC has no `_Float16`, so if you build from source with it, `data_type=numpy.float16` raises `NotImplementedError`. Use `numpy.float32` or `numpy.float64` then.
 
 ## Documentation
 
@@ -42,23 +55,29 @@ Documentation is available [here](https://gower-metric.readthedocs.io/en/latest/
 
 ## Installation
 
-The easiest way to install the package is via pip:
+Install the package with pip:
+
 ```bash
 pip install gower-metric
 ```
 
-or via uv:
+or with uv:
+
 ```bash
 uv add gower-metric
 ```
 
+Where no prebuilt wheel matches your platform, the package is built from source, which needs a C++17 compiler. OpenMP is optional: without it, matrices are computed on one thread.
+
+In a process created with `fork()` after the parent computed a matrix on several threads, matrices are computed on one thread, in that process and in the processes it forks later, because the parent's OpenMP threads do not exist there. The results are the same. To keep worker processes multithreaded, start them with `forkserver` (the Linux default since Python 3.14) or `spawn`.
+
 ## Quick start
 
-Gower metric, by definition, is being designed to work with mixed, non-changed data types. We provide two methods for using the algorithm. First, on original data. Second, on transformed ones (numerically encoded).
+Fit the model on the training data. You can compare the original records directly or encode them once with `transform`.
 
 ### Original data
 
-In this scenario, user operates on imported, original and unchanged data.
+Each row is a record. The example uses two measurements and one nominal feature.
 ```python
 import numpy as np
 
@@ -78,7 +97,7 @@ cfg = Config(
 gower = Gower(cfg).fit(data)
 ```
 
-Finally run for two samples from the dataset:
+Compare the first two records. Each argument can be a vector or a single row of shape `(1, n_features)`.
 ```python
 distance = gower(data[0], data[1])
 ```
@@ -86,7 +105,7 @@ distance = gower(data[0], data[1])
 ### Transformation
 
 We also provide a way to transform original data into its numerical representation. It can be very useful when working with external libraries, 
-such as scikit-learn and scipy. More about how to use them with gower-metric can be found within [examples](examples) folder and documentation.
+such as scikit-learn and scipy. More about how to use them with gower-metric can be found within [examples](https://github.com/Gower-metric/gower-metric/tree/main/examples) folder and documentation.
 
 ```python
 import numpy as np
@@ -125,13 +144,28 @@ distance = gower(transformed_data[0], transformed_data[1])
 Why should you use transformed data? The main reason is compatibility with external libraries, that does not support gower metric natively and
 require only numerical input data.
 
+### Matrices and threads
+
+To calculate the distance matrix, use `calculate_matrix`. You can also pass a second dataset or a single row as `Y`.
+
+```python
+from gower_metric.utils.matrix.distance import calculate_matrix
+
+matrix = calculate_matrix(gower, data)
+out = np.empty((len(data), 2), dtype=matrix.dtype)
+cross = calculate_matrix(gower, data, Y=data[:2], out=out)
+```
+
+You can share a fitted `Gower` instance across threads. Wait for all calls to finish before changing the data, settings or fit.
+If you use `out`, keep it separate from the inputs and other calls, including when using memory-mapped files.
+
 ### Examples
 
-Besides above description and documentation, we provide easy to copy-paste jupyter notebooks under the [examples](examples) folder.
+Besides above description and documentation, we provide easy to copy-paste jupyter notebooks under the [examples](https://github.com/Gower-metric/gower-metric/tree/main/examples) folder.
 
 ## Contribution
 
-Please refer to the [CONTRIBUTING](.github/CONTRIBUTING.md) file.
+Please refer to the [CONTRIBUTING](https://github.com/Gower-metric/gower-metric/blob/main/.github/CONTRIBUTING.md) file.
 
 ## History
 

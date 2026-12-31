@@ -1,23 +1,320 @@
-from collections.abc import Sequence
-from typing import Any
+# Copyright (c) 2025 - 2026 the gower-metric developers
+# SPDX-License-Identifier: MIT
+
+from collections import UserString
+from collections.abc import Iterable, Sequence
+from contextlib import suppress
+from datetime import MAXYEAR, MINYEAR, date, datetime, timedelta
+from decimal import Decimal
+from fractions import Fraction
+from itertools import chain
+from typing import Any, TypeGuard
 
 import numpy as np
 import pandas as pd
-from numpy.typing import NDArray
+from numpy.ma import MaskedArray
+
+from gower_metric._typing import AnyArray, DataFrameOrArray, ObjectArray, Record
+
+_MANY_FORMS = (date, np.datetime64, timedelta, np.timedelta64, Decimal, Fraction)
+PER_NS = {"ps": 1000, "fs": 10**6, "as": 10**9}
 
 
-def to_array(record: np.ndarray | pd.Series | Sequence[object]) -> NDArray[Any]:
+def is_sequence(data: object) -> TypeGuard[Sequence[Any]]:
+    """Identify sequences of rows or cells without unwrapping array buffers."""
+    if isinstance(data, (list, tuple)):
+        return True
+    if not isinstance(data, Sequence) or isinstance(data, (str, UserString, np.ndarray)):
+        return False
+    try:
+        memoryview(data)  # type: ignore[arg-type]  # Probe the buffer protocol on 3.11.
+    except TypeError:
+        return True
+    return False
+
+
+def loses_type(dtype: np.dtype[Any], *, fitting: bool = False) -> bool:
+    """Tell whether casting to object drops a time unit or widens a float."""
+    if dtype.type in (np.float16, np.float32):
+        return not fitting
+    if dtype.kind not in "mM":
+        return False
+    unit, _ = np.datetime_data(dtype)
+    return unit in ("ns", "ps", "fs", "as") or (
+        dtype.kind == "m" and unit in ("Y", "M")
+    )
+
+
+def as_array(
+    X: DataFrameOrArray | Record,
+    dtype: type | None = None,
+    *,
+    fitting: bool = False,
+) -> AnyArray:
+    """Convert data to a NumPy array, keeping a missing value in a categorical column.
+
+    A masked cell of a NumPy masked array becomes NaN.
+
+    Args:
+        X (DataFrameOrArray | Record): the data.
+        dtype (type | None): object for an array of objects, or None to keep the dtype.
+        fitting (bool): give the encoder Python floats when learning labels.
+
+    Returns:
+        AnyArray: the values of ``X``.
+
+    """
+    if isinstance(X, pd.Series):
+        narrow = not fitting and X.dtype.type in (np.float16, np.float32)
+        if dtype is object and (narrow or isinstance(X.dtype, pd.CategoricalDtype)):
+            # Categorical.to_numpy may round integers.
+            return (
+                as_array(column_values(X, keep_integers=False), object)
+                if narrow
+                else np.asarray(X.array.astype(object))
+            )
+        values = X.to_numpy(dtype=dtype)
+        if (
+            values.dtype == np.float64
+            and getattr(X.dtype, "categories", X).dtype.kind in "iu"
+            and (abs(values) >= 2**53).any()
+        ):
+            return np.asarray(X.array.astype(object))
+        return values
+    if isinstance(X, pd.DataFrame):
+        if dtype is object:  # to_numpy may round the integers of a lone category column
+            return (X.astype(object) if X.shape[1] == 1 else X).to_numpy(dtype=object)
+        types = {getattr(getattr(t, "categories", t), "dtype", t) for t in X.dtypes}
+        if len(types) > 1 and all(t.kind in "mM" for t in types):
+            return X.to_numpy(dtype=object)  # a finer date unit may not hold them
+        with np.errstate(invalid="ignore"):  # pandas casts the missing value
+            arr = X.to_numpy()
+        if arr.dtype.kind in "iub" and X.isna().to_numpy().any():
+            arr = X.to_numpy(dtype=float)
+        return arr
+    if is_sequence(X):
+        X = [
+            as_array(r, dtype, fitting=fitting)[()]
+            if isinstance(r, (MaskedArray, memoryview, pd.Series))
+            or (isinstance(r, np.ndarray) and loses_type(r.dtype, fitting=fitting))
+            else r
+            for r in X
+        ]
+        if dtype is None:
+            kinds = {*map(type, X)}
+            rows = {
+                t
+                for t in kinds
+                if issubclass(t, Sequence) and not issubclass(t, (str, bytes))
+            }
+            if rows:
+                cells = chain.from_iterable(row for row in X if type(row) in rows)
+                kinds.update(map(type, cells))
+            if any(issubclass(t, (np.ndarray, pd.Series, pd.Index)) for t in kinds):
+                kinds.update(row.dtype.type for row in X if hasattr(row, "dtype"))
+            if type(np.ma.masked) in kinds:
+                # Let NumPy infer the same dtype as for codes with a missing value.
+                X = [
+                    [np.nan if v is np.ma.masked else v for v in row]
+                    if type(row) in rows
+                    else row
+                    for row in X
+                ]
+            if any(issubclass(t, (str, bytes)) for t in kinds):
+                dtype = object  # a text array pads every cell to the longest label
+    if isinstance(X, MaskedArray):
+        kept = as_array(
+            X.data,
+            dtype if X.dtype.kind in "biufc" else object,
+            fitting=fitting,
+        )
+        return np.where(X.mask, np.nan, kept) if X.mask.any() else kept
+    native = np.asarray(X) if isinstance(X, memoryview) else X
+    if (
+        dtype is object
+        and isinstance(native, np.ndarray)
+        and loses_type(native.dtype, fitting=fitting)
+    ):
+        values = np.fromiter(native.flat, dtype=object, count=native.size)
+        return values.reshape(native.shape)
+    try:
+        arr = np.asarray(X, dtype=dtype)
+    except ValueError:  # a label may be a tuple
+        arr = np.asarray(X, dtype=object)
+    if (
+        isinstance(X, list)
+        and arr.ndim == 2
+        and arr.dtype == object
+        and type(np.ma.masked) in map(type, arr.flat)
+    ):
+        for i, v in enumerate(arr.flat):
+            if v is np.ma.masked:
+                arr.flat[i] = np.nan
+    return arr
+
+
+def column_values(series: pd.Series, *, keep_integers: bool) -> AnyArray:
+    """Keep integer and float precision beside a missing value."""
+    if isinstance(series.dtype, pd.SparseDtype) and series.dtype.type in (
+        np.float16,
+        np.float32,
+    ):
+        # A sparse fill value can be more precise than the stored entries.
+        return np.fromiter(series.array, dtype=object, count=len(series))
+    values = series.to_numpy()
+    if keep_integers and values.dtype == np.float64 and series.dtype.kind != "f":
+        return series.astype(object).to_numpy()
+    return values
+
+
+def to_array(
+    record: Record,
+) -> ObjectArray:
     """Convert a record to a flat NumPy array of dtype object.
 
     Args:
-        record (np.ndarray | pd.Series | Sequence[object]): feature values.
+        record (Record): feature values.
 
     Returns:
-        NDArray[Any]: 1D array of feature values, with original dtype preserved.
+        ObjectArray: A flat array of feature values with dtype object.
 
     """
-    if isinstance(record, np.ndarray):
-        return np.asarray(record.flatten(), dtype=object)
-    if isinstance(record, pd.Series):
-        return np.asarray(record.to_numpy(dtype=object))
-    return np.asarray(record, dtype=object)
+    if isinstance(record, pd.DataFrame):
+        if len(record) == 1 and any(
+            t.type in (np.float16, np.float32) for t in record.dtypes
+        ):
+            cells = (record.iat[0, j] for j in range(record.shape[1]))
+            return np.fromiter(cells, dtype=object)
+        return np.asarray(record.to_numpy(dtype=object)).ravel()
+    return np.asarray(as_array(record, object), dtype=object).ravel()
+
+
+def _row_buffers(frame: pd.DataFrame) -> Iterable[AnyArray]:
+    """Expose the column views, including separate masks for nullable numbers."""
+    for _, column in frame.items():
+        values = column.array
+        if isinstance(values, pd.Categorical):
+            yield values.codes
+        elif isinstance(
+            values,
+            (pd.arrays.IntegerArray, pd.arrays.BooleanArray, pd.arrays.FloatingArray),
+        ):
+            yield np.ma.getdata(values)
+            yield np.asarray(np.ma.getmask(values))
+        else:
+            yield np.asarray(getattr(values, "asi8", values))
+
+
+def row_buffers(a: pd.DataFrame, b: pd.DataFrame) -> list[tuple[AnyArray, AnyArray]]:
+    """Pair views only when both frames interpret the stored values the same way."""
+    if not a.dtypes.equals(b.dtypes) or any(
+        isinstance(x, pd.CategoricalDtype) and not x.categories.equals(y.categories)
+        for x, y in zip(a.dtypes, b.dtypes, strict=True)
+    ):
+        return []
+    blocks = (getattr(getattr(f, "_mgr", None), "arrays", None) for f in (a, b))
+    if all(v and len(v) == 1 and isinstance(v[0], np.ndarray) for v in blocks):
+        return [(a.to_numpy(copy=False), b.to_numpy(copy=False))]
+    return list(zip(_row_buffers(a), _row_buffers(b), strict=True))
+
+
+def row_name(label: Any) -> tuple[type, object]:
+    """Keep 1, True and '1' distinct without formatting row labels."""
+    if isinstance(label, tuple):
+        return type(label), tuple(map(row_name, label))
+    # pandas can give the same index entry as a Python or NumPy scalar.
+    if isinstance(label, np.generic) and label.dtype.kind in "biufcSU":
+        label = label.item()
+    if isinstance(label, datetime):
+        return type(label), (label, label.fold)
+    if not pd.api.types.is_scalar(label):
+        return type(label), id(label)
+    return type(label), None if pd.isna(label) else label
+
+
+def is_same(a: object, b: object) -> bool:
+    """Tell whether both are one object, or one part of an array."""
+    if a is b:  # two records may share one tuple, None or NaN
+        return hasattr(a, "__setitem__") and a is not np.ma.masked
+    if type(a) is type(b) is pd.DataFrame and len(a) == len(b) == 1:
+        columns = row_buffers(a, b)
+        return (
+            bool(columns)
+            and row_name(a.index[0]) == row_name(b.index[0])
+            and all(is_same(x, y) for x, y in columns)
+        )
+    if type(a) is type(b) is pd.Series:
+        return is_same(a.to_numpy(), b.to_numpy()) and (
+            a.name is b.name or row_name(a.name) == row_name(b.name)
+        )
+    if type(a) is type(b) is MaskedArray:
+        return is_same(a.data, b.data) and (a.mask is b.mask or is_same(a.mask, b.mask))
+    if type(a) is np.memmap:
+        a = np.asarray(a)
+    if type(b) is np.memmap:
+        b = np.asarray(b)
+    if type(a) is type(b) is np.ndarray and np.may_share_memory(a, b):
+        # A read-only view or a different step on a singleton axis visits the same cells.
+        return (
+            a.ctypes.data == b.ctypes.data
+            and a.shape == b.shape
+            and a.dtype == b.dtype
+            and a.squeeze().strides == b.squeeze().strides
+        )
+    return False
+
+
+def _as_label(value: Any) -> object:
+    """Give a label the form its equals have."""
+    with suppress(ValueError, OverflowError):  # too large, in months or not text
+        if isinstance(value, (np.datetime64, np.timedelta64)):
+            unit, step = np.datetime_data(value.dtype)
+            if unit in PER_NS:
+                whole, part = divmod(int(value.astype(np.int64)) * step, PER_NS[unit])
+                if part:
+                    return value
+                value = type(value)(whole, "ns")
+        if isinstance(value, (date, np.datetime64)):
+            day = pd.Timestamp(value)
+            day = day if day.tz is None else day.tz_convert("UTC")
+            if MINYEAR <= day.year <= MAXYEAR:
+                return day
+            return day.asm8 if day.tz is None else value
+        if isinstance(value, (timedelta, np.timedelta64)):
+            return pd.Timedelta(value)
+        if isinstance(value, (Decimal, Fraction)):
+            number = float(value)
+            number = int(value) if number.is_integer() else number
+            return number if value in (Decimal(str(number)), number) else value
+        if isinstance(value, bytes):
+            return value.decode()
+    return value
+
+
+def as_labels(
+    values: AnyArray,
+    kinds: type | tuple[type, ...] = _MANY_FORMS,
+    *,
+    lookup: bool = False,
+) -> AnyArray:
+    """Give equal labels of the given kinds one form."""
+    if values.dtype.str.endswith("[ns]") and kinds is _MANY_FORMS:
+        where, dates = pd.factorize(values, use_na_sentinel=False)
+        return pd.Series(dates).to_numpy(dtype=object)[where]
+    if not any(issubclass(t, kinds) for t in {*map(type, values)}):
+        return values
+    forms = (_as_label(v) if isinstance(v, kinds) else v for v in values)
+    labels = np.fromiter(forms, dtype=object)
+    # Fitting compares the labels with each other. pandas cannot compare a
+    # whole nanosecond with a fraction of one. A lookup needs only one label.
+    if (
+        not lookup
+        and kinds is _MANY_FORMS
+        and any(
+            isinstance(v, (np.datetime64, np.timedelta64))
+            and np.datetime_data(v.dtype)[0] in PER_NS
+            for v in labels
+        )
+    ):
+        return values
+    return labels

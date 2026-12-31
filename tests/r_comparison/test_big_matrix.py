@@ -1,5 +1,7 @@
+# Copyright (c) 2025 - 2026 the gower-metric developers
+# SPDX-License-Identifier: MIT
+
 import warnings
-from typing import cast
 
 import numpy as np
 import pytest
@@ -8,6 +10,7 @@ from rpy2.robjects import pandas2ri
 from rpy2.robjects.packages import importr
 
 from gower_metric import Config, Gower
+from gower_metric.utils.matrix.distance import calculate_matrix
 
 from .conftest import generate_mixed_df
 
@@ -43,7 +46,7 @@ def test_big_matrix(n: int, random_seed: int) -> None:
     )
     gower = Gower(cfg).fit(df)
 
-    gower_matrix = gower.matrix(df)
+    gower_matrix = calculate_matrix(gower, df)
 
     # R section
     converter = robjects.default_converter + pandas2ri.converter
@@ -98,8 +101,8 @@ def test_big_matrix(n: int, random_seed: int) -> None:
 
     assert np_matrix.shape == (n, n)
     assert np.allclose(
-        cast("np.ndarray", np_matrix),
-        cast("np.ndarray", gower_matrix),
+        np_matrix,
+        gower_matrix,
         atol=1e-6,
     ), (
         f"Matrices differ (seed={random_seed}, n={n}), max diff={np.max(np.abs(gower_matrix - np_matrix))}"

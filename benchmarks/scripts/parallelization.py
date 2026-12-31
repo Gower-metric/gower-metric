@@ -1,3 +1,6 @@
+# Copyright (c) 2025 - 2026 the gower-metric developers
+# SPDX-License-Identifier: MIT
+
 import gc
 import sys
 import time
@@ -49,8 +52,6 @@ def gower_joblib_upper(
     )
     gower = Gower(cfg).fit(data)
     data = data.to_numpy()
-
-    matrix = np.zeros((len(data), len(data)), dtype=np.float32)
 
     start_time = time.perf_counter()
     rows = Parallel(n_jobs=cpu_count(), backend="multiprocessing", verbose=0)(

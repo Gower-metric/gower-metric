@@ -1,10 +1,14 @@
+# Copyright (c) 2025 - 2026 the gower-metric developers
+# SPDX-License-Identifier: MIT
+
 import numpy as np
 import pandas as pd
 import pytest
 from pydantic import ValidationError
 
 from gower_metric import Config, Gower
-from tests.gower_api.precision.conftest import BaseTest
+from gower_metric.utils.matrix.distance import calculate_matrix
+from tests.gower_api.precision.base import BaseTest
 
 
 class TestCategoricalOrdinal(BaseTest):
@@ -36,8 +40,22 @@ class TestCategoricalOrdinal(BaseTest):
                 dist = gower(data[i], data[j])
                 assert pytest.approx(dist, rel=1e-6) == expected[i, j]
 
+    def test_kaufman_ranks_only_the_levels_that_occur(self) -> None:
+        """Without "C" in the data, "A", "B" and "D" have ranks 1, 2 and 3."""
+        data = np.array([["B", "z"], ["A", "x"], ["D", "y"]], dtype=object)
+        config = Config(
+            feature_types=dict.fromkeys(range(2), "categorical_ordinal"),
+            data_type=self.dtype,
+            categorical_ordinal_values_order={0: list("ABCD"), 1: list("xvyz")},
+        )
+
+        d = calculate_matrix(Gower(config).fit(data), data)
+
+        want = [[0, 0.75, 0.5], [0.75, 0, 0.75], [0.5, 0.75, 0]]
+        np.testing.assert_array_equal(d, want)
+
     def test_categorical_ordinal_podani_uniform_ndarray(self) -> None:
-        data = np.array([["low"], ["medium"], ["high"], ["low"]], dtype=object)
+        data = np.array([["low"], ["medium"], ["medium"], ["high"]], dtype=object)
         categorical_ordinal_values_order: dict[int | str, list[str]] | None = {
             0: ["low", "medium", "high"],
         }
@@ -50,12 +68,13 @@ class TestCategoricalOrdinal(BaseTest):
         )
         gower = Gower(cfg).fit(data)
 
+        # The ranks are 1, 2.5, 2.5 and 4: one move between neighbours, three at most.
         PODANI_EXPECTED_RESULTS = np.array(
             [
-                [0.0, 1 / 3, 1.0, 0.0],
-                [1 / 3, 0.0, 2 / 3, 1 / 3],
-                [1.0, 2 / 3, 0.0, 1.0],
-                [0.0, 1 / 3, 1.0, 0.0],
+                [0.0, 1 / 3, 1 / 3, 1.0],
+                [1 / 3, 0.0, 0.0, 1 / 3],
+                [1 / 3, 0.0, 0.0, 1 / 3],
+                [1.0, 1 / 3, 1 / 3, 0.0],
             ],
             dtype=self.dtype,
         )
@@ -67,7 +86,7 @@ class TestCategoricalOrdinal(BaseTest):
 
     def test_categorical_ordinal_podani_uniform_df(self) -> None:
         data = pd.DataFrame(
-            np.array([["low"], ["medium"], ["high"], ["low"]], dtype=object),
+            np.array([["low"], ["medium"], ["medium"], ["high"]], dtype=object),
             columns=["level"],
         )
         categorical_ordinal_values_order: dict[int | str, list[str]] | None = {
@@ -86,12 +105,13 @@ class TestCategoricalOrdinal(BaseTest):
         if isinstance(transformed_data, pd.DataFrame):
             assert (transformed_data.dtypes == self.dtype).all()
 
+        # The ranks are 1, 2.5, 2.5 and 4: one move between neighbours, three at most.
         PODANI_EXPECTED_RESULTS = np.array(
             [
-                [0.0, 1 / 3, 1.0, 0.0],
-                [1 / 3, 0.0, 2 / 3, 1 / 3],
-                [1.0, 2 / 3, 0.0, 1.0],
-                [0.0, 1 / 3, 1.0, 0.0],
+                [0.0, 1 / 3, 1 / 3, 1.0],
+                [1 / 3, 0.0, 0.0, 1 / 3],
+                [1 / 3, 0.0, 0.0, 1 / 3],
+                [1.0, 1 / 3, 1 / 3, 0.0],
             ],
             dtype=self.dtype,
         )

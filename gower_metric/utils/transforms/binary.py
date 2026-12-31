@@ -1,109 +1,146 @@
-import warnings
-from typing import Any
+# Copyright (c) 2025 - 2026 the gower-metric developers
+# SPDX-License-Identifier: MIT
 
 import numpy as np
 import pandas as pd
 
-MAX_BINARY_UNIQUE_VALUES = 2
+from gower_metric._typing import AnyArray, BinaryMetadata, FloatArray, FloatDType
+from gower_metric.core.config import MAX_BINARY_UNIQUE_VALUES
+from gower_metric.core.exceptions import _warn_user
+from gower_metric.utils.transforms.encoding import (
+    find_codes,
+    label_list,
+    label_repr,
+    own_codes,
+    sorted_labels,
+)
 
 
 def _transform_binary(
-    col: np.ndarray,
+    col: AnyArray,
     col_idx: int,
-    metadata: dict[str, Any],
+    metadata: BinaryMetadata,
     handle_unseen: str,
     binary_type: str,
-) -> np.ndarray:
+    data_type: FloatDType,
+) -> FloatArray:
     """Transform a binary feature column into its numeric representation.
 
-    Maps each value to 0.0 or 1.0 based on the fitted mapping, and handles
-    missing values (``NaN``) and unseen values according to ``handle_unseen``.
+    Use numeric labels as their own codes. For other labels use the fitted
+    mapping. Handle unseen values according to ``handle_unseen``.
 
     Args:
-        col (np.ndarray): 1-D array of raw values for a single column.
+        col (AnyArray): 1-D array of raw values for a single column.
         col_idx (int): Column index, used in error and warning messages.
-        metadata (dict[str, Any]): Fitted metadata produced by
+        metadata (BinaryMetadata): Fitted metadata produced by
             :func:`~gower_metric.utils.binary_ut.fit_binary_features`, containing
-            ``"mapping"``, ``"values"``, and ``"is_explicit_order"`` keys.
+            ``"mapping"`` and ``"is_explicit_order"`` keys.
         handle_unseen (str): Strategy for unseen values — ``"error"``,
             ``"warning"``, or ``"missing"``.
         binary_type (str): The binary feature type name (e.g. ``"binary_asymmetric"``).
+        data_type (FloatDType): Precision the codes are stored in.
 
     Returns:
-        np.ndarray: 1-D float array of the same length as *col*, with values
-        mapped to 0.0, 1.0, or ``np.nan``.
+        FloatArray: 1-D float array of the same length as *col*, with values
+        mapped to their fitted codes or ``np.nan``.
 
     Raises:
         ValueError: If an unseen value is encountered and *handle_unseen* is
-            ``"error"``, or if an explicit value order is violated.
+            ``"error"``.
 
     """
-    transformed_col = np.zeros(col.shape[0], dtype=float)
     mapping = metadata["mapping"]
     is_explicit = metadata.get("is_explicit_order", False)
 
-    if not is_explicit:
-        non_null_mask = ~pd.isna(col)
-        unique_transform_vals = set(np.unique(col[non_null_mask]))
+    matched = pd.isna(col)
+    transformed_col = np.full(col.shape[0], np.nan, dtype=float)
+    numbers = own_codes(mapping)
+    if numbers and col.dtype.kind in "biuf":
+        # a quick way for labels that float64 holds
+        for code in numbers.values():
+            if abs(code) < 2**53:
+                transformed_col[col == np.float64(code)] = code
+        matched |= ~np.isnan(transformed_col)
+    codes = numbers or mapping
+    labels = sorted_labels(codes)
+    transformed_col[~matched] = find_codes(col[~matched], codes, labels, data_type)
+    matched |= ~np.isnan(transformed_col)
+
+    if not is_explicit and handle_unseen == "error" and col.dtype.kind not in "mM":
+        values = col[~matched]
         fitted_vals = set(mapping.keys())
-        unseen_vals = unique_transform_vals - fitted_vals
+        try:
+            unique = set(values if values.dtype == object else np.unique(values))
+            unseen_vals = unique - fitted_vals
+        except (TypeError, ValueError):  # cannot count, report the first below
+            unseen_vals = set()
         total_unique = len(fitted_vals) + len(unseen_vals)
 
         if total_unique > MAX_BINARY_UNIQUE_VALUES:
             short_type = binary_type.replace("binary_", "")
             msg = (
                 f"Binary {short_type} column {col_idx} has {total_unique} unique values total "
-                f"(fitted: {sorted(fitted_vals)}, unseen: {sorted(unseen_vals)}). "
+                f"(fitted: {label_list(fitted_vals, sort=True)}, "
+                f"unseen: {label_list(unseen_vals, sort=True)}). "
                 f"Binary features must have at most {MAX_BINARY_UNIQUE_VALUES} values. "
-                f"Consider using {binary_type}_value_order to explicitly define the expected binary values, "
+                f"Set handle_unseen_{binary_type} to 'missing' or 'warning' to count other values as missing, "
+                f"use {binary_type}_value_order to explicitly define the expected binary values, "
                 "or change the feature type if this is not actually a binary feature."
             )
             raise ValueError(msg)
 
-    for i, v in enumerate(col):
-        if pd.isna(v):
-            transformed_col[i] = np.nan
-        elif v not in mapping:
-            if is_explicit:
-                unseen_msg = (
-                    f"Value '{v}' in column {col_idx} violates {binary_type}_value_order. "
-                    f"Expected one of {list(mapping.keys())}."
-                )
-                raise ValueError(unseen_msg)
-            unseen_msg = (
-                f"Value '{v}' in column {col_idx} not found in fitted binary mapping. "
-                f"Expected one of {list(mapping.keys())}."
-            )
-            if handle_unseen == "error":
-                raise ValueError(unseen_msg)
-            if handle_unseen == "warning":
-                warnings.warn(
-                    f"{unseen_msg} Treating as missing (np.nan).",
-                    UserWarning,
-                    stacklevel=3,
-                )
-            transformed_col[i] = np.nan
-        else:
-            transformed_col[i] = mapping[v]
+    if handle_unseen != "missing" and not matched.all():
+        broken = (
+            f"violates {binary_type}_value_order"
+            if is_explicit
+            else "not found in fitted binary mapping"
+        )
+        unseen = pd.Series(col[~matched][:1], dtype=object)[0]
+        unseen_msg = (
+            f"Value {label_repr(unseen)} in column {col_idx} {broken}. "
+            f"Expected one of {label_list(mapping)}."
+        )
+        if handle_unseen == "error":
+            raise ValueError(unseen_msg)
+        _warn_user(
+            f"{unseen_msg} Only the first unseen value is shown. "
+            "Treating as missing (np.nan).",
+        )
 
     return transformed_col
 
 
 def transform_binary_asymmetric(
-    col: np.ndarray,
+    col: AnyArray,
     col_idx: int,
-    metadata: dict[str, Any],
+    metadata: BinaryMetadata,
     handle_unseen: str,
-) -> np.ndarray:
+    data_type: FloatDType = np.float64,
+) -> FloatArray:
     """Transform a binary asymmetric feature column into its numeric representation."""
-    return _transform_binary(col, col_idx, metadata, handle_unseen, "binary_asymmetric")
+    return _transform_binary(
+        col,
+        col_idx,
+        metadata,
+        handle_unseen,
+        "binary_asymmetric",
+        data_type,
+    )
 
 
 def transform_binary_symmetric(
-    col: np.ndarray,
+    col: AnyArray,
     col_idx: int,
-    metadata: dict[str, Any],
+    metadata: BinaryMetadata,
     handle_unseen: str,
-) -> np.ndarray:
+    data_type: FloatDType = np.float64,
+) -> FloatArray:
     """Transform a binary symmetric feature column into its numeric representation."""
-    return _transform_binary(col, col_idx, metadata, handle_unseen, "binary_symmetric")
+    return _transform_binary(
+        col,
+        col_idx,
+        metadata,
+        handle_unseen,
+        "binary_symmetric",
+        data_type,
+    )

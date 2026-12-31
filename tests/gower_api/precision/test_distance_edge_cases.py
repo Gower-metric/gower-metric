@@ -1,4 +1,7 @@
-"""Tests for distance component edge cases — ordinal metadata, ratio zero range, podani fallback."""
+# Copyright (c) 2025 - 2026 the gower-metric developers
+# SPDX-License-Identifier: MIT
+
+"""Tests for distance component edge cases — ordinal metadata, ratio zero range, podani."""
 
 import warnings
 
@@ -7,12 +10,12 @@ import pandas as pd
 import pytest
 
 from gower_metric import Config, Gower
-from tests.gower_api.precision.conftest import BaseTest
+from tests.gower_api.precision.base import BaseTest
 
 
 class TestCategoricalOrdinalEdgeCases(BaseTest):
-    def test_podani_fallback_to_kaufman(self) -> None:
-        """Podani denominator <= 0 triggers fallback to kaufman."""
+    def test_podani_two_levels(self) -> None:
+        """With only two levels, any two different values are 1 apart."""
         data = np.array(
             [
                 [1.0, "a"],
@@ -29,12 +32,11 @@ class TestCategoricalOrdinalEdgeCases(BaseTest):
             data_type=self.dtype,
         )
         gower = Gower(cfg).fit(data)
-        with pytest.warns(UserWarning, match=r"Podani denominator"):
-            dist = gower(data[0], data[3])
-        assert 0.0 <= self.dtype(dist) <= 1.0
 
-    def test_podani_fallback_pandas(self) -> None:
-        """Same podani fallback test with pandas DataFrame."""
+        assert gower(data[2], data[3]) == pytest.approx((1 / 3 + 1) / 2, rel=1e-3)
+
+    def test_podani_two_levels_pandas(self) -> None:
+        """Same test with pandas DataFrame."""
         data = pd.DataFrame(
             {
                 "value": [1.0, 2.0, 3.0, 4.0],
@@ -48,9 +50,9 @@ class TestCategoricalOrdinalEdgeCases(BaseTest):
             data_type=self.dtype,
         )
         gower = Gower(cfg).fit(data)
-        with pytest.warns(UserWarning, match=r"Podani denominator"):
-            dist = gower(data.iloc[0], data.iloc[3])
-        assert 0.0 <= self.dtype(dist) <= 1.0
+
+        dist = gower(data.iloc[2], data.iloc[3])
+        assert dist == pytest.approx((1 / 3 + 1) / 2, rel=1e-3)
 
     def test_kaufman_zero_denom_returns_zero_dist(self) -> None:
         """All ordinal values the same → denom=0 → dist=0."""
@@ -66,7 +68,8 @@ class TestCategoricalOrdinalEdgeCases(BaseTest):
             categorical_ordinal_values_order={1: ["a"]},
             data_type=self.dtype,
         )
-        gower = Gower(cfg).fit(data)
+        with pytest.warns(UserWarning, match="constant in the fitted data"):
+            gower = Gower(cfg).fit(data)
         dist = gower(data[0], data[1])
         assert 0.0 <= self.dtype(dist) <= 1.0
 
@@ -77,7 +80,8 @@ class TestCategoricalOrdinalEdgeCases(BaseTest):
             categorical_ordinal_values_order={"grade": ["a"]},
             data_type=self.dtype,
         )
-        gower = Gower(cfg).fit(data)
+        with pytest.warns(UserWarning, match="constant in the fitted data"):
+            gower = Gower(cfg).fit(data)
         dist = gower(data.iloc[0], data.iloc[1])
         assert 0.0 <= self.dtype(dist) <= 1.0
 
@@ -97,7 +101,8 @@ class TestRatioScaleZeroRange(BaseTest):
             feature_types={0: "ratio_scale_interval", 1: "categorical_nominal"},
             data_type=self.dtype,
         )
-        gower = Gower(cfg).fit(data)
+        with pytest.warns(UserWarning, match="constant in the fitted data"):
+            gower = Gower(cfg).fit(data)
         dist = gower(data[0], data[1])
         assert 0.0 <= self.dtype(dist) <= 1.0
 
@@ -110,7 +115,8 @@ class TestRatioScaleZeroRange(BaseTest):
             },
             data_type=self.dtype,
         )
-        gower = Gower(cfg).fit(data)
+        with pytest.warns(UserWarning, match="constant in the fitted data"):
+            gower = Gower(cfg).fit(data)
         dist = gower(data.iloc[0], data.iloc[1])
         assert 0.0 <= self.dtype(dist) <= 1.0
 
@@ -190,7 +196,8 @@ class TestMaxDistBounded(BaseTest):
             missing_strategy="max_dist",
             data_type=self.dtype,
         )
-        gower = Gower(cfg).fit(data)
+        with pytest.warns(UserWarning, match="constant in the fitted data"):
+            gower = Gower(cfg).fit(data)
         dist = gower(data[0], data[1])
         assert 0.0 <= self.dtype(dist) <= 1.0
         assert dist == pytest.approx(1.0, rel=1e-6)
@@ -209,7 +216,8 @@ class TestMaxDistBounded(BaseTest):
             missing_strategy="max_dist",
             data_type=self.dtype,
         )
-        gower = Gower(cfg).fit(data)
+        with pytest.warns(UserWarning, match="constant in the fitted data"):
+            gower = Gower(cfg).fit(data)
         dist = gower(data[0], data[1])
         assert 0.0 <= self.dtype(dist) <= 1.0
 
@@ -219,7 +227,7 @@ class TestRaiseErrorMessage(BaseTest):
 
     def test_raise_error_message_content(self) -> None:
         data = np.array(
-            [[1.0, "A"], [np.nan, "B"]],
+            [[1.0, "A"], [2.0, "A"], [np.nan, "B"]],
             dtype=object,
         )
         cfg = Config(
@@ -229,7 +237,7 @@ class TestRaiseErrorMessage(BaseTest):
         )
         gower = Gower(cfg).fit(data)
         with pytest.raises(ValueError, match="Missing values detected"):
-            gower(data[0], data[1])
+            gower(data[0], data[2])
 
 
 class TestPodaniNaN(BaseTest):
@@ -259,11 +267,11 @@ class TestPodaniNaN(BaseTest):
         assert dist == pytest.approx(0.0)
 
 
-class TestPodaniFallbackWarning(BaseTest):
-    """Podani fallback to Kaufman should emit a warning."""
+class TestPodaniConstantVariable(BaseTest):
+    """Podani does not allow variables with constant values."""
 
-    def test_podani_fallback_emits_warning(self) -> None:
-        """When all ordinal values are the same, podani_denom <= 0 and Kaufman fallback triggers."""
+    def test_podani_constant_variable_is_refused(self) -> None:
+        """A single constant variable leaves nothing to compare."""
         data = np.array(
             [["low"], ["low"]],
             dtype=object,
@@ -274,16 +282,5 @@ class TestPodaniFallbackWarning(BaseTest):
             categorical_ordinal_calculation_type="podani",
             data_type=self.dtype,
         )
-        gower = Gower(cfg).fit(data)
-
-        with warnings.catch_warnings(record=True) as w:
-            warnings.simplefilter("always")
-            dist = gower(data[0], data[1])
-            podani_warnings = [
-                x
-                for x in w
-                if issubclass(x.category, UserWarning)
-                and "Podani denominator" in str(x.message)
-            ]
-            assert len(podani_warnings) >= 1
-        assert dist == pytest.approx(0.0)
+        with pytest.raises(ValueError, match="Every feature is constant"):
+            Gower(cfg).fit(data)

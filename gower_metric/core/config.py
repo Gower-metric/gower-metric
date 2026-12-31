@@ -1,7 +1,20 @@
+# Copyright (c) 2025 - 2026 the gower-metric developers
+# SPDX-License-Identifier: MIT
+
+import math
+import operator
+from collections.abc import Mapping, Sequence
 from typing import Any, Literal, get_args
 
 import numpy as np
-from pydantic import BaseModel, ValidationInfo, field_validator
+import pandas as pd
+from pydantic import (
+    BaseModel,
+    Field,
+    ValidationInfo,
+    field_validator,
+    model_validator,
+)
 from pydantic.types import StrictBool
 
 FeatureType = Literal[
@@ -12,75 +25,97 @@ FeatureType = Literal[
     "binary_symmetric",
     "ratio_scale_interval",
 ]
-WeightsType = Literal["uniform"] | dict[int, float]
-DataType = type[np.floating]
-ScaleMethod = Literal["range", "iqr"]
-ScaleWindow = Literal["kde", "kNN"]
-ScaleWindowType = Literal["silverman"]
-MissingStrategy = Literal["ignore", "max_dist", "raise_error"]
-CategoricalOrdinalCalcType = Literal["kaufman", "podani"]
-K_NeighborsType = int | None
-ConditionalDistancesFlag = bool
-ConditionalDistancesThresholdCoeffType = int
-HandleUnseenBinaryAsymmetric = Literal["warning", "error", "missing"]
-BinaryAsymmetricValueOrderType = dict[int | str, list[Any]] | None
-HandleUnseenBinarySymmetric = Literal["warning", "error", "missing"]
-BinarySymmetricValueOrderType = dict[int | str, list[Any]] | None
-HandleUnseenCategoricalNominal = Literal["warning", "error", "missing"]
-HandleUnseenCategoricalOrdinal = Literal["warning", "error", "missing"]
+UnseenStrategy = Literal["warning", "error", "missing"]
 OutOfRangeStrategy = Literal["clip", "warning", "error"]
-SkipOutOfRangeValidation = StrictBool
+WeightsType = Literal["uniform"] | Mapping[Any, float]
+FeatureTypes = Mapping[Any, str]
+OrdinalValueOrders = Mapping[Any, Sequence[str]]
+BinaryValueOrders = Mapping[Any, Sequence[object]]
 
 
-class Config(BaseModel):
+MAX_BINARY_UNIQUE_VALUES = 2
+
+
+def check_binary_values(
+    binary_type: str,
+    col_idx: object,
+    values: Sequence[Any],
+) -> None:
+    """Check a binary order at configuration time and again when fitting."""
+    expected_binary_values = MAX_BINARY_UNIQUE_VALUES
+    if len(values) != expected_binary_values:
+        msg = (
+            f"Binary {binary_type} column {col_idx} must have exactly {expected_binary_values} values in order, "
+            f"got {len(values)}: {values}"
+        )
+        raise ValueError(msg)
+
+    try:
+        unique = len(set(values))
+    except (TypeError, ValueError) as error:
+        msg = (
+            f"Binary {binary_type} values for column {col_idx} "
+            "must be hashable and comparable."
+        )
+        raise ValueError(msg) from error
+    if unique != expected_binary_values or any(map(pd.isna, values)):
+        msg = f"Binary {binary_type} values for column {col_idx} must be unique and not missing, got {values}"
+        raise ValueError(msg)
+
+
+class Config(BaseModel, extra="forbid"):
     """Configuration object to initialize Gower.
 
     Args:
         feature_types (dict[int | str, str]): Mapping of column indices (or DataFrame column names) to
             specific type.
-        feature_weights (dict[int, float] | str | None): Optional mapping of column indices (or names) to a float weight.
+        feature_weights (dict[int | str, float] | str | None): Optional mapping of column indices
+            (or DataFrame column names) to a float weight.
             If None or "uniform", all features will have equal weight of 1. Otherwise,
-            the weights must be a dictionary mapping feature indices to weights, i.e.
-            {0: 1.0, 1: 2.0}.
-        data_type (DataType): Optional data type required for __call__, transformation and matrix method.
+            the weights must be a dictionary, i.e. {0: 1.0, 1: 2.0} or {"age": 2.0}.
+        data_type (type[np.floating] | None): Optional data type required for __call__, transformation and matrix method.
             If omitted, np.float32 will be used.
-        scale_method (ScaleMethod): Optional scaling method for numeric features. Can be 'range' or 'iqr'.
+        scale_method (str): Optional scaling method for numeric features. Can be 'range' or 'iqr'.
             Default is 'range' if omitted.
-        scale_window (ScaleWindow | None): Optional scaling window for numeric or ratio features. Can be None, 'kde'
-            or 'kNN'. Default is None if omitted.
-        scale_window_type (ScaleWindowType | None): Optional type of scaling window. Can be None or 'silverman'.
-            Default is None if omitted, not recommended to use without scale_window.
-        missing_strategy (MissingStrategy): Optional strategy for handling missing values. Can be 'ignore',
+        discretization (str | None): Optional type of adaptive discretization. Can be None, 'silverman' or 'knn'.
+            Default is None if omitted. When enabled, it reduces the disproportionate influence of categorical variables on the final result.
+        silverman_constant (float): Optional flag to determine the value of parameter ``c`` during KDE
+            silverman calculations. Default to ``1.06`` if omitted. For more information, please refer to
+            references -> Distances with mixed type variables some modified Gower's coefficients (2021) p. 8-9.
+        missing_strategy (str): Optional strategy for handling missing values. Can be 'ignore',
             'max_dist' or 'raise_error'. Default is 'ignore' if omitted.
         categorical_ordinal_values_order (dict[int | str, list[str]] | None): Optional dict defining the order of the values contained in
             the columns of type 'categorical_ordinal'. Must contain values for all such columns.
-        categorical_ordinal_calculation_type (CategoricalOrdinalCalcType): Optional calculation type for categorical
+        categorical_ordinal_calculation_type (str): Optional calculation type for categorical
             ordinal features. Can be 'kaufman' or 'podani'. Default is 'kaufman' if omitted.
-        k_neighbors (int | None): Optional number of nearest neighbors for 'kNN' scaling window.
-            Default is None if omitted. If k_neighbors is None, it will be set to the square root of the number of points.
+            'kaufman' ranks only the levels that occur in the fitted data, so each rank occurs at least once (Kaufman & Rousseeuw, 1990).
+        k_neighbors (int | None): For 'knn', the column window starts from the median
+            gap between sorted values k positions apart. With n observed values,
+            k defaults to the integer part of the square root of n and is capped at n - 1
+            when n is at least two.
         conditional_distances (bool): Default to False. If set to True, two-step approach will be
             triggered to calculate formula. More information in `references year 2021 -> chapter 3 <https://arxiv.org/abs/2101.02481>`_.
         conditional_distances_threshold_coeff (int): Value to be used as the numerator in the fraction (with p_cat as the denominator)
             that defines the threshold above which the distance will be set to 1. More information in reference from year 2021 -> chapter 3.
-        handle_unseen_binary_asymmetric (HandleUnseenBinaryAsymmetric): Strategy for handling unseen categories in binary asymmetric features. Can be 'warning', 'error' or 'missing'.
+        handle_unseen_binary_asymmetric (UnseenStrategy): Strategy for handling unseen categories in binary asymmetric features. Can be 'warning', 'error' or 'missing'.
+            Default is 'error' if omitted. With 'warning' or 'missing' any other value met after fit counts as missing, as in Kaufman & Rousseeuw (1990).
+        binary_asymmetric_value_order (dict[int | str, list[object]] | None): Optional explicit ordering of binary values for binary_asymmetric features.
+            Similar to categorical_ordinal_values_order, as [absent, present]. If None, only a 0/1 or False/True coding is accepted (1 and True are present).
+            If provided, must contain exactly 2 values per binary column. Example: {0: [False, True], 1: ['No', 'Yes']}.
+            Recommended for production to ensure reproducibility and handle expected-but-not-yet-seen values.
+        handle_unseen_binary_symmetric (UnseenStrategy): Strategy for handling unseen categories in binary symmetric features. Can be 'warning', 'error' or 'missing'.
             Default is 'error' if omitted.
-        binary_asymmetric_value_order (dict[int | str, list[Any]] | None): Optional explicit ordering of binary values for binary_asymmetric features.
+        binary_symmetric_value_order (dict[int | str, list[object]] | None): Optional explicit ordering of binary values for binary_symmetric features.
             Similar to categorical_ordinal_values_order. If None, values are auto-detected from training data.
             If provided, must contain exactly 2 values per binary column. Example: {0: [False, True], 1: ['No', 'Yes']}.
             Recommended for production to ensure reproducibility and handle expected-but-not-yet-seen values.
-        handle_unseen_binary_symmetric (HandleUnseenBinarySymmetric): Strategy for handling unseen categories in binary symmetric features. Can be 'warning', 'error' or 'missing'.
+        handle_unseen_categorical_nominal (UnseenStrategy): Strategy for handling unseen categories in categorical nominal features. Can be 'warning', 'error' or 'missing'.
             Default is 'error' if omitted.
-        binary_symmetric_value_order (dict[int | str, list[Any]] | None): Optional explicit ordering of binary values for binary_symmetric features.
-            Similar to categorical_ordinal_values_order. If None, values are auto-detected from training data.
-            If provided, must contain exactly 2 values per binary column. Example: {0: [False, True], 1: ['No', 'Yes']}.
-            Recommended for production to ensure reproducibility and handle expected-but-not-yet-seen values.
-        handle_unseen_categorical_nominal (HandleUnseenCategoricalNominal): Strategy for handling unseen categories in categorical nominal features. Can be 'warning', 'error' or 'missing'.
-            Default is 'error' if omitted.
-        handle_unseen_categorical_ordinal (HandleUnseenCategoricalOrdinal): Strategy for handling unseen categories in categorical ordinal features. Can be 'warning', 'error' or 'missing'.
-            Default is 'error' if omitted.
-        out_of_range (OutOfRangeStrategy): Strategy for handling transform-time numeric values outside the fitted range. Default is 'warning' if omitted.
+        handle_unseen_categorical_ordinal (UnseenStrategy): Strategy for handling unseen categories in categorical ordinal features. Can be 'warning', 'error' or 'missing'.
+            Default is 'error' if omitted. With 'kaufman', a declared level that does not occur in the fitted data is unseen too (package extension).
+        out_of_range (OutOfRangeStrategy): Strategy for handling numeric values outside the fitted range. Default is 'error' if omitted.
             Can be: 'clip' silently clips normalized distances to [0, 1], 'warning' emits a UserWarning and clips, 'error' raises ValueError.
-        skip_out_of_range_validation (SkipOutOfRangeValidation): If True, skips validation of out-of-range values during transformation.
+        skip_out_of_range_validation (bool): If True, skips validation of out-of-range values.
             Default is ``False`` if omitted.
 
     Raises:
@@ -88,129 +123,133 @@ class Config(BaseModel):
 
     """
 
-    feature_types: dict[int | str, str]
+    feature_types: FeatureTypes
     feature_weights: WeightsType | None = {}
-    data_type: DataType | None = np.float32
-    scale_method: ScaleMethod = "range"
-    scale_window: ScaleWindow | None = None
-    scale_window_type: ScaleWindowType | None = None
-    missing_strategy: MissingStrategy = "ignore"
-    categorical_ordinal_values_order: dict[int | str, list[str]] | None = {}
-    categorical_ordinal_calculation_type: CategoricalOrdinalCalcType = "kaufman"
-    k_neighbors: int | None = None
-    conditional_distances: ConditionalDistancesFlag = False
+    data_type: type[np.floating] | None = np.float32
+    scale_method: Literal["range", "iqr"] = "range"
+    discretization: Literal["silverman", "knn"] | None = None
+    silverman_constant: float = Field(default=1.06, gt=0, allow_inf_nan=False)
+    missing_strategy: Literal["ignore", "max_dist", "raise_error"] = "ignore"
+    categorical_ordinal_values_order: OrdinalValueOrders | None = Field(
+        default={},
+        validate_default=True,
+    )
+    categorical_ordinal_calculation_type: Literal["kaufman", "podani"] = "kaufman"
+    k_neighbors: int | None = Field(default=None, ge=1)
+    conditional_distances: bool = False
     conditional_distances_threshold_coeff: int = 1
-    handle_unseen_binary_asymmetric: HandleUnseenBinaryAsymmetric = "error"
-    binary_asymmetric_value_order: BinaryAsymmetricValueOrderType = None
-    handle_unseen_binary_symmetric: HandleUnseenBinarySymmetric = "error"
-    binary_symmetric_value_order: BinarySymmetricValueOrderType = None
-    handle_unseen_categorical_nominal: HandleUnseenCategoricalNominal = "error"
-    handle_unseen_categorical_ordinal: HandleUnseenCategoricalOrdinal = "error"
+    handle_unseen_binary_asymmetric: UnseenStrategy = "error"
+    binary_asymmetric_value_order: BinaryValueOrders | None = None
+    handle_unseen_binary_symmetric: UnseenStrategy = "error"
+    binary_symmetric_value_order: BinaryValueOrders | None = None
+    handle_unseen_categorical_nominal: UnseenStrategy = "error"
+    handle_unseen_categorical_ordinal: UnseenStrategy = "error"
     out_of_range: OutOfRangeStrategy = "error"
-    skip_out_of_range_validation: SkipOutOfRangeValidation = False
+    skip_out_of_range_validation: StrictBool = False
 
     @field_validator("feature_types")
     @classmethod
-    def check_feature_types(cls, v: dict[int | str, str]) -> dict[int | str, str]:
+    def check_feature_types(cls, v: FeatureTypes) -> FeatureTypes:
         """Validate that all provided feature types are supported.
 
         Args:
-            v (dict[int | str, str]): Dictionary mapping features to their types.
+            v (FeatureTypes): Mapping of features to their types.
 
         Returns:
-            v (dict[int | str, str]): The validated dictionary.
+            FeatureTypes: The validated mapping, numpy keys made int or str.
 
         Raises:
-            ValueError: If an unsupported feature type is encountered.
+            ValueError: If a key is not a str or an integer, or an unsupported
+                feature type is encountered.
 
         """
         valid_types = set(get_args(FeatureType))
+        checked: dict[int | str, str] = {}
         for key, val in v.items():
+            whole = int(key) if isinstance(key, float) and key.is_integer() else key
+            try:
+                column = (
+                    str.__str__(whole)
+                    if isinstance(whole, str)
+                    else operator.index(whole)
+                )
+            except TypeError:
+                msg = f"Invalid key {key!r}: must be a column name (str) or position (int)"
+                raise ValueError(msg) from None
             if val not in valid_types:
                 msg = (
-                    f"Invalid feature type '{val}' for key '{key}'. "
+                    f"Invalid feature type '{val}' for key '{column}'. "
                     f"Must be one of {valid_types}"
                 )
                 raise ValueError(msg)
+            checked[column] = val
+        return checked
+
+    @field_validator("data_type")
+    @classmethod
+    def check_data_type(cls, v: type[np.floating] | None) -> type[np.floating] | None:
+        """Require a concrete floating-point type."""
+        if v is not None and not issubclass(
+            v,
+            (np.float16, np.float32, np.float64, np.longdouble),
+        ):
+            msg = "data_type must be a concrete type such as numpy.float32 or numpy.float64."
+            raise ValueError(msg)
         return v
 
-    @field_validator("scale_window_type")
-    @classmethod
-    def check_scale_window_type(
-        cls,
-        v: ScaleWindowType | None,
-        info: ValidationInfo,
-    ) -> ScaleWindowType | None:
-        """Validate compatibility between scale_window_type and scale_window.
-
-        Args:
-            v (ScaleWindowType | None): The window type to check.
-            info (ValidationInfo): Validation context containing other fields.
+    @model_validator(mode="after")
+    def check_silverman_constant(self) -> "Config":
+        """Reject non-default settings that the selected methods would ignore.
 
         Returns:
-            v (ScaleWindowType | None): The validated window type.
+            Config: The validated config instance.
 
         Raises:
-            ValueError: If the window type is incompatible with the selected scale_window.
+            ValueError: If a setting requires another method.
 
         """
-        if not info.data:  # pragma: no cover
-            return v
-
-        scale_window = info.data.get("scale_window")
-        if scale_window is None:
-            if v is not None:  # pragma: no branch
-                msg = "scale_window_type must be None when scale_window is None"
-                raise ValueError(msg)
-        elif scale_window == "kde" and v not in (None, "silverman"):  # pragma: no cover
-            msg = "scale_window_type must be one of [None, 'silverman'] when scale_window='kde'"
+        if (
+            self.silverman_constant != Config.model_fields["silverman_constant"].default
+            and self.discretization != "silverman"
+        ):
+            msg = (
+                "silverman_constant requires discretization='silverman', "
+                f"got discretization={self.discretization!r}"
+            )
             raise ValueError(msg)
-        elif scale_window == "kNN" and v is not None:
-            msg = "scale_window_type must be None when scale_window='kNN'; kNN windowing does not use a bandwidth type"
+        if self.k_neighbors is not None and self.discretization != "knn":
+            msg = (
+                "k_neighbors require discretization='knn', "
+                f"got discretization={self.discretization!r}"
+            )
             raise ValueError(msg)
-        return v
-
-    @field_validator("k_neighbors")
-    @classmethod
-    def check_k_neighbors(
-        cls,
-        v: K_NeighborsType,
-    ) -> K_NeighborsType:
-        """Validate the number of nearest neighbors (k).
-
-        Args:
-            v (K_NeighborsType): The value of k to check.
-
-        Returns:
-            v (K_NeighborsType): The validated value.
-
-        Raises:
-            ValueError: If k is not a positive integer or None.
-
-        """
-        if v is not None and (not isinstance(v, int) or v < 1):
-            msg = f"k_neighbors must be None or a positive integer, got {v!r}"
+        if (
+            self.conditional_distances_threshold_coeff != 1
+            and not self.conditional_distances
+        ):
+            msg = "conditional_distances_threshold_coeff requires conditional_distances=True."
             raise ValueError(msg)
-        return v
+        return self
 
     @field_validator("categorical_ordinal_values_order")
     @classmethod
     def check_ordinal_orders(
         cls,
-        v: dict[int | str, list[str]] | None,
+        v: OrdinalValueOrders | None,
         info: ValidationInfo,
-    ) -> dict[int | str, list[str]] | None:
+    ) -> OrdinalValueOrders | None:
         """Verify that value orders are defined for all categorical ordinal columns.
 
         Args:
-            v (dict[int | str, list[str]] | None): The order definitions to check.
+            v (OrdinalValueOrders | None): The order definitions to check.
             info (ValidationInfo): Validation context containing feature types.
 
         Returns:
-            v (dict[int | str, list[str]] | None): The validated order definitions.
+            OrdinalValueOrders | None: The validated order definitions.
 
         Raises:
-            ValueError: If any categorical ordinal column is missing an order definition.
+            ValueError: If any categorical ordinal column is missing an order definition,
+                or another column has one.
 
         """
         if not info.data:  # pragma: no cover
@@ -221,7 +260,7 @@ class Config(BaseModel):
             for k, t in info.data.get("feature_types", {}).items()
             if t == "categorical_ordinal"
         }
-        if ord_cols:  # pragma: no branch
+        if ord_cols:
             if not v:
                 msg = f"Categorical ordinal columns {ord_cols} must have a values order defined."
                 raise ValueError(msg)
@@ -233,58 +272,93 @@ class Config(BaseModel):
                 if len(order_list) == 0:
                     msg = f"Empty values order for column '{col_key}'. At least one ordinal level is required."
                     raise ValueError(msg)
+        extra_cols = {*(v or {})} - ord_cols
+        if extra_cols and "feature_types" in info.data:
+            msg = f"categorical_ordinal_values_order contains non-categorical_ordinal columns: {extra_cols}."
+            raise ValueError(msg)
         return v
 
     @field_validator("conditional_distances")
     @classmethod
     def check_conditional_distances(
         cls,
-        v: ConditionalDistancesFlag,
+        v: bool,
         info: ValidationInfo,
-    ) -> ConditionalDistancesFlag:
+    ) -> bool:
         """Validate the conditional distances flag and check prerequisites.
 
         Args:
-            v (ConditionalDistancesFlag): The flag value to check.
+            v (bool): The flag value to check.
             info (ValidationInfo): Validation context containing feature types.
 
         Returns:
-            v (ConditionalDistancesFlag): The validated flag.
+            bool: The validated flag.
 
         Raises:
             ValueError: If prerequisites (mixed data types) are not met when enabled.
 
         """
-        if v not in (True, False):  # pragma: no cover
-            msg = f"conditional_distances must be True or False, got {v}"
-            raise ValueError(msg)
-
-        if v and info.data:  # pragma: no branch
-            feature_types = info.data.get("feature_types", {})
-            n_feats = len(feature_types)
-            n_num_feats = sum(
-                1
-                for t in feature_types.values()
-                if t in ("numeric", "ratio_scale_interval")
-            )
-            if n_num_feats in (0, n_feats):
-                msg = "For conditional distances both categorical and numerical features must be present"
+        if v and "feature_types" in info.data:
+            types = info.data["feature_types"].values()
+            first = {"binary_symmetric", "binary_asymmetric", "categorical_nominal"}
+            second = {"numeric", "ratio_scale_interval", "categorical_ordinal"}
+            if not any(t in first for t in types) or not any(
+                t in second for t in types
+            ):
+                msg = (
+                    "For conditional distances at least one binary or "
+                    "categorical_nominal feature (first step) and at least one "
+                    "numeric, ratio_scale_interval or categorical_ordinal "
+                    "feature (second step) must be present"
+                )
                 raise ValueError(msg)
+        return v
+
+    @field_validator("feature_weights")
+    @classmethod
+    def check_feature_weights(
+        cls,
+        v: "WeightsType | None",
+    ) -> "WeightsType | None":
+        """Reject negative feature weights and keys that are no column.
+
+        Args:
+            v (WeightsType | None): The weights to check.
+
+        Returns:
+            WeightsType | None: The validated weights, numpy keys made int or str.
+
+        Raises:
+            ValueError: If a key is not a str or an integer, or any weight is
+                negative or not finite.
+
+        """
+        if not isinstance(v, Mapping):
+            return v
+
+        # the keys follow the rules for the keys of feature_types
+        check = Config.check_feature_types
+        v = {c: w for k, w in v.items() for c in check({k: "numeric"})}
+        bad = {k: w for k, w in v.items() if not math.isfinite(w) or w < 0}
+        if bad:
+            msg = (
+                "feature_weights must be finite and non-negative; "
+                f"got {bad}. Gower's coefficient is only well behaved for "
+                "w_k >= 0, and negative weights can produce negative distances."
+            )
+            raise ValueError(msg)
         return v
 
     @field_validator("conditional_distances_threshold_coeff")
     @classmethod
-    def check_threshold_coeff(
-        cls,
-        v: ConditionalDistancesThresholdCoeffType,
-    ) -> ConditionalDistancesThresholdCoeffType:
+    def check_threshold_coeff(cls, v: int) -> int:
         """Validate the threshold coefficient for conditional distances.
 
         Args:
-            v (ConditionalDistancesThresholdCoeffType): The coefficient to check.
+            v (int): The coefficient to check.
 
         Returns:
-            v (ConditionalDistancesThresholdCoeffType): The validated coefficient.
+            int: The validated coefficient.
 
         Raises:
             ValueError: If the coefficient is less than 1.
@@ -297,58 +371,41 @@ class Config(BaseModel):
 
     @staticmethod
     def _check_binary_value_order(
-        v: dict[int | str, list[Any]] | None,
+        v: BinaryValueOrders | None,
         info: ValidationInfo,
         binary_type: str,
-    ) -> dict[int | str, list[Any]] | None:
+    ) -> BinaryValueOrders | None:
         """Verify that binary value orders contain exactly 2 unique values per column.
 
         Args:
-            v (dict[int | str, list[Any]] | None): The binary value order definitions.
+            v (BinaryValueOrders | None): The binary value order definitions.
             info (ValidationInfo): Validation context containing feature types.
             binary_type (str): The binary feature type name (e.g. 'binary_asymmetric').
 
         Returns:
-            dict[int | str, list[Any]] | None: The validated order definitions.
+            BinaryValueOrders | None: The validated order definitions.
 
         Raises:
             ValueError: If any binary column order doesn't have exactly 2 values.
-            TypeError: If any binary column order is not a list.
 
         """
         if v is None:
             return v
 
-        if not info.data:  # pragma: no cover
+        for col_idx, values in v.items():
+            check_binary_values(binary_type, col_idx, values)
+
+        if "feature_types" not in info.data:
             return v
 
-        expected_binary_values = 2
-
         binary_cols = {
-            k for k, t in info.data.get("feature_types", {}).items() if t == binary_type
+            k for k, t in info.data["feature_types"].items() if t == binary_type
         }
-
-        for col_idx, values in v.items():
-            if not isinstance(values, list):  # pragma: no cover
-                msg = f"Binary values for column {col_idx} must be a list, got {type(values)}"
-                raise TypeError(msg)
-
-            if len(values) != expected_binary_values:
-                msg = (
-                    f"Binary {binary_type} column {col_idx} must have exactly {expected_binary_values} values in order, "
-                    f"got {len(values)}: {values}"
-                )
-                raise ValueError(msg)
-
-            if len(set(values)) != expected_binary_values:
-                msg = f"Binary {binary_type} values for column {col_idx} must be unique, got {values}"
-                raise ValueError(msg)
-
-        extra_cols = set(v.keys()) - binary_cols if binary_cols else set(v.keys())
+        extra_cols = v.keys() - binary_cols
         if extra_cols:
             msg = (
-                f"{binary_type}_value_order contains non-{binary_type} columns: {extra_cols}. "
-                f"Binary {binary_type} columns are: {binary_cols or 'none'}"
+                f"Invalid keys {extra_cols} in {binary_type}_value_order. Use the "
+                f"same keys as in feature_types for {binary_type}: {binary_cols or 'none'}."
             )
             raise ValueError(msg)
 
@@ -358,9 +415,9 @@ class Config(BaseModel):
     @classmethod
     def check_binary_asymmetric_value_order(
         cls,
-        v: BinaryAsymmetricValueOrderType,
+        v: BinaryValueOrders | None,
         info: ValidationInfo,
-    ) -> BinaryAsymmetricValueOrderType:
+    ) -> BinaryValueOrders | None:
         """Validate binary asymmetric value order definitions."""
         return cls._check_binary_value_order(v, info, "binary_asymmetric")
 
@@ -368,8 +425,8 @@ class Config(BaseModel):
     @classmethod
     def check_binary_symmetric_value_order(
         cls,
-        v: BinarySymmetricValueOrderType,
+        v: BinaryValueOrders | None,
         info: ValidationInfo,
-    ) -> BinarySymmetricValueOrderType:
+    ) -> BinaryValueOrders | None:
         """Validate binary symmetric value order definitions."""
         return cls._check_binary_value_order(v, info, "binary_symmetric")

@@ -1,5 +1,10 @@
+# Copyright (c) 2025 - 2026 the gower-metric developers
+# SPDX-License-Identifier: MIT
+
 """Tests for handle_unseen_binary_asymmetric and handle_unseen_binary_symmetric parameters."""
 
+import warnings
+from types import EllipsisType
 from typing import Any
 
 import numpy as np
@@ -8,11 +13,21 @@ import pytest
 from pydantic import ValidationError
 
 from gower_metric import Config, Gower
+from gower_metric.utils.matrix.distance import calculate_matrix
 
 BINARY_TYPES = ["binary_asymmetric", "binary_symmetric"]
+SYMMETRIC_ONLY = pytest.mark.parametrize(
+    "setup_binary_type",
+    ["binary_symmetric"],
+    indirect=True,
+)
 
 
-def _config(binary_type: str, strategy: str | None = ..., **extra: Any) -> Config:  # type: ignore[assignment]
+def _config(
+    binary_type: str,
+    strategy: str | EllipsisType | None = ...,
+    **extra: Any,
+) -> Config:
     """Build a Config for a single binary column with the given unseen strategy."""
     kw: dict[str, Any] = {"feature_types": extra.pop("feature_types", {0: binary_type})}
     if strategy is not ...:
@@ -28,6 +43,7 @@ class TestHandleUnseenBinary:
     def setup_binary_type(self, request: pytest.FixtureRequest) -> None:
         self.binary_type: str = request.param
 
+    @SYMMETRIC_ONLY
     def test_strategy_error_raises_on_unseen_value(self) -> None:
         """handle_unseen='error' raises ValueError on unseen value."""
         X_train = np.array([["A"], ["A"], ["A"]], dtype=object)
@@ -41,6 +57,7 @@ class TestHandleUnseenBinary:
         ):
             gower.transform(X_test)
 
+    @SYMMETRIC_ONLY
     def test_strategy_warning_maps_to_nan(self) -> None:
         """handle_unseen='warning' maps unseen to NaN with warning."""
         X_train = np.array([["A"], ["A"], ["A"]], dtype=object)
@@ -57,6 +74,7 @@ class TestHandleUnseenBinary:
         assert result[0, 0] == 0.0
         assert np.isnan(result[1, 0])
 
+    @SYMMETRIC_ONLY
     def test_strategy_missing_maps_to_nan_silently(self) -> None:
         """handle_unseen='missing' maps unseen to NaN without warning."""
         X_train = np.array([["A"], ["A"]], dtype=object)
@@ -68,6 +86,7 @@ class TestHandleUnseenBinary:
         assert result[0, 0] == 0.0
         assert np.isnan(result[1, 0])
 
+    @SYMMETRIC_ONLY
     def test_default_strategy_is_error(self) -> None:
         """Default strategy is 'error' — unseen value raises ValueError."""
         X_train = np.array([["Yes"], ["Yes"]], dtype=object)
@@ -83,8 +102,8 @@ class TestHandleUnseenBinary:
 
     def test_complete_fit_with_strategy_error(self) -> None:
         """Third value after complete fit violates binary constraint."""
-        X_train = np.array([["A"], ["B"], ["A"], ["B"]], dtype=object)
-        X_test = np.array([["C"]], dtype=object)
+        X_train = np.array([[0], [1], [0], [1]], dtype=object)
+        X_test = np.array([[2]], dtype=object)
 
         gower = Gower(_config(self.binary_type, "error")).fit(X_train)
 
@@ -92,14 +111,67 @@ class TestHandleUnseenBinary:
             gower.transform(X_test)
 
     def test_complete_fit_with_strategy_missing(self) -> None:
-        """Third value with 'missing' strategy still raises (3 total values)."""
+        """A third value is a missing value with the 'missing' strategy."""
         X_train = np.array([[0], [1], [0], [1]], dtype=object)
-        X_test = np.array([[2]], dtype=object)
+        X_test = np.array([[1], [2]], dtype=object)
 
         gower = Gower(_config(self.binary_type, "missing")).fit(X_train)
 
-        with pytest.raises(ValueError, match=r"has 3 unique values total"):
-            gower.transform(X_test)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            codes = gower.transform(X_test)
+
+        np.testing.assert_array_equal(codes, [[1], [np.nan]])
+
+    @pytest.mark.parametrize("order", [None, {0: [0, 1]}])
+    @pytest.mark.parametrize("dtype", [object, float])
+    def test_third_value_is_missing_on_every_path(
+        self,
+        dtype: Any,
+        order: dict[int, list[int]] | None,
+    ) -> None:
+        """Tables of objects and of numbers read a third value as a missing one."""
+        X = np.array([[0, 0.0], [1, 1.0], [1, 0.5]], dtype=dtype)
+        third = np.array([[0, 0.0], [1, 1.0], [2, 0.5]], dtype=dtype)
+        gap = np.array([[0, 0.0], [1, 1.0], [np.nan, 0.5]], dtype=dtype)
+        config = _config(
+            self.binary_type,
+            "warning",
+            feature_types={0: self.binary_type, 1: "numeric"},
+            **{f"{self.binary_type}_value_order": order},
+        )
+        gower = Gower(config).fit(X)
+        expected = calculate_matrix(gower, gap)
+
+        with pytest.warns(UserWarning, match="as missing"):
+            matrix = calculate_matrix(gower, third)
+        with pytest.warns(UserWarning, match="as missing"):
+            pair = gower(third[1], third[2])
+
+        np.testing.assert_array_equal(matrix, expected)
+        assert pair == expected[1, 2]
+
+        setattr(config, f"handle_unseen_{self.binary_type}", "missing")
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            matrix = calculate_matrix(Gower(config).fit(X), third)
+        np.testing.assert_array_equal(matrix, expected)
+
+    def test_values_of_two_types(self) -> None:
+        """Text in a column of booleans is a third value like any other."""
+        X_train = np.array([[True], [False]], dtype=object)
+        X_test = np.array([[True], ["x"]], dtype=object)
+
+        with pytest.raises(ValueError, match=r"unseen: \['x'\]"):
+            Gower(_config(self.binary_type)).fit(X_train).transform(X_test)
+        with pytest.raises(ValueError, match=f"declare both in {self.binary_type}"):
+            Gower(_config(self.binary_type)).fit(X_test)
+        with pytest.raises(ValueError, match="more than 2 unique values"):
+            Gower(_config(self.binary_type)).fit(np.vstack([X_train, X_test]))
+        day = pd.Timestamp("2020-01-01").to_pydatetime()
+        X_test = np.array([[day], [day.date()]], dtype=object)
+        with pytest.raises(ValueError, match="has 4 unique values total"):
+            Gower(_config(self.binary_type)).fit(X_train).transform(X_test)
 
     def test_invalid_strategy_raises_validation_error(self) -> None:
         """Invalid strategy string raises pydantic ValidationError."""
@@ -107,8 +179,9 @@ class TestHandleUnseenBinary:
             ValidationError,
             match=r"Input should be 'warning', 'error' or 'missing'",
         ):
-            _config(self.binary_type, "invalid")  # type: ignore[arg-type]
+            _config(self.binary_type, "invalid")
 
+    @SYMMETRIC_ONLY
     def test_strategy_with_pandas_dataframe(self) -> None:
         """Strategy works with pandas DataFrame input."""
         X_train = pd.DataFrame({"col": ["A", "A"]})
@@ -122,14 +195,30 @@ class TestHandleUnseenBinary:
         gower = Gower(cfg).fit(X_train)
 
         result = gower.transform(X_test)
-        assert np.isnan(result.iloc[0, 0])  # type: ignore[union-attr]
+        assert np.isnan(result.to_numpy()[0, 0])  # type: ignore[union-attr]
 
     def test_strategy_with_multiple_unseen_values(self) -> None:
-        """Multiple unseen values violate binary constraint (4 total)."""
-        X_train = np.array([["A"], ["A"], ["A"]], dtype=object)
-        X_test = np.array([["B"], ["C"], ["D"]], dtype=object)
+        """Every value outside the coding is missing, however many there are."""
+        X_train = np.array([[0], [0], [0]], dtype=object)
+        X_test = np.array([[1], [2], [3]], dtype=object)
 
-        gower = Gower(_config(self.binary_type, "missing")).fit(X_train)
+        gower = Gower(_config(self.binary_type, "warning")).fit(X_train)
 
-        with pytest.raises(ValueError, match=r"has 4 unique values total"):
-            gower.transform(X_test)
+        with pytest.warns(UserWarning, match="first unseen") as record:
+            assert np.isnan(gower.transform(X_test)[1:]).all()
+        assert [w.filename for w in record] == [__file__]
+        first = 2 if self.binary_type == "binary_asymmetric" else 1
+        assert f"Value {first} " in str(record[0].message)
+
+    def test_matrix_reports_the_first_unseen_value_per_input(self) -> None:
+        train = np.array([[0.0], [1.0]])
+        first = np.nextafter(1.0, 2.0)
+        rows = np.array([[first], [8.0]])
+        cfg = _config(self.binary_type, "warning", data_type=np.float64)
+        gower = Gower(cfg).fit(train)
+        with pytest.warns(UserWarning, match="first unseen") as seen:
+            result = calculate_matrix(gower, rows, Y=rows[::-1].copy())
+        assert np.isnan(result).all()
+        assert len(seen) == 2
+        assert f"Unseen value {first} " in str(seen[0].message)
+        assert "Unseen value 8 " in str(seen[1].message)

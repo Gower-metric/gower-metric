@@ -1,6 +1,10 @@
+# Copyright (c) 2025 - 2026 the gower-metric developers
+# SPDX-License-Identifier: MIT
+
 """Tests for Gower metric edge cases — error branches, call-before-fit, conditional distances."""
 
 import warnings
+from typing import Literal
 
 import numpy as np
 import pandas as pd
@@ -10,9 +14,93 @@ from pydantic import ValidationError
 
 from gower_metric import Config, Gower
 from gower_metric.core.exceptions import IllegalStateError
+from gower_metric.cpp import HAS_FLOAT16
+from gower_metric.utils.matrix.distance import calculate_matrix
+from gower_metric.utils.similarity import calculate_similarity
+from tests.conftest import NUMPY_NUMERIC_TYPES
 
 
 class TestFitErrors:
+    def test_fit_reports_the_position_for_an_integer_column_label(self) -> None:
+        rows = pd.DataFrame({1: ["yes", "no"], 2: [1, 1]})
+        cfg = Config(feature_types={0: "binary_asymmetric", 1: "numeric"})
+        with pytest.raises(ValueError, match="feature 0 is coded"):
+            Gower(cfg).fit(rows)
+        cfg.binary_asymmetric_value_order = {0: ["no", "yes"]}
+        with pytest.warns(UserWarning, match=r"constant.*: 1\."):
+            Gower(cfg).fit(rows)
+
+    def test_infinity_cannot_be_fixed_by_a_wider_type(self) -> None:
+        config = Config(feature_types={0: "numeric"})
+        with pytest.raises(ValueError, match="finite values"):
+            Gower(config).fit(np.array([[0.0], [np.inf]]))
+
+    def test_precision_warning_does_not_bound_a_score_across_a_window(self) -> None:
+        X = 1.7e9 + np.arange(6)[:, None] * 1000
+        config = Config(feature_types={0: "numeric"}, discretization="knn")
+        with pytest.warns(UserWarning, match="steps of 128") as caught:
+            Gower(config).fit(X)
+        assert "up to" not in str(caught[0].message)
+
+    def test_a_value_just_beyond_the_limit_is_distinguishable(self) -> None:
+        limit = float(np.finfo(np.float32).max)
+        larger = np.nextafter(limit, np.inf)
+        config = Config(feature_types={0: "numeric"}, data_type=np.float32)
+        with pytest.raises(ValueError, match="float32 cannot hold") as caught:
+            Gower(config).fit(np.array([[0.0], [larger]]))
+        assert str(larger) in str(caught.value)
+        assert str(limit) in str(caught.value)
+
+    def test_float64_has_no_wider_data_type(self) -> None:
+        config = Config(feature_types={0: "numeric"}, data_type=np.float64)
+        with pytest.warns(UserWarning, match="steps of") as caught:
+            Gower(config).fit(np.array([[1.0], [np.nextafter(1.0, 2.0)]]))
+        assert "wider" not in str(caught[0].message)
+        assert "offset" not in str(caught[0].message)
+        for dtype in (np.float32, np.float64):
+            config = Config(feature_types={0: "categorical_nominal"}, data_type=dtype)
+            with pytest.raises(ValueError, match="same number") as exc:
+                Gower(config).fit(np.array([[2**53], [2**53 + 1]], dtype=object))
+            assert "wider" not in str(exc.value)
+
+    def test_colliding_labels_may_come_from_the_declared_order(self) -> None:
+        config = Config(
+            feature_types={0: "binary_symmetric"},
+            binary_symmetric_value_order={0: [1.0, 1.00000001]},
+        )
+        with pytest.raises(ValueError, match="labels 1"):
+            Gower(config).fit(np.ones((2, 1)))
+
+    @pytest.mark.filterwarnings("error::RuntimeWarning")
+    @pytest.mark.parametrize("kind", ["numeric", "ratio_scale_interval"])
+    @pytest.mark.parametrize("method", ["range", "iqr"])
+    def test_fit_reports_the_column_when_its_span_overflows(
+        self,
+        kind: str,
+        method: Literal["range", "iqr"],
+    ) -> None:
+        top = np.finfo(float).max
+        rows = pd.DataFrame({"value": [-top, -top, top, top, top]})
+        cfg = Config(
+            feature_types={"value": kind},
+            data_type=np.float64,
+            scale_method=method,
+        )
+        gower = Gower(cfg)
+        with np.errstate(all="raise"):
+            message = r"'value'.*float64 cannot hold.*Rescale"
+            with pytest.raises(ValueError, match=message):
+                gower.fit(rows)
+            assert np.geterr()["over"] == "raise"
+        assert not gower.is_fitted
+
+    @pytest.mark.parametrize("shape", [(), (2,), (2, 1, 2)])
+    def test_fit_requires_a_table(self, shape: tuple[int, ...]) -> None:
+        gower = Gower(Config(feature_types={0: "numeric"}))
+        with pytest.raises(ValueError, match="two-dimensional"):
+            gower.fit(np.arange(np.prod(shape)).reshape(shape))
+        assert not gower.is_fitted
+
     def test_fit_with_missing_column_name_raises(self) -> None:
         df = pd.DataFrame({"age": [1, 2], "income": [100, 200]})
         cfg = Config(feature_types={"age": "numeric", "nonexistent": "numeric"})
@@ -28,7 +116,7 @@ class TestFitErrors:
             ValueError,
             match="Sparse matrices are currently not supported",
         ):
-            gower.fit(data)
+            gower.fit(data)  # type: ignore[arg-type]
 
 
 class TestCallBeforeFit:
@@ -44,21 +132,39 @@ class TestCallBeforeFit:
         with pytest.raises(IllegalStateError):
             gower.transform(np.array([[1.0]]))
 
+    def test_calculate_similarity_before_fit_raises(self) -> None:
+        gower = Gower(Config(feature_types={0: "numeric"}))
+        with pytest.raises(IllegalStateError, match=r"Must call .fit"):
+            calculate_similarity(gower, np.array([1.0]), np.array([2.0]))
+
 
 class TestMatrixAutoFit:
+    def test_auto_fit_warns_once_for_each_table(self) -> None:
+        cfg = Config(
+            feature_types={0: "categorical_ordinal"},
+            categorical_ordinal_values_order={0: ["low", "high"]},
+            handle_unseen_categorical_ordinal="warning",
+        )
+        rows = np.array([["low"], ["hgih"], ["high"]], dtype=object)
+        with pytest.warns(UserWarning) as caught:
+            calculate_matrix(Gower(cfg), rows, Y=np.array([["other"]], dtype=object))
+        messages = [str(w.message) for w in caught]
+        assert sum("hgih" in msg for msg in messages) == 1
+        assert sum("other" in msg for msg in messages) == 1
+
     def test_matrix_without_fit_raises_warning(self) -> None:
         data = np.array([[1.0, 0], [2.0, 1], [3.0, 0]])
         cfg = Config(feature_types={0: "numeric", 1: "binary_symmetric"})
         gower = Gower(cfg)
         with pytest.warns(UserWarning, match=r"Calling .fit"):
-            gower.matrix(data)
+            calculate_matrix(gower, data)
 
     def test_matrix_without_fit_raises_warning_pandas(self) -> None:
         data = pd.DataFrame({"val": [1.0, 2.0, 3.0], "flag": [0, 1, 0]})
         cfg = Config(feature_types={"val": "numeric", "flag": "binary_symmetric"})
         gower = Gower(cfg)
         with pytest.warns(UserWarning, match=r"Calling .fit"):
-            gower.matrix(data)
+            calculate_matrix(gower, data)
 
 
 class TestMatrixWithoutFitIntegration:
@@ -76,7 +182,7 @@ class TestMatrixWithoutFitIntegration:
 
         with warnings.catch_warnings(record=True) as w:
             warnings.simplefilter("always")
-            result = gower.matrix(data)
+            result = calculate_matrix(gower, data)
             user_warnings = [x for x in w if issubclass(x.category, UserWarning)]
             assert any("fit" in str(x.message).lower() for x in user_warnings)
 
@@ -95,7 +201,7 @@ class TestMatrixWithoutFitIntegration:
 
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", UserWarning)
-            result = gower.matrix(data)
+            result = calculate_matrix(gower, data)
 
         assert result[0, 1] == result[1, 0]
         assert 0.0 <= result[0, 1] <= 1.0
@@ -106,40 +212,40 @@ class TestMatrixWithDataType:
         data = np.array([[1.0, 0], [2.0, 1], [3.0, 0]])
         cfg = Config(feature_types={0: "numeric", 1: "binary_symmetric"})
         gower = Gower(cfg).fit(data)
-        result = gower.matrix(data, data_type=np.float64)
+        result = calculate_matrix(gower, data, data_type=np.float64)
         assert result.dtype == np.float64
 
     def test_matrix_with_n_jobs_1(self) -> None:
-        """Run matrix with n_jobs=1 so coverage tracks __compute_row_upper."""
+        """Matrix over a small mixed-type input."""
         data = np.array([[1.0, 0], [2.0, 1], [3.0, 0]])
         cfg = Config(feature_types={0: "numeric", 1: "binary_symmetric"})
         gower = Gower(cfg).fit(data)
-        result = gower.matrix(data, n_jobs=1)
+        result = calculate_matrix(gower, data)
         assert result.shape == (3, 3)
         np.testing.assert_almost_equal(result[0, 0], 0.0)
 
     def test_matrix_similarity_n_jobs_1(self) -> None:
-        """Similarity matrix via n_jobs=1 for coverage of similarity branch + diagonal."""
+        """Similarity matrix has a unit diagonal."""
         data = np.array([[1.0], [5.0], [10.0]])
         cfg = Config(feature_types={0: "numeric"})
         gower = Gower(cfg).fit(data)
-        mat = gower.matrix(data, n_jobs=1, matrix_type="similarity")
+        mat = calculate_matrix(gower, data, matrix_type="similarity")
         np.testing.assert_array_almost_equal(np.diag(mat), [1.0, 1.0, 1.0])
 
     def test_matrix_with_n_jobs_1_pandas(self) -> None:
-        """n_jobs=1 matrix with pandas input."""
+        """Matrix with pandas input."""
         data = pd.DataFrame({"val": [1.0, 2.0, 3.0], "flag": [0, 1, 0]})
         cfg = Config(feature_types={"val": "numeric", "flag": "binary_symmetric"})
         gower = Gower(cfg).fit(data)
-        result = gower.matrix(data, n_jobs=1)
+        result = calculate_matrix(gower, data)
         assert result.shape == (3, 3)
 
     def test_matrix_similarity_n_jobs_1_pandas(self) -> None:
-        """Similarity via n_jobs=1 with pandas."""
+        """Similarity with pandas input."""
         data = pd.DataFrame({"x": [1.0, 5.0, 10.0]})
         cfg = Config(feature_types={"x": "numeric"})
         gower = Gower(cfg).fit(data)
-        mat = gower.matrix(data, n_jobs=1, matrix_type="similarity")
+        mat = calculate_matrix(gower, data, matrix_type="similarity")
         np.testing.assert_array_almost_equal(np.diag(mat), [1.0, 1.0, 1.0])
 
 
@@ -182,21 +288,13 @@ class TestConditionalDistancesEdgeCases:
         assert not np.isnan(dist)
 
     def test_conditional_with_cat_ordinal_indices(self) -> None:
-        data = np.array(
-            [
-                [1.0, "low"],
-                [2.0, "high"],
-            ],
-            dtype=object,
-        )
-        cfg = Config(
-            feature_types={0: "numeric", 1: "categorical_ordinal"},
-            categorical_ordinal_values_order={1: ["low", "medium", "high"]},
-            conditional_distances=True,
-        )
-        gower = Gower(cfg).fit(data)
-        dist = gower(data[0], data[1])
-        assert not np.isnan(dist)
+        """Numeric and ordinal alone leave D'Orazio's first step empty."""
+        with pytest.raises(ValueError, match="first step"):
+            Config(
+                feature_types={0: "numeric", 1: "categorical_ordinal"},
+                categorical_ordinal_values_order={1: ["low", "medium", "high"]},
+                conditional_distances=True,
+            )
 
     def test_conditional_all_categorical_nan_returns_nan(self) -> None:
         """When all categorical features are NaN, cat_cnt==0 → return NaN."""
@@ -257,22 +355,37 @@ class TestConditionalDistancesEdgeCases:
         dist = gower(data.iloc[0], data.iloc[1])
         assert not np.isnan(dist)
 
-    def test_similarity_method(self) -> None:
+    def test_calculate_similarity(self) -> None:
         data = np.array([[1.0], [2.0], [3.0]])
         cfg = Config(feature_types={0: "numeric"})
         gower = Gower(cfg).fit(data)
-        sim = gower.similarity(data[0], data[1])
+        sim = calculate_similarity(gower, data[0], data[1])
         dist = gower(data[0], data[1])
         assert np.isclose(float(sim), 1.0 - float(dist))
 
-    def test_similarity_method_pandas(self) -> None:
+    def test_calculate_similarity_pandas(self) -> None:
         """Similarity with pandas Series input."""
         data = pd.DataFrame({"x": [1.0, 2.0, 3.0]})
         cfg = Config(feature_types={"x": "numeric"})
         gower = Gower(cfg).fit(data)
-        sim = gower.similarity(data.iloc[0], data.iloc[1])
+        sim = calculate_similarity(gower, data.iloc[0], data.iloc[1])
         dist = gower(data.iloc[0], data.iloc[1])
         assert np.isclose(float(sim), 1.0 - float(dist))
+
+    @pytest.mark.parametrize("dtype", NUMPY_NUMERIC_TYPES)
+    def test_calculate_similarity_is_one_minus_distance(
+        self,
+        dtype: type[np.floating],
+    ) -> None:
+        data = np.array([[1.0, 0.0], [2.0, 0.0], [4.0, 1.0]])  # d(0, 1) = 1/6
+        cfg = Config(
+            feature_types={0: "numeric", 1: "categorical_nominal"},
+            data_type=dtype,
+        )
+        gower = Gower(cfg).fit(data)
+        sim = calculate_similarity(gower, data[0], data[1])
+        assert type(sim) is dtype
+        assert sim == dtype(1.0 - gower(data[0], data[1]))
 
 
 class TestMatrixSimilarity:
@@ -280,18 +393,59 @@ class TestMatrixSimilarity:
         data = np.array([[1.0], [2.0], [3.0]])
         cfg = Config(feature_types={0: "numeric"})
         gower = Gower(cfg).fit(data)
-        mat = gower.matrix(data, matrix_type="similarity")
+        mat = calculate_matrix(gower, data, matrix_type="similarity")
         np.testing.assert_array_almost_equal(np.diag(mat), [1.0, 1.0, 1.0])
 
     def test_similarity_matrix_diagonal_pandas(self) -> None:
         data = pd.DataFrame({"x": [1.0, 2.0, 3.0]})
         cfg = Config(feature_types={"x": "numeric"})
         gower = Gower(cfg).fit(data)
-        mat = gower.matrix(data, matrix_type="similarity")
+        mat = calculate_matrix(gower, data, matrix_type="similarity")
         np.testing.assert_array_almost_equal(np.diag(mat), [1.0, 1.0, 1.0])
 
 
 class TestDtypeEdgeCases:
+    @pytest.mark.parametrize(("power", "sign"), [(60, 1), (64, 1), (63, -1)])
+    def test_float32_distinguishes_integers_that_round_to_one_float64(
+        self,
+        power: int,
+        sign: int,
+    ) -> None:
+        half = 2 ** (power - 24)
+        tie = sign * (2**power + half)
+        rows = np.array([[tie - 1], [tie + 1]])
+        cfg = Config(feature_types={0: "numeric"}, data_type=np.float32)
+        with pytest.warns(UserWarning, match="in steps"):
+            gower = Gower(cfg).fit(rows)
+        assert gower.numeric_ranges.tolist() == [2]
+        assert calculate_matrix(gower, rows)[0, 1] == 1
+        expected = np.array([[tie - half], [tie + half]], dtype=np.float32)
+        np.testing.assert_array_equal(gower.transform(rows), expected)
+
+    @pytest.mark.parametrize(("method", "span"), [("range", 513), ("iqr", 256.5)])
+    def test_integer_span_is_rounded_only_after_subtraction(
+        self,
+        method: Literal["range", "iqr"],
+        span: float,
+    ) -> None:
+        tie = 2**63 + 2**39
+        values = pd.array([tie - 1, None, tie + 1, tie + 512], dtype="UInt64")
+        rows = pd.DataFrame({"x": values})
+        cfg = Config(feature_types={"x": "ratio_scale_interval"}, scale_method=method)
+        with pytest.warns(UserWarning, match="in steps"):
+            gower = Gower(cfg).fit(rows)
+        assert gower.ratio_ranges.tolist() == [span]
+
+    def test_fit_refuses_to_lose_all_integer_variation(self) -> None:
+        rows = pd.DataFrame({"x": [2**53, 2**53 + 1]})
+        cfg = Config(feature_types={"x": "numeric"}, data_type=np.float64)
+        with pytest.raises(ValueError, match=r"'x'.*float64.*[Ss]ubtract.*offset"):
+            Gower(cfg).fit(rows)
+
+        cfg = Config(feature_types={0: "numeric"}, data_type=np.float32)
+        with pytest.raises(ValueError, match=r"Column 0.*float32.*[Ss]ubtract.*offset"):
+            Gower(cfg).fit(np.array([[2**24], [2**24 + 1]]))
+
     def test_call_float64(self) -> None:
         """__call__ with float64 data type."""
         data = np.array([[1.0, "A"], [2.0, "B"]], dtype=object)
@@ -314,12 +468,58 @@ class TestDtypeEdgeCases:
         assert 0.0 <= float(dist) <= 1.0
 
     def test_matrix_float64_n_jobs_1(self) -> None:
-        """n_jobs=1 matrix with float64."""
+        """Matrix honours a float64 data_type."""
         data = np.array([[1.0], [5.0], [10.0]])
         cfg = Config(feature_types={0: "numeric"}, data_type=np.float64)
         gower = Gower(cfg).fit(data)
-        mat = gower.matrix(data, n_jobs=1)
+        mat = calculate_matrix(gower, data)
         assert mat.dtype == np.float64
+
+    @pytest.mark.parametrize(
+        ("column", "scale_method"),
+        [([1e-180, 4e-60, 8e-60], "range"), ([1.7e9] * 4 + [1.7e9 + 60], "iqr")],
+    )
+    def test_a_column_lost_in_float32_gives_a_warning(
+        self,
+        column: list[float],
+        scale_method: Literal["range", "iqr"],
+    ) -> None:
+        """All values of the column are the same number in float32."""
+        config = Config(feature_types={0: "numeric"}, scale_method=scale_method)
+        with pytest.warns(UserWarning, match="as one number"):
+            Gower(config).fit(np.array(column).reshape(-1, 1))
+
+    @pytest.mark.filterwarnings("error")
+    def test_an_exact_column_with_an_iqr_of_zero_gives_no_warning(self) -> None:
+        config = Config(feature_types={0: "numeric"}, scale_method="iqr")
+        Gower(config).fit(np.array([[0.0]] * 5 + [[1.0]]))
+
+    @pytest.mark.skipif(not HAS_FLOAT16, reason="the build lacks float16")
+    @pytest.mark.parametrize("calculation", ["kaufman", "podani"])
+    def test_float16_tells_2049_ordinal_levels_apart(
+        self,
+        calculation: Literal["kaufman", "podani"],
+    ) -> None:
+        """One level more would share its code with another, so fit refuses it."""
+        X = pd.DataFrame({"day": [f"{i:04}" for i in range(2050)], "x": range(2050)})
+        few, many = (
+            Config(
+                feature_types={"day": "categorical_ordinal", "x": "numeric"},
+                categorical_ordinal_values_order={"day": [*X["day"][:n]]},
+                categorical_ordinal_calculation_type=calculation,
+                feature_weights={"day": 1.0, "x": 0.0},
+                data_type=np.float16,
+            )
+            for n in (2049, 2050)
+        )
+        gower = Gower(few).fit(X[:2049])
+        assert gower(X.iloc[2047], X.iloc[2048]) > 0
+        nominal = Config(feature_types={0: "categorical_nominal"}, data_type=np.float16)
+        for config, table in ((many, X), (nominal, X[["day"]])):
+            with pytest.raises(ValueError, match="2048 and 2049, whose codes float"):
+                Gower(config).fit(table)
+        with pytest.warns(UserWarning, match="constant"):  # and drops the column
+            Gower(many).fit(X.assign(day="0000"))
 
 
 class TestTransformDoesNotMutateFitMetadata:
@@ -390,3 +590,38 @@ class TestIntegerDtypeRejected:
     def test_config_accepts_float64(self) -> None:
         cfg = Config(feature_types={0: "numeric"}, data_type=np.float64)
         assert cfg.data_type is np.float64
+
+
+class TestFitValidation:
+    def test_feature_type_beyond_the_data_is_rejected(self) -> None:
+        data = np.array([[1.0, 2.0], [3.0, 4.0]])
+        cfg = Config(feature_types={0: "numeric", 5: "numeric"})
+
+        with pytest.raises(ValueError, match=r"references column index 5"):
+            Gower(cfg).fit(data)
+
+    def test_missing_ordinal_order_is_rejected(self) -> None:
+        """Config guarantees the order exists; fit still refuses to guess."""
+        data = np.array([["low"], ["high"]], dtype=object)
+        cfg = Config(
+            feature_types={0: "categorical_ordinal"},
+            categorical_ordinal_values_order={0: ["low", "high"]},
+        )
+        gower = Gower(cfg)
+        gower.categorical_ordinal_values_order = None
+
+        with pytest.raises(ValueError, match=r"values order is missing"):
+            gower.fit(data)
+
+    @pytest.mark.parametrize("positions", [False, True])
+    def test_named_feature_types_need_a_dataframe(self, positions: bool) -> None:
+        """A bare array has no names, even if every position has a type too."""
+        data = np.array([[1.0, 2.0], [3.0, 4.0]])
+        cfg = Config(
+            feature_types={0: "numeric", 1: "numeric", "a": "categorical_nominal"}
+            if positions
+            else {"a": "numeric", "b": "numeric"},
+        )
+
+        with pytest.raises(ValueError, match=r"feature_types.*DataFrame"):
+            Gower(cfg).fit(data)
