@@ -69,60 +69,35 @@ gower-metric = { workspace = true }
 
 [dependency-groups]
 dev = [
-    "check-manifest>=0.50",
+    {include-group = "tests"},
     "gower-metric",
     "ipykernel>=6.30.1",
-    "joblib>=1.5.1",
     "matplotlib>=3.10.7",
     "mypy>=1.17.0",
     "nanobind>=3.1",
     "ninja>=1.13.0",
-    "numpy>=2.2.6",
-    "pandas>=2.3.1",
     "pandas-stubs>=2.3.2",
-    "pip>=25.2",
     "pre-commit>=4.3.0",
-    "pydantic>=2.12.5",
-    "pytest-cov>=7.0.0",
     "scikit-build-core>=0.12.2",
-    "scikit-learn>=1.7.1",
-    "scipy>=1.15.3",
     "scipy-stubs>=1.15.3",
     "tox>=4.55.1",
     "tox-uv>=1.35.2",
     "tqdm>=4.67.1",
-    "twine>=6.2.0",
 ]
 
 tests = [
-    "scipy>=1.15.3",
-    "scikit-learn>=1.7.1",
-    "pytest>=8.4.1",
-    "pytest-cov>=7.0.0",
-    "setuptools>=80.9.0",
-    "mypy>=1.17.0",
     "numpy>=2.2.6",
     "pandas>=2.3.1",
-    "pandas-stubs>=2.3.2",
-    "scipy-stubs>=1.15.3",
-    "tqdm>=4.67.1",
     "pydantic>=2.12.5",
+    "pytest>=8.4.1",
+    "pytest-cov>=7.0.0",
+    "scikit-learn>=1.7.1",
+    "scipy>=1.15.3",
 ]
 
 r_env_tests = [
-    "mypy>=1.17.0",
-    "numpy>=2.2.6",
-    "openpyxl>=3.1.5",
-    "pandas>=2.3.1",
-    "pandas-stubs>=2.3.2",
-    "pydantic>=2.12.5",
-    "pytest>=8.4.1",
+    {include-group = "tests"},
     "rpy2>=3.6.1",
-    "scikit-learn>=1.7.1",
-    "scipy>=1.15.3",
-    "scipy-stubs>=1.15.3",
-    "setuptools>=80.9.0",
-    "tqdm>=4.67.1",
 ]
 
 docs = [
@@ -132,7 +107,6 @@ docs = [
     "sphinx-autobuild>=2024.10.3",
     "sphinx-copybutton>=0.5.2",
     "sphinx-new-tab-link>=0.8.1",
-    "sphinx-pydantic>=0.1.1",
 ]
 
 benchmark = [
@@ -143,7 +117,6 @@ benchmark = [
     "openml>=0.15.1",
     "openpyxl>=3.1.5",
     "pandas>=2.3.3",
-    "pydantic>=2.12.5",
     "scikit-learn>=1.7.2",
     "seaborn>=0.13.2",
     "tqdm>=4.67.1",

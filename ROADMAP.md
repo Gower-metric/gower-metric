@@ -35,4 +35,12 @@ Between this version and 0.1.0, only bug fixes.
 
 The last release candidate becomes 0.1.0 once it has no known serious bugs.
 
+## 0.2.0: per-point kNN
+
+- Add a separate option to find each point's exact k nearest neighbours for each numeric or ratio-scale feature ([D'Orazio 2021, eq. 9](https://arxiv.org/pdf/2101.02481#page=9))
+
+## Later releases
+
+- For conditional distances, start at `1 / p_cat` and automatically raise the threshold to `2 / p_cat`, then `3 / p_cat` and so on if no candidate qualifies ([D'Orazio 2021, p. 10](https://arxiv.org/pdf/2101.02481#page=10))
+
 Something missing? [Open an issue](https://github.com/Gower-metric/gower-metric/issues).

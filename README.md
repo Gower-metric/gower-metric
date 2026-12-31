@@ -1,7 +1,8 @@
-# Gower-metric
+# Gower-metric <!-- omit in toc -->
 
 Welcome to the Gower-metric library! This library provides an implementation of Gower's distance metric, which is particularly useful for calculating distances between samples with mixed data types.
 
+<!-- omit in toc -->
 ## Table of Contents
 
 - [Introduction](#introduction)
@@ -9,11 +10,15 @@ Welcome to the Gower-metric library! This library provides an implementation of 
 - [Documentation](#documentation)
 - [Installation](#installation)
 - [Quick start](#quick-start)
-- [Matrices and threads](#matrices-and-threads)
-- [Examples](#examples)
+  - [Original data](#original-data)
+  - [Transformation](#transformation)
+  - [Matrices and threads](#matrices-and-threads)
+  - [Examples](#examples)
+- [Contribution](#contribution)
 - [History](#history)
-- [Citation](CITATION.cff)
+- [Citation](#citation)
 - [References](#references)
+  - [Further reading](#further-reading)
 
 ## Introduction
 
@@ -151,10 +156,11 @@ To calculate the distance matrix, use `calculate_matrix`. You can also pass a se
 ```python
 from gower_metric.utils.matrix.distance import calculate_matrix
 
-matrix = calculate_matrix(gower, data)
-out = np.empty((len(data), 2), dtype=matrix.dtype)
-cross = calculate_matrix(gower, data, Y=data[:2], out=out)
+out = np.empty((len(data), 2), dtype=np.float32)
+calculate_matrix(gower, data, Y=data[:2], out=out)
 ```
+
+We recommend matching `out.dtype` to `gower.data_type` to avoid extra rounding.
 
 You can share a fitted `Gower` instance across threads. Wait for all calls to finish before changing the data, settings or fit.
 If you use `out`, keep it separate from the inputs and other calls, including when using memory-mapped files.
@@ -171,7 +177,19 @@ Please refer to the [CONTRIBUTING](https://github.com/Gower-metric/gower-metric/
 
 Project started in 2023 as a project at AGH University of Krakow [Computer Science](https://www.informatyka.agh.edu.pl/en/) faculty. Within 2024-2026 it has been transformed into an open source library.
 
+## Citation
+
+If you use gower-metric in your research, please cite it using [CITATION.cff](https://github.com/Gower-metric/gower-metric/blob/main/CITATION.cff).
+
 ## References
-- [Distances with mixed type variables some modified Gower's coefficients (2021)](https://arxiv.org/abs/2101.02481)
-- [Extending Gower's General Coefficient of Similarity to Ordinal Characters (1999)](https://www.researchgate.net/publication/271789313_Extending_Gower%27s_General_Coefficient_of_Similarity_to_Ordinal_Characters)
-- [A General Coefficient of Similarity and Some of Its Properties (1971)](https://www.jstor.org/stable/2528823)
+
+- Gower, J. C. (1971). [A General Coefficient of Similarity and Some of Its Properties](https://doi.org/10.2307/2528823).
+- Kaufman, L. & Rousseeuw, P. J. (1990). [Finding Groups in Data: An Introduction to Cluster Analysis](https://doi.org/10.1002/9780470316801).
+- Podani, J. (1999). [Extending Gower's General Coefficient of Similarity to Ordinal Characters](https://doi.org/10.2307/1224438).
+- D'Orazio, M. (2021). [Distances with Mixed-Type Variables, Some Modified Gower's Coefficients](https://arxiv.org/abs/2101.02481).
+
+### Further reading
+
+- Loftsgaarden, D. O. & Quesenberry, C. P. (1965). [A Nonparametric Estimate of a Multivariate Density Function](https://doi.org/10.1214/aoms/1177700079).
+- Silverman, B. W. (1986). [Density Estimation for Statistics and Data Analysis](https://ned.ipac.caltech.edu/level5/March02/Silverman/Silver_contents.html) (Chapters 1–2).
+- Struyf, A., Hubert, M. & Rousseeuw, P. J. (1997). [Clustering in an Object-Oriented Environment](https://www.jstatsoft.org/article/view/v001i04).

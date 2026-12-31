@@ -24,7 +24,6 @@ extensions = [
     "sphinx.ext.viewcode",
     "sphinx.ext.autosectionlabel",
     "sphinx_copybutton",
-    "sphinx-pydantic",
     "sphinx_new_tab_link",
     "breathe",
 ]

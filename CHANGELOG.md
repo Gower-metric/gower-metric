@@ -1,4 +1,23 @@
 # Python gower-metric Changelog
 
-## [v0.1.0]
+## [Unreleased]
+
+### Added
+
+- Added citation instructions to the README.
+- Added project rules for coding agents.
+
+### Changed
+
+- Updated the matrix example and references.
+- Clarified setup, testing and documentation builds.
+- Simplified dependency groups and removed unused development tools.
+- Updated the roadmap with opt-in per-point kNN and adaptive thresholds.
+
+### Fixed
+
+- Fixed the README table of contents.
+- Included `pytest-cov` in the `r_env_tests` group.
+
+## [v0.1.0a1] - 2026-12-31
 - Initial release of the gower-metric package
