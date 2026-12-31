@@ -94,6 +94,23 @@ Should I do data preprocessing?
 Yes, you should. For instance, missing values should be anything detectable by Python's ``math.isnan`` function, pandas' ``pd.isna`` or NumPy's ``np.isnan``.
 For example, if you have some ``?`` values in your dataset, you should replace them with ``np.nan``.
 
+------------------------------------------------------
+Can I use one model from several threads or processes?
+------------------------------------------------------
+
+Yes, once it is fitted. A fitted ``Gower`` can be shared by threads, as scikit-learn does with ``n_jobs``, free-threaded Python included,
+and it can be pickled to worker processes, as joblib does. Three rules apply:
+
+- Call ``fit`` before sharing the model, and do not fit it while another thread is using it.
+- Treat the settings as fixed after ``fit``: to change one, build a new ``Config`` and fit again.
+- Do not share a ``CppConfigData`` from the low-level ``gower_metric.cpp`` module between threads.
+  If you compute with a low-level ``CppConfig`` directly, a custom ``warnings.showwarning`` or logging handler must not
+  compute with that same object: the warning is emitted while the object is locked, so this can deadlock.
+
+``fork`` does not copy OpenMP's threads, so a process forked after the engine computed a large matrix in parallel computes its own matrices on one thread, and so do the processes it forks later.
+The results are the same, only slower. ``fork`` is the default start method of ``multiprocessing`` on Linux before Python 3.14.
+Workers started with ``spawn`` or ``forkserver`` (the Linux default since Python 3.14), and joblib's default ``loky`` backend, keep the parallel engine.
+
 .. toctree::
    :maxdepth: 1
    :hidden:

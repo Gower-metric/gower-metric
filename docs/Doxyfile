@@ -1,0 +1,11 @@
+# Reads the C++ headers for the API pages. docs/source/conf.py runs it from docs/.
+PROJECT_NAME           = gower-metric
+INPUT                  = ../gower_metric/cpp
+FILE_PATTERNS          = *.hpp
+RECURSIVE              = YES
+EXTRACT_ALL            = YES
+OUTPUT_DIRECTORY       = build/doxygen
+GENERATE_XML           = YES
+GENERATE_HTML          = NO
+GENERATE_LATEX         = NO
+QUIET                  = YES

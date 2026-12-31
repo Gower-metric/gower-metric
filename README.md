@@ -9,9 +9,10 @@ Welcome to the Gower-metric library! This library provides an implementation of 
 - [Documentation](#documentation)
 - [Installation](#installation)
 - [Quick start](#quick-start)
+- [Matrices and threads](#matrices-and-threads)
 - [Examples](#examples)
 - [History](#history)
-- [Citation](#citation)
+- [Citation](CITATION.cff)
 - [References](#references)
 
 ## Introduction
@@ -68,13 +69,15 @@ uv add gower-metric
 
 Where no prebuilt wheel matches your platform, the package is built from source, which needs a C++17 compiler. OpenMP is optional: without it, matrices are computed on one thread.
 
+In a process created with `fork()` after the parent computed a matrix on several threads, matrices are computed on one thread, in that process and in the processes it forks later, because the parent's OpenMP threads do not exist there. The results are the same. To keep worker processes multithreaded, start them with `forkserver` (the Linux default since Python 3.14) or `spawn`.
+
 ## Quick start
 
-Gower metric, by definition, is being designed to work with mixed, non-changed data types. We provide two methods for using the algorithm. First, on original data. Second, on transformed ones (numerically encoded).
+Fit the model on the training data. You can compare the original records directly or encode them once with `transform`.
 
 ### Original data
 
-In this scenario, user operates on imported, original and unchanged data.
+Each row is a record. The example uses two measurements and one nominal feature.
 ```python
 import numpy as np
 
@@ -94,7 +97,7 @@ cfg = Config(
 gower = Gower(cfg).fit(data)
 ```
 
-Finally run for two samples from the dataset:
+Compare the first two records. Each argument can be a vector or a single row of shape `(1, n_features)`.
 ```python
 distance = gower(data[0], data[1])
 ```
@@ -140,6 +143,21 @@ distance = gower(transformed_data[0], transformed_data[1])
 
 Why should you use transformed data? The main reason is compatibility with external libraries, that does not support gower metric natively and
 require only numerical input data.
+
+### Matrices and threads
+
+To calculate the distance matrix, use `calculate_matrix`. You can also pass a second dataset or a single row as `Y`.
+
+```python
+from gower_metric.utils.matrix.distance import calculate_matrix
+
+matrix = calculate_matrix(gower, data)
+out = np.empty((len(data), 2), dtype=matrix.dtype)
+cross = calculate_matrix(gower, data, Y=data[:2], out=out)
+```
+
+You can share a fitted `Gower` instance across threads. Wait for all calls to finish before changing the data, settings or fit.
+If you use `out`, keep it separate from the inputs and other calls, including when using memory-mapped files.
 
 ### Examples
 

@@ -4,7 +4,7 @@ Local Environment
 
 To set up a local development environment for our project, we suggest to use following tools:
 
-- **Python 3.10+**: Ensure you have Python installed. We recommend using a virtual environment to manage dependencies.
+- **Python 3.11+**: Ensure you have Python installed. We recommend using a virtual environment to manage dependencies.
 - **Git**: For version control and to clone the repository.
 - **Uv**: A tool for managing virtual environments. You can install it via pip:
   

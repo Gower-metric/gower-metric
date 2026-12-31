@@ -31,8 +31,14 @@ It is done by calling the ``transform`` method on a fitted Gower instance.
 
    transformed_data = gower.transform(data)
 
-All numerical, ratio scale interval features are intact. Binary features are represented as 0 and 1, depending on the value.
-Categorical nominal and ordinal features are encoded using ordinal encoding from scikit-learn.
+``transform()`` fills columns excluded at ``fit()`` with zeros. It converts the remaining numeric and ratio-scale values
+to ``data_type`` without scaling them. Binary and nominal columns of integers or floats use the numbers themselves
+as codes in that precision. For example, the binary order ``[10, 20]`` keeps codes 10 and 20.
+Two text labels in a binary column get codes 0 and 1 in the declared order, or in sorted order for a symmetric
+column without an explicit order.
+Nominal text labels are coded in sorted order (``"a"`` -> 0, ``"b"`` -> 1). Ordinal
+features are encoded by position in ``categorical_ordinal_values_order``, counted from 0; with the default ``"kaufman"``
+mode only the levels that occur in the fitted data are counted.
 
 --------------
 Fit transform
@@ -67,7 +73,7 @@ Out-of-range values in transform
 When numeric or ratio-scale features in the transform (or test) data contain values outside the range
 observed during ``fit()``, the ``out_of_range`` config parameter controls the behavior.
 By default it is set to ``"error"`` — a ``ValueError`` is raised listing each column where values
-exceed the fitted range, and the resulting normalized distances are clipped to [0, 1].
+exceed the fitted range. With ``"warning"`` or ``"clip"`` the resulting normalized distances are clipped to [0, 1] instead.
 
 .. code-block:: python
 
@@ -79,10 +85,10 @@ exceed the fitted range, and the resulting normalized distances are clipped to [
 
    cfg = Config(
        feature_types={0: "numeric"},
-       out_of_range="warning", # raises UserWarning instead of ValueError (does not kill the process, clips to [0.0, 1.0])
+       out_of_range="warning", # raises UserWarning instead of ValueError (does not kill the process; distances are clipped to [0, 1])
    )
    gower = Gower(cfg).fit(X_train)
-   gower.transform(X_test) # raises ValueError
+   gower.transform(X_test) # emits UserWarning, returns [[10.0]]
 
 For more details and all available strategies, see :ref:`Configuration Class <configuration_class>`.
 
@@ -123,16 +129,16 @@ If you'd rather treat unseen values as missing data (``NaN``), switch to ``"miss
    gower = Gower(cfg).fit(X_train)
    result = gower.transform(X_test)   # "C" -> NaN, no error
 
-The same applies to binary features. If you know the expected binary values up front, combining
-``binary_asymmetric_value_order`` with ``handle_unseen_binary_asymmetric="missing"`` gives you
-full control over how unseen values are mapped:
+For a feature kept by ``fit()``, both states declared in ``binary_asymmetric_value_order`` are recognized
+even if only one occurred in the training data.
+For any other label, ``handle_unseen_binary_asymmetric="error"`` raises a ``ValueError`` by default.
+Both ``"missing"`` and ``"warning"`` return ``NaN`` for that label. Only ``"warning"`` emits a ``UserWarning``.
 
 .. code-block:: python
 
    cfg = Config(
       feature_types={0: "binary_asymmetric"},
       binary_asymmetric_value_order={0: ["No", "Yes"]},
-      handle_unseen_binary_asymmetric="missing",
    )
    # Training set only has "No" – "Yes" is still recognized thanks to explicit order
    gower = Gower(cfg).fit(np.array([["No"], ["No"]], dtype=object))
