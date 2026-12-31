@@ -183,7 +183,7 @@ class TestBinaryValueOrderValidation:
             )
 
     def test_asymmetric_extra_column_raises(self) -> None:
-        with pytest.raises(ValidationError, match="binary_asymmetric.*feature_types"):
+        with pytest.raises(ValidationError, match=r"binary_asymmetric.*feature_types"):
             Config(
                 feature_types={0: "binary_asymmetric"},
                 binary_asymmetric_value_order={0: [0, 1], 1: [0, 1]},
@@ -207,7 +207,7 @@ class TestBinaryValueOrderValidation:
             )
 
     def test_symmetric_extra_column_raises(self) -> None:
-        with pytest.raises(ValidationError, match="binary_symmetric.*feature_types"):
+        with pytest.raises(ValidationError, match=r"binary_symmetric.*feature_types"):
             Config(
                 feature_types={0: "binary_symmetric"},
                 binary_symmetric_value_order={0: [0, 1], 1: [0, 1]},
@@ -215,7 +215,7 @@ class TestBinaryValueOrderValidation:
             )
 
     def test_binary_order_needs_the_same_key_as_the_type(self) -> None:
-        with pytest.raises(ValidationError, match="same key.*feature_types.*'flag'"):
+        with pytest.raises(ValidationError, match=r"same key.*feature_types.*'flag'"):
             Config(
                 feature_types={"flag": "binary_asymmetric"},
                 binary_asymmetric_value_order={0: [0, 1]},

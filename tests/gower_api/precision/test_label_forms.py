@@ -166,7 +166,7 @@ def test_decimal_labels_leave_integer_labels_their_own_codes() -> None:
     np.testing.assert_array_equal(calculate_matrix(model, data, Y=codes), expected)
     assert model(codes[0].astype(float), data[0]) == 0
     for row in ([1], [2], [3]):
-        with pytest.raises(ValueError, match="unknown categories|Unseen"):
+        with pytest.raises(ValueError, match=r"unknown categories|Unseen"):
             model(data[0], row)
     assert model(data[1], [4]) == 0
 

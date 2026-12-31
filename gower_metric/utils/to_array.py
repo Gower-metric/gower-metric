@@ -16,6 +16,7 @@ from numpy.ma import MaskedArray
 
 from gower_metric._typing import AnyArray, DataFrameOrArray, ObjectArray, Record
 
+TABLE_NDIM = 2
 _MANY_FORMS = (date, np.datetime64, timedelta, np.timedelta64, Decimal, Fraction)
 PER_NS = {"ps": 1000, "fs": 10**6, "as": 10**9}
 
@@ -24,7 +25,10 @@ def is_sequence(data: object) -> TypeGuard[Sequence[Any]]:
     """Identify sequences of rows or cells without unwrapping array buffers."""
     if isinstance(data, (list, tuple)):
         return True
-    if not isinstance(data, Sequence) or isinstance(data, (str, UserString, np.ndarray)):
+    if not isinstance(data, Sequence) or isinstance(
+        data,
+        (str, UserString, np.ndarray),
+    ):
         return False
     try:
         memoryview(data)  # type: ignore[arg-type]  # Probe the buffer protocol on 3.11.
@@ -43,6 +47,43 @@ def loses_type(dtype: np.dtype[Any], *, fitting: bool = False) -> bool:
     return unit in ("ns", "ps", "fs", "as") or (
         dtype.kind == "m" and unit in ("Y", "M")
     )
+
+
+def _pandas_array(
+    X: pd.Series | pd.DataFrame,
+    dtype: type | None,
+    *,
+    fitting: bool,
+) -> AnyArray:
+    """Keep the original labels when pandas would change their precision."""
+    if isinstance(X, pd.Series):
+        narrow = not fitting and X.dtype.type in (np.float16, np.float32)
+        if dtype is object and (narrow or isinstance(X.dtype, pd.CategoricalDtype)):
+            # Categorical.to_numpy may round integers.
+            return (
+                as_array(column_values(X, keep_integers=False), object)
+                if narrow
+                else np.asarray(X.array.astype(object))
+            )
+        values = X.to_numpy(dtype=dtype)
+        if (
+            values.dtype == np.float64
+            and getattr(X.dtype, "categories", X).dtype.kind in "iu"
+            and (abs(values) >= 2**53).any()
+        ):
+            return np.asarray(X.array.astype(object))
+        return values
+
+    if dtype is object:  # to_numpy may round the integers of a lone category column
+        return (X.astype(object) if X.shape[1] == 1 else X).to_numpy(dtype=object)
+    types = {getattr(getattr(t, "categories", t), "dtype", t) for t in X.dtypes}
+    if len(types) > 1 and all(t.kind in "mM" for t in types):
+        return X.to_numpy(dtype=object)  # a finer date unit may not hold them
+    with np.errstate(invalid="ignore"):  # pandas casts the missing value
+        arr = X.to_numpy()
+    if arr.dtype.kind in "iub" and X.isna().to_numpy().any():
+        arr = X.to_numpy(dtype=float)
+    return arr
 
 
 def as_array(
@@ -64,34 +105,8 @@ def as_array(
         AnyArray: the values of ``X``.
 
     """
-    if isinstance(X, pd.Series):
-        narrow = not fitting and X.dtype.type in (np.float16, np.float32)
-        if dtype is object and (narrow or isinstance(X.dtype, pd.CategoricalDtype)):
-            # Categorical.to_numpy may round integers.
-            return (
-                as_array(column_values(X, keep_integers=False), object)
-                if narrow
-                else np.asarray(X.array.astype(object))
-            )
-        values = X.to_numpy(dtype=dtype)
-        if (
-            values.dtype == np.float64
-            and getattr(X.dtype, "categories", X).dtype.kind in "iu"
-            and (abs(values) >= 2**53).any()
-        ):
-            return np.asarray(X.array.astype(object))
-        return values
-    if isinstance(X, pd.DataFrame):
-        if dtype is object:  # to_numpy may round the integers of a lone category column
-            return (X.astype(object) if X.shape[1] == 1 else X).to_numpy(dtype=object)
-        types = {getattr(getattr(t, "categories", t), "dtype", t) for t in X.dtypes}
-        if len(types) > 1 and all(t.kind in "mM" for t in types):
-            return X.to_numpy(dtype=object)  # a finer date unit may not hold them
-        with np.errstate(invalid="ignore"):  # pandas casts the missing value
-            arr = X.to_numpy()
-        if arr.dtype.kind in "iub" and X.isna().to_numpy().any():
-            arr = X.to_numpy(dtype=float)
-        return arr
+    if isinstance(X, (pd.Series, pd.DataFrame)):
+        return _pandas_array(X, dtype, fitting=fitting)
     if is_sequence(X):
         X = [
             as_array(r, dtype, fitting=fitting)[()]
@@ -143,7 +158,7 @@ def as_array(
         arr = np.asarray(X, dtype=object)
     if (
         isinstance(X, list)
-        and arr.ndim == 2
+        and arr.ndim == TABLE_NDIM
         and arr.dtype == object
         and type(np.ma.masked) in map(type, arr.flat)
     ):
@@ -183,7 +198,8 @@ def to_array(
         if len(record) == 1 and any(
             t.type in (np.float16, np.float32) for t in record.dtypes
         ):
-            cells = (record.iat[0, j] for j in range(record.shape[1]))
+            at = record.iat
+            cells = (at[0, j] for j in range(record.shape[1]))
             return np.fromiter(cells, dtype=object)
         return np.asarray(record.to_numpy(dtype=object)).ravel()
     return np.asarray(as_array(record, object), dtype=object).ravel()
@@ -191,7 +207,7 @@ def to_array(
 
 def _row_buffers(frame: pd.DataFrame) -> Iterable[AnyArray]:
     """Expose the column views, including separate masks for nullable numbers."""
-    for _, column in frame.items():
+    for _, column in frame.items():  # noqa: PERF102
         values = column.array
         if isinstance(values, pd.Categorical):
             yield values.codes
@@ -287,7 +303,7 @@ def _as_label(value: Any) -> object:
             number = int(value) if number.is_integer() else number
             return number if value in (Decimal(str(number)), number) else value
         if isinstance(value, bytes):
-            return value.decode()
+            value = value.decode()
     return value
 
 

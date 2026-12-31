@@ -651,7 +651,7 @@ def test_an_integer_cannot_take_a_text_code_in_a_mixed_column(dtype: str) -> Non
     with pytest.raises(ValueError, match=REFUSED):
         calculate_matrix(model, df, Y=raw)
     with pytest.raises(ValueError, match=REFUSED):
-        model([np.bool_(False), 0.0], df.iloc[1])
+        model([np.False_, 0.0], df.iloc[1])
 
 
 def test_a_town_code_does_not_turn_an_integer_id_into_a_float_code() -> None:

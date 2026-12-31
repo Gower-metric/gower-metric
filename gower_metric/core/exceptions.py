@@ -4,8 +4,10 @@
 import os
 import sys
 import warnings
+from inspect import currentframe
+from pathlib import Path
 
-_PACKAGE = os.path.dirname(os.path.dirname(__file__)) + os.sep
+_PACKAGE = f"{Path(__file__).parent.parent}{os.sep}"
 
 
 def _warn_user(message: str) -> None:
@@ -15,7 +17,9 @@ def _warn_user(message: str) -> None:
         return
 
     level = 2
-    frame = sys._getframe().f_back
+    frame = currentframe()
+    if frame is not None:
+        frame = frame.f_back
     while frame is not None and frame.f_code.co_filename.startswith(_PACKAGE):
         level += 1
         frame = frame.f_back

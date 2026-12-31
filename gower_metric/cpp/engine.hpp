@@ -166,8 +166,9 @@ auto CppConfig<T>::scaled_distance(const T* x, const T* y, T scale) const -> T {
     if (scale_per_pair && scale == weight_scale && total_w > 0 &&
         std::isfinite(total_w)) {
       // Keep both the factor and the scaled sum finite.
-      const int shift = std::min(Limits::max_exponent - 1 - std::ilogb(scale),
-                                 (Limits::max_exponent - 2 - std::ilogb(total_w)) / 2);
+      const int shift =
+          std::min(Limits::max_exponent - 1 - std::ilogb(scale),
+                   (Limits::max_exponent - 2 - std::ilogb(total_w)) / 2);
       if (shift > 0) return scaled_distance(x, y, std::ldexp(scale, shift));
     }
   }

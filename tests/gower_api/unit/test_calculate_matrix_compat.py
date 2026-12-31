@@ -475,11 +475,12 @@ class TestRaiseErrorStrategyReachesPython:
 
         # Call the kernel directly to simulate a change during the calculation.
         assert isinstance(gower.cpp_config, CppConfigF)
-        with pytest.raises(ValueError, match=r"Missing values detected"):
-            if Y is None:
-                gower.cpp_config.calculate_matrix(X, out, False)
-            else:
-                gower.cpp_config.calculate_matrix_xy(X, Y, out, False)
+        if Y is None:
+            with pytest.raises(ValueError, match=r"Missing values detected"):
+                gower.cpp_config.calculate_matrix(X, out, similarity=False)
+        else:
+            with pytest.raises(ValueError, match=r"Missing values detected"):
+                gower.cpp_config.calculate_matrix_xy(X, Y, out, similarity=False)
 
     def test_a_value_lost_to_the_diagonal_raises(self, tmp_path: Path) -> None:
         """The same for a table that the matrix copies: out[1, 1] is table[2, 0]."""
@@ -496,7 +497,7 @@ class TestRaiseErrorStrategyReachesPython:
 
         assert isinstance(gower.cpp_config, CppConfigF)
         with pytest.raises(ValueError, match=r"Missing values detected"):
-            gower.cpp_config.calculate_matrix(table, out, False)
+            gower.cpp_config.calculate_matrix(table, out, similarity=False)
 
     def test_clean_data_still_computes(self) -> None:
         gower, data = self._fitted_with_missing()

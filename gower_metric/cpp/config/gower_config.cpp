@@ -311,9 +311,9 @@ void CppConfig<T>::configure_locked(const CppConfigData<T>& data) {
     }
     for (std::size_t i = 0; i < n; ++i) {
       if (!in_conditional_first_step(feature_types[i]) || excluded[i]) continue;
-      step_weights[i] = step_weight(weights ? weights[i] : 1, p_cat,
-                                    conditional_distances_threshold_coeff,
-                                    equal_weights);
+      step_weights[i] =
+          step_weight(weights ? weights[i] : 1, p_cat,
+                      conditional_distances_threshold_coeff, equal_weights);
     }
   }
   ordinal_group.erase(std::remove_if(ordinal_group.begin(), ordinal_group.end(),

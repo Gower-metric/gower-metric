@@ -9,6 +9,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar, copy_context
 from enum import Enum
 from itertools import chain
+from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
 import numpy as np
@@ -140,9 +141,8 @@ def as_encoded(
             for j, t in enumerate(types)
         ):
             arr = X.to_numpy(dtype=float, na_value=np.nan)
-    if arr.dtype.kind not in _NUMERIC_DTYPE_KINDS:
-        return None
-    if identifiers and arr.shape[-1:] == (model.n_feats,):
+    raw = arr.dtype.kind not in _NUMERIC_DTYPE_KINDS
+    if identifiers and not raw and arr.shape[-1:] == (model.n_feats,):
         # Inspect the original column before a gap or another column widens it.
         if isinstance(X, pd.DataFrame):
             raw = any(types[j].kind in "iub" for j in identifiers)
@@ -156,40 +156,42 @@ def as_encoded(
                 isinstance(v, (int, np.integer, np.bool_))
                 for v in original[..., identifiers].flat
             )
-        if raw:
-            return None
+    if raw:
+        return None
     if (
         model.text_columns
-        and arr.dtype.kind in "iuf"
         and arr.shape[-1:] == (model.n_feats,)
         and not np.isnan(arr[..., model.text_columns]).all()
     ):
         # NumPy's tolist turns dates and durations in nanoseconds into integers.
-        if any(
+        raw = any(
             np.fmin.reduce(arr[..., j], axis=None) < 0
             or np.fmax.reduce(arr[..., j], axis=None) >= count
             for j, count in model.time_code_counts.items()
-        ):
-            return None
-        return arr if categories_survive(model, arr, file=True) else None
+        )
+        return arr if not raw and categories_survive(model, arr, file=True) else None
 
     if beside is not None and not isinstance(X, pd.DataFrame):
         own = np.dtype(model.data_type)
         if arr.dtype == own != np.dtype(np.float64):
             return arr
         if model.only_numbers:
-            if beside.dtype.kind not in "iuf" or not categories_survive(model, beside):
-                return None
-        elif (  # a float can be a code for "1", but is not the text itself
-            arr.dtype.kind != "f"
-            or (beside.dtype.kind in "iuf" and arr.dtype != own)
-            or arr.shape[-1:] != (model.n_feats,)
-            or not any(
-                not np.isnan(v) and v not in labels
-                for j, labels in model.text_labels.items()
-                for v in arr[..., j].flat
+            raw = (
+                beside.dtype.kind not in _NUMERIC_DTYPE_KINDS
+                or not categories_survive(model, beside)
             )
-        ):
+        else:  # a float can be a code for "1", but is not the text itself
+            raw = (
+                arr.dtype.kind != "f"
+                or (beside.dtype.kind in "iuf" and arr.dtype != own)
+                or arr.shape[-1:] != (model.n_feats,)
+                or not any(
+                    not np.isnan(v) and v not in labels
+                    for j, labels in model.text_labels.items()
+                    for v in arr[..., j].flat
+                )
+            )
+        if raw:
             return None
     if (
         not alike
@@ -197,13 +199,14 @@ def as_encoded(
         and any(j not in model.integer_labels for j in model.recoded)
     ):
         # pandas can turn a row of raw IDs into floats.
-        if isinstance(X, pd.Series) and arr.dtype != np.dtype(model.data_type):
-            return None
-        if is_sequence(X) and any(
-            isinstance(row, pd.Series)
-            and row.to_numpy().dtype != np.dtype(model.data_type)
-            for row in X
-        ):
+        raw = isinstance(X, pd.Series) and arr.dtype != np.dtype(model.data_type)
+        if not raw and is_sequence(X):
+            raw = any(
+                isinstance(row, pd.Series)
+                and row.to_numpy().dtype != np.dtype(model.data_type)
+                for row in X
+            )
+        if raw:
             return None
     return arr if categories_survive(model, arr) else None
 
@@ -266,7 +269,11 @@ def as_native(
     result = np.ascontiguousarray(arr, dtype=dtype)
     if before.shape[-1:] != (model.n_feats,):
         return result
-    if isinstance(X, pd.DataFrame) or is_sequence(X) or before.itemsize < result.itemsize:
+    if (
+        isinstance(X, pd.DataFrame)
+        or is_sequence(X)
+        or before.itemsize < result.itemsize
+    ):
         source = None
         for j in chain(
             model.nominal_metadata,
@@ -370,9 +377,11 @@ def _shares_file(out: FloatArray, table: AnyArray) -> bool:
         return False
     elif source.filename != target.filename:
         try:
-            if not os.path.samefile(source.filename, target.filename):
-                return False
+            path = Path(os.fsdecode(source.filename))
+            same = path.samefile(os.fsdecode(target.filename))
         except OSError:  # the file may no longer have its original name
+            same = False
+        if not same:
             return False
 
     start = (
@@ -390,12 +399,11 @@ def _shares_memory(
     """Check the original buffers before columns or rows are combined into a copy."""
     parts: Iterable[object]
     if type(table) is np.ndarray:
-        if np.shares_memory(out, table) or (
+        shared = np.shares_memory(out, table) or (
             out.base is not None and table.base is not None and _shares_file(out, table)
-        ):
-            return True
-        if table.dtype.kind != "O":
-            return False
+        )
+        if shared or table.dtype.kind != "O":
+            return shared
         if seen is None:
             seen = set()
         parts = (v for v in table.flat if isinstance(v, (np.ndarray, memoryview)))

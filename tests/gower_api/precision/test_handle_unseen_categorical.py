@@ -158,7 +158,7 @@ class TestHandleUnseenCategoricalOrdinalSpecific:
             feature_types={0: "numeric", 1: "categorical_ordinal"},
             values_order={1: ["low", "medium", "high", "high"]},
         )
-        with pytest.raises(ValueError, match="column 1.*duplicate"):
+        with pytest.raises(ValueError, match=r"column 1.*duplicate"):
             Gower(cfg).fit(np.array([[0, "low"], [1, "medium"]], dtype=object))
 
     def test_undeclared_level_at_fit_names_the_right_column(self) -> None:
@@ -170,7 +170,7 @@ class TestHandleUnseenCategoricalOrdinalSpecific:
         rows = np.array([[0, "low"], [1, "column 0"], [2, "high"]], dtype=object)
         with pytest.raises(
             ValueError,
-            match="unknown categories.*'column 0'.*column 1",
+            match=r"unknown categories.*'column 0'.*column 1",
         ):
             Gower(cfg).fit(rows)
 
@@ -200,12 +200,12 @@ class TestHandleUnseenCategoricalOrdinalSpecific:
 
     def test_only_undeclared_levels_leave_nothing_to_compare(self) -> None:
         cfg = _config("categorical_ordinal", "missing")
-        with pytest.raises(ValueError, match="nothing to compare.*declared"):
+        with pytest.raises(ValueError, match=r"nothing to compare.*declared"):
             Gower(cfg).fit(np.array([["Low"], ["High"]], dtype=object))
 
         cfg.conditional_distances = True
         cfg.feature_types = {0: "categorical_ordinal", 1: "categorical_nominal"}
-        with pytest.raises(ValueError, match="step two.*declared"):
+        with pytest.raises(ValueError, match=r"step two.*declared"):
             Gower(cfg).fit(np.array([["Low", "a"], ["High", "b"]], dtype=object))
 
     @pytest.mark.parametrize(
