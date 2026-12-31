@@ -42,16 +42,26 @@ class TestFitErrors:
             Gower(config).fit(X)
         assert "up to" not in str(caught[0].message)
 
+    def test_a_value_just_beyond_the_limit_is_distinguishable(self) -> None:
+        limit = float(np.finfo(np.float32).max)
+        larger = np.nextafter(limit, np.inf)
+        config = Config(feature_types={0: "numeric"}, data_type=np.float32)
+        with pytest.raises(ValueError, match="float32 cannot hold") as caught:
+            Gower(config).fit(np.array([[0.0], [larger]]))
+        assert str(larger) in str(caught.value)
+        assert str(limit) in str(caught.value)
+
     def test_float64_has_no_wider_data_type(self) -> None:
         config = Config(feature_types={0: "numeric"}, data_type=np.float64)
         with pytest.warns(UserWarning, match="steps of") as caught:
             Gower(config).fit(np.array([[1.0], [np.nextafter(1.0, 2.0)]]))
         assert "wider" not in str(caught[0].message)
         assert "offset" not in str(caught[0].message)
-        config = Config(feature_types={0: "categorical_nominal"}, data_type=np.float64)
-        with pytest.raises(ValueError, match="same number") as exc:
-            Gower(config).fit(np.array([[2**53], [2**53 + 1]], dtype=object))
-        assert "wider" not in str(exc.value)
+        for dtype in (np.float32, np.float64):
+            config = Config(feature_types={0: "categorical_nominal"}, data_type=dtype)
+            with pytest.raises(ValueError, match="same number") as exc:
+                Gower(config).fit(np.array([[2**53], [2**53 + 1]], dtype=object))
+            assert "wider" not in str(exc.value)
 
     def test_colliding_labels_may_come_from_the_declared_order(self) -> None:
         config = Config(

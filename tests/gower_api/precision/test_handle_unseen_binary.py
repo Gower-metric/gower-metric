@@ -204,6 +204,21 @@ class TestHandleUnseenBinary:
 
         gower = Gower(_config(self.binary_type, "warning")).fit(X_train)
 
-        with pytest.warns(UserWarning, match="as missing") as record:
+        with pytest.warns(UserWarning, match="first unseen") as record:
             assert np.isnan(gower.transform(X_test)[1:]).all()
-        assert len(record) == 1  # not one for each value
+        assert [w.filename for w in record] == [__file__]
+        first = 2 if self.binary_type == "binary_asymmetric" else 1
+        assert f"Value {first} " in str(record[0].message)
+
+    def test_matrix_reports_the_first_unseen_value_per_input(self) -> None:
+        train = np.array([[0.0], [1.0]])
+        first = np.nextafter(1.0, 2.0)
+        rows = np.array([[first], [8.0]])
+        cfg = _config(self.binary_type, "warning", data_type=np.float64)
+        gower = Gower(cfg).fit(train)
+        with pytest.warns(UserWarning, match="first unseen") as seen:
+            result = calculate_matrix(gower, rows, Y=rows[::-1].copy())
+        assert np.isnan(result).all()
+        assert len(seen) == 2
+        assert f"Unseen value {first} " in str(seen[0].message)
+        assert "Unseen value 8 " in str(seen[1].message)

@@ -13,6 +13,7 @@ import pytest
 from gower_metric import Config, Gower
 from gower_metric.core.config import FeatureType, OutOfRangeStrategy
 from gower_metric.utils.matrix.distance import calculate_matrix
+from gower_metric.utils.similarity import calculate_similarity
 
 NUMERIC_TYPES = ["numeric", "ratio_scale_interval"]
 
@@ -46,16 +47,18 @@ class TestOutOfRangeTransform:
         test = np.array([[6.0, "A"]], dtype=object)
         gower = Gower(_config(self.feat_type, "warning")).fit(train)
 
-        with pytest.warns(UserWarning, match=r"Out-of-range values detected"):
+        with pytest.warns(UserWarning, match="Out-of-range.*clipped") as seen:
             gower.transform(test)
+        assert [w.filename for w in seen] == [__file__]
 
     def test_error_raised_on_oor(self) -> None:
         train = np.array([[1.0, "A"], [5.0, "B"]], dtype=object)
         test = np.array([[6.0, "A"]], dtype=object)
         gower = Gower(_config(self.feat_type, "error")).fit(train)
 
-        with pytest.raises(ValueError, match=r"Out-of-range values detected"):
+        with pytest.raises(ValueError, match="Out-of-range") as error:
             gower.transform(test)
+        assert "clip" not in str(error.value)
 
     def test_clip_silent_on_oor(self) -> None:
         train = np.array([[1.0, "A"], [5.0, "B"]], dtype=object)
@@ -177,6 +180,20 @@ class TestOutOfRangeCall:
 
         with pytest.warns(UserWarning, match=r"Out-of-range"):
             gower(np.array([6.0], dtype=object), np.array([3.0], dtype=object))
+
+    def test_an_adjacent_double_is_distinguishable_from_the_limit(self) -> None:
+        train = np.array([[0.0], [1.0]])
+        row = np.array([np.nextafter(1.0, 2.0)])
+        cfg = Config(feature_types={0: "numeric"}, data_type=np.float64)
+        with pytest.raises(ValueError, match=r"1\.0000000000000002") as error:
+            Gower(cfg).fit(train)(row, train[0])
+        assert "clip" not in str(error.value)
+
+        cfg.out_of_range = "warning"
+        with pytest.warns(UserWarning, match=r"1\.0000000000000002") as seen:
+            calculate_similarity(Gower(cfg).fit(train), row, train[0])
+        assert [w.filename for w in seen] == [__file__]
+        assert "clipped" in str(seen[0].message)
 
     def test_error_on_call(self) -> None:
         train = np.array([[1.0], [5.0]], dtype=object)

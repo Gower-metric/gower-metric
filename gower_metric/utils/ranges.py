@@ -15,6 +15,7 @@ from pandas.api.types import infer_dtype
 
 from gower_metric._typing import AnyArray, DataFrameOrArray, FloatArray, FloatDType
 from gower_metric.core.config import OutOfRangeStrategy
+from gower_metric.core.exceptions import _warn_user
 from gower_metric.utils.to_array import PER_NS, as_array, column_values
 
 _COMPLEX = "A numeric column holds complex numbers."
@@ -503,7 +504,7 @@ def enforce_oor_policy(
     ratio_mins: FloatArray,
     ratio_maxs: FloatArray,
     data_type: FloatDType,
-    stacklevel: int = 3,
+    stacklevel: int | None = None,
     names: "pd.Index[Any] | None" = None,
 ) -> None:
     """Enforce the out-of-range policy for numeric and ratio-scale columns.
@@ -521,7 +522,7 @@ def enforce_oor_policy(
         ratio_mins (FloatArray): fitted minimums for ratio-scale columns.
         ratio_maxs (FloatArray): fitted maximums for ratio-scale columns.
         data_type (FloatDType): the model's precision, in which the bounds are compared.
-        stacklevel (int): stack depth for warnings.warn.
+        stacklevel (int | None): override the default location of the caller.
         names (pd.Index | None): fitted column names for conversion errors.
 
     Raises:
@@ -561,10 +562,13 @@ def enforce_oor_policy(
     if not oor_details:
         return
 
-    msg = (
-        "Out-of-range values detected in transform data "
-        "(distances will be clipped to [0, 1]):\n" + "\n".join(oor_details)
-    )
+    msg = "Out-of-range values detected in transform data"
+    if strategy == "warning":
+        msg += " (distances will be clipped to [0, 1])"
+    msg += ":\n" + "\n".join(oor_details)
     if strategy == "error":
         raise ValueError(msg)
-    warnings.warn(msg, UserWarning, stacklevel=stacklevel)
+    if stacklevel is None:
+        _warn_user(msg)
+    else:
+        warnings.warn(msg, UserWarning, stacklevel=stacklevel)

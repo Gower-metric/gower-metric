@@ -30,7 +30,10 @@ def _number(value: Any) -> float:
     try:
         return float(value)
     except OverflowError as error:
-        msg = "A label is too large for a finite code. Use a wider data_type."
+        msg = (
+            "A label is too large for a finite float64 code. "
+            "Even a wider data_type cannot recover it. Use smaller labels."
+        )
         raise ValueError(msg) from error
 
 

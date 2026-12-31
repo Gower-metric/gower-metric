@@ -1,13 +1,12 @@
 # Copyright (c) 2025 - 2026 the gower-metric developers
 # SPDX-License-Identifier: MIT
 
-import warnings
-
 import numpy as np
 import pandas as pd
 
 from gower_metric._typing import AnyArray, BinaryMetadata, FloatArray, FloatDType
 from gower_metric.core.config import MAX_BINARY_UNIQUE_VALUES
+from gower_metric.core.exceptions import _warn_user
 from gower_metric.utils.transforms.encoding import (
     find_codes,
     label_list,
@@ -103,10 +102,9 @@ def _transform_binary(
         )
         if handle_unseen == "error":
             raise ValueError(unseen_msg)
-        warnings.warn(
-            f"{unseen_msg} Treating as missing (np.nan).",
-            UserWarning,
-            stacklevel=3,
+        _warn_user(
+            f"{unseen_msg} Only the first unseen value is shown. "
+            "Treating as missing (np.nan).",
         )
 
     return transformed_col

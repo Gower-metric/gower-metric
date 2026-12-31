@@ -293,8 +293,9 @@ def test_an_integer_too_large_for_float_beside_a_decimal(kind: str) -> None:
     config = Config(feature_types={0: kind})
     data = np.array([[Decimal(2) / 7], [10**400]], object)
     for table in (data, data[::-1]):
-        with pytest.raises(ValueError, match="wider data_type"):
+        with pytest.raises(ValueError, match="float64") as exc:
             Gower(config).fit(table)
+        assert "Use a wider" not in str(exc.value)
 
 
 @pytest.mark.skipif(not HAS_FLOAT16, reason="the build lacks float16")

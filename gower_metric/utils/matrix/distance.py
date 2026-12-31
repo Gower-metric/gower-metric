@@ -659,7 +659,8 @@ def calculate_matrix(
     fitted = fitted_view(gower) if gower.is_fitted else None
     if fitted is None:
         own = unshared(gower)
-        own._fit_for_transform(X)  # noqa: SLF001
+        # A wrapper may delegate the warning context but implement its own fit.
+        own._fit_for_transform(own.fit, X)  # noqa: SLF001
         if own is not gower:
             publish(gower, own, only_if_unfitted=True)
         msg = "Calling .fit(X) inside calculate_matrix."

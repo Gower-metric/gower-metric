@@ -1,12 +1,11 @@
 # Copyright (c) 2025 - 2026 the gower-metric developers
 # SPDX-License-Identifier: MIT
 
-import warnings
-
 import numpy as np
 import pandas as pd
 
 from gower_metric._typing import AnyArray, FittedEncoder, FloatArray, FloatDType
+from gower_metric.core.exceptions import _warn_user
 from gower_metric.utils.to_array import as_labels
 from gower_metric.utils.transforms.encoding import encode_categories, label_list
 
@@ -37,11 +36,9 @@ def _transform_column(
         unseen_mask = non_null_mask & nan_output
         if unseen_mask.any():
             unseen_vals = label_list(col_arr[unseen_mask])
-            warnings.warn(
+            _warn_user(
                 f"Unseen values {unseen_vals} in {kind} column {col_idx} "
                 f"not found in fitted categories. Treating as missing (np.nan).",
-                UserWarning,
-                stacklevel=3,
             )
 
     return transformed_col

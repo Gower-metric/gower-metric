@@ -703,6 +703,21 @@ class TestMatrixCompute:
                 assert calculate_matrix(gower, X)[0, 1] == 1
             assert gower.numeric_ranges == [9]
 
+    def test_matrix_auto_fit_calls_the_wrapper(self) -> None:
+        class Wrapper:
+            def __init__(self) -> None:
+                self.model = Gower(Config(feature_types={0: "numeric"}))
+
+            def __getattr__(self, name: str) -> Any:
+                return getattr(self.model, name)
+
+            def fit(self, X: Any) -> None:
+                self.model.fit(4 * X)
+
+        wrapped: Any = Wrapper()
+        with pytest.warns(UserWarning, match="calculate_matrix"):
+            assert calculate_matrix(wrapped, np.array([[0.0], [1.0]]))[0, 1] == 0.25
+
     def test_matrix_can_fit_after_a_failed_refit(self) -> None:
         X = np.array([[0.0], [3.0]])
 

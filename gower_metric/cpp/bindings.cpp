@@ -13,6 +13,7 @@
 #endif
 
 #include <algorithm>
+#include <limits>
 #include <shared_mutex>
 #include <sstream>
 #include <type_traits>
@@ -40,14 +41,12 @@ struct Unseen {
   std::vector<std::string> warnings;
   size_t outside = -1;
 
-  void warn(const int depth) const {
+  void warn() const {
     if (warnings.empty()) return;
     const nb::gil_scoped_acquire gil;
-    for (const std::string& text : warnings) {
-      if (PyErr_WarnEx(PyExc_UserWarning, text.c_str(), depth) < 0) {
-        throw nb::python_error();
-      }
-    }
+    const nb::object warn_user =
+        nb::module_::import_("gower_metric.core.exceptions").attr("_warn_user");
+    for (const std::string& text : warnings) warn_user(text);
   }
 };
 
@@ -69,6 +68,7 @@ auto check_rows(const CppConfig<T>& cfg, const T* data, const size_t n_rows,
     if (cfg.out_of_range != OutOfRangeStrategy::CLIP &&
         (lo < cfg.lower[f] || hi > cfg.upper[f])) {
       std::ostringstream text;
+      text.precision(std::numeric_limits<double>::max_digits10);
       text << '\n'
            << (cfg.feature_types[f] == FeatureTypes::NUMERIC ? "numeric"
                                                              : "ratio_scale")
@@ -81,15 +81,14 @@ auto check_rows(const CppConfig<T>& cfg, const T* data, const size_t n_rows,
     if (unstorable < 0 && (lo == -inf || hi == inf)) unstorable = f;
   }
   if (!outside.empty()) {
-    const std::string head =
-        "Out-of-range values detected in transform data (distances will be "
-        "clipped to [0, 1]):";
+    const std::string head = "Out-of-range values detected in transform data";
     if (cfg.out_of_range == OutOfRangeStrategy::ERROR) {
-      throw std::invalid_argument(head + outside);
+      throw std::invalid_argument(head + ":" + outside);
     }
     if (unseen.outside == static_cast<size_t>(-1)) {
       unseen.outside = unseen.warnings.size();
-      unseen.warnings.push_back(head);
+      unseen.warnings.push_back(head +
+                                " (distances will be clipped to [0, 1]):");
     }
     unseen.warnings[unseen.outside] += outside;
   }
@@ -113,6 +112,7 @@ auto check_rows(const CppConfig<T>& cfg, const T* data, const size_t n_rows,
       }
       if (domain.strategy != UnseenStrategy::MISSING && !warned) {
         std::ostringstream text;
+        text.precision(std::numeric_limits<double>::max_digits10);
         text << "Unseen value " << static_cast<double>(v) << " in "
              << feature_type_name(cfg.feature_types[f]) << " column " << f
              << ": it is not one of the values the column was fitted with.";
@@ -121,8 +121,10 @@ auto check_rows(const CppConfig<T>& cfg, const T* data, const size_t n_rows,
           throw std::invalid_argument(text.str());
         }
         warned = true;
-        unseen.warnings.push_back(text.str() +
-                                  " Treating it as missing (np.nan).");
+        unseen.warnings.push_back(
+            text.str() +
+            " Only the first unseen value is shown. "
+            "Treating all unseen values as missing (np.nan).");
       }
       if (fixed.empty()) fixed.assign(data, data + (n_rows * nf));
       fixed[(r * nf) + f] =
@@ -164,7 +166,7 @@ void register_matrix_methods(nb::class_<CppConfig<T>>& cls) {
         std::vector<T> fixed;
         Unseen unseen;
         const T* rows = check_rows(self, data.data(), n, fixed, unseen);
-        unseen.warn(2);
+        unseen.warn();
         compute_gower_matrix<T, TOut>(self, rows, out.data(), n, similarity);
       },
       "data"_a.noconvert(), "out"_a.noconvert(), "similarity"_a = false,
@@ -192,7 +194,7 @@ void register_matrix_methods(nb::class_<CppConfig<T>>& cls) {
         Unseen unseen;
         const T* x_rows = check_rows(self, x_data.data(), n_x, fixed_x, unseen);
         const T* y_rows = check_rows(self, y_data.data(), n_y, fixed_y, unseen);
-        unseen.warn(2);
+        unseen.warn();
         compute_gower_matrix_xy<T, TOut>(self, x_rows, n_x, y_rows, n_y,
                                          out.data(), similarity);
       },
@@ -304,7 +306,7 @@ void register_config(const RegisterConfigParams<T>& params) {
                 Unseen unseen;
                 const T* a = check_rows(self, x.data(), 1, fixed_x, unseen);
                 const T* b = check_rows(self, y.data(), 1, fixed_y, unseen);
-                unseen.warn(2);
+                unseen.warn();
                 const T distance = self.calculate_distance(a, b);
                 gower_detail::raise_if_missing(self, a, x.shape(0));
                 gower_detail::raise_if_missing(self, b, y.shape(0));

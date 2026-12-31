@@ -168,7 +168,10 @@ class TestHandleUnseenCategoricalOrdinalSpecific:
             values_order={1: ["low", "high"]},
         )
         rows = np.array([[0, "low"], [1, "column 0"], [2, "high"]], dtype=object)
-        with pytest.raises(ValueError, match="unknown categories.*'column 0'.*column 1"):
+        with pytest.raises(
+            ValueError,
+            match="unknown categories.*'column 0'.*column 1",
+        ):
             Gower(cfg).fit(rows)
 
     def test_fit_warns_once_about_an_undeclared_level(self) -> None:
@@ -177,7 +180,7 @@ class TestHandleUnseenCategoricalOrdinalSpecific:
         for call in (model.fit, model.fit_transform, model.transform):
             with pytest.warns(UserWarning, match="hgih.*column 0") as caught:
                 call(rows)
-            assert len(caught) == 1
+            assert [w.filename for w in caught] == [__file__]
 
     def test_fit_transform_warns_for_the_levels_actually_transformed(self) -> None:
         class Subset(Gower):
@@ -209,7 +212,11 @@ class TestHandleUnseenCategoricalOrdinalSpecific:
         ("level", "reason"),
         [("Low", "no observed"), ("low", "constant")],
     )
-    def test_exclusion_counts_only_declared_levels(self, level: str, reason: str) -> None:
+    def test_exclusion_counts_only_declared_levels(
+        self,
+        level: str,
+        reason: str,
+    ) -> None:
         cfg = _config(
             "categorical_ordinal",
             "missing",

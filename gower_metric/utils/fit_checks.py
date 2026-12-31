@@ -1,7 +1,6 @@
 # Copyright (c) 2025 - 2026 the gower-metric developers
 # SPDX-License-Identifier: MIT
 
-import warnings
 from collections import Counter
 from collections.abc import Sequence
 from datetime import UTC, datetime
@@ -11,6 +10,7 @@ import numpy as np
 import pandas as pd
 
 from gower_metric._typing import ObjectArray
+from gower_metric.core.exceptions import _warn_user
 from gower_metric.utils.transforms.encoding import _code_mapping, fitted_codes
 
 if TYPE_CHECKING:
@@ -31,10 +31,9 @@ def check_precision(model: "Gower", col_names: Sequence[object] | None) -> None:
                 rounded = float(model.data_type(code))
             if np.isinf(rounded) and value not in (np.inf, -np.inf):
                 name = col_names[j] if col_names is not None else j
-                msg = (
-                    f"Column {name!r} has a finite label whose code overflows "
-                    f"{precision}.{wider}"
-                )
+                msg = f"Column {name!r} has a finite label whose code overflows {precision}."
+                if wider and np.isfinite(code):
+                    msg += " Use a wider data_type to avoid overflow."
                 raise ValueError(msg)
             clash = stored.setdefault(rounded, value)
             if clash is not value:
@@ -42,7 +41,7 @@ def check_precision(model: "Gower", col_names: Sequence[object] | None) -> None:
                 msg = (
                     f"Column {name!r} ({model.feature_types[j]}) has labels {clash} "
                     f"and {value}, whose codes {precision} stores as the same number."
-                    f"{wider}"
+                    f"{wider if codes[clash] != code else ''}"
                 )
                 raise ValueError(msg)
 
@@ -74,8 +73,8 @@ def check_precision(model: "Gower", col_names: Sequence[object] | None) -> None:
             else:
                 advice = "Use a wider data_type."
             msg = (
-                f"Column {name!r} spans {lo:g} to {hi:g}, which {precision} "
-                f"cannot hold: its largest number is {limit:g}. {advice}"
+                f"Column {name!r} spans {float(lo)} to {float(hi)}, which {precision} "
+                f"cannot hold: its largest number is {limit}. {advice}"
             )
             raise ValueError(msg)
         with np.errstate(under="ignore"):
@@ -90,7 +89,7 @@ def check_precision(model: "Gower", col_names: Sequence[object] | None) -> None:
                 else f"in steps of {step:g} against a scale of {float(scale):g}"
             )
             msg = f"Column {name!r}: {precision} stores its values {loss}.{wider}"
-            warnings.warn(msg, UserWarning, stacklevel=4)
+            _warn_user(msg)
 
 
 class _NaT:
@@ -247,7 +246,8 @@ def report_constant_features(
     if len(model.excluded_features) == len(model.feature_types):
         msg = (
             "Every feature is constant or has no observed value in the fitted "
-            "data, so there is nothing to compare: " + ", ".join(names)
+            "data, so there is nothing to compare: "
+            + ", ".join(names)
             + ("." + ordinal if ordinal else "")
         )
         raise ValueError(msg)
@@ -258,10 +258,9 @@ def report_constant_features(
             "value in the fitted data: "
             + ", ".join(name for j, name in named if j in empty)
             + ". They are left out of every comparison, so the result is what "
-            "you get without the column."
-            + ordinal
+            "you get without the column." + ordinal
         )
-        warnings.warn(msg, UserWarning, stacklevel=4)
+        _warn_user(msg)
     constant = [name for j, name in named if j not in empty]
     if not constant:
         return
@@ -271,7 +270,6 @@ def report_constant_features(
         "'variables with constant values are not allowed', in agreement "
         "with Gower's formula, which divides by the range. Each is "
         "dropped from both the numerator and the denominator, so the "
-        "result is what you get without the column."
-        + ordinal
+        "result is what you get without the column." + ordinal
     )
-    warnings.warn(msg, UserWarning, stacklevel=4)
+    _warn_user(msg)

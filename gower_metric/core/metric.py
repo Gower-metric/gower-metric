@@ -2,7 +2,6 @@
 # SPDX-License-Identifier: MIT
 
 import sys
-import warnings
 from threading import local
 from typing import TYPE_CHECKING, Any, cast
 
@@ -27,7 +26,7 @@ from gower_metric.core.config import (
     OrdinalValueOrders,
     OutOfRangeStrategy,
 )
-from gower_metric.core.exceptions import IllegalStateError
+from gower_metric.core.exceptions import IllegalStateError, _warn_user
 from gower_metric.utils.binary_ut import fit_binary_features
 from gower_metric.utils.cat_ord_ut import get_cardinalities_mapping
 from gower_metric.utils.categorical_ut import (
@@ -82,7 +81,7 @@ from gower_metric.utils.weight_scaling import scale_model_weights
 from gower_metric.weights.weights import get_weights
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Callable, Sequence
     from typing import Self
 
     from gower_metric.cpp import CppConfig, CppConfigF, CppConfigH
@@ -120,7 +119,7 @@ def _check_record_sizes(expected: int, a: AnyArray, b: AnyArray) -> None:
     allowed = ((expected,), (1, expected))
     if a.shape not in allowed or b.shape not in allowed:
         msg = (
-            f"The model was fitted on {expected} columns, "
+            f"The model was fitted on {expected} column{'s' if expected != 1 else ''}, "
             f"expected a vector or a single row, got shapes {a.shape} and {b.shape}."
         )
         raise ValueError(msg)
@@ -414,12 +413,16 @@ class Gower:
         publish(self, new)
         return self
 
-    def _fit_for_transform(self, X: DataFrameOrArray) -> None:
+    def _fit_for_transform(
+        self,
+        fit: "Callable[[DataFrameOrArray], object]",
+        X: DataFrameOrArray,
+    ) -> None:
         """Leave warnings about active ordinal columns to the upcoming transform."""
         previous = getattr(_PENDING, "model", None)
         try:
             _PENDING.model = self
-            self.fit(X)
+            fit(X)
         finally:
             _PENDING.model = previous
 
@@ -773,7 +776,7 @@ class Gower:
                 # A dropped column is never read again by transform.
                 varies = len(counts_map) - len(unseen) > 1
                 if not varies or getattr(_PENDING, "model", None) is not self:
-                    warnings.warn(msg, UserWarning, stacklevel=3)
+                    _warn_user(msg)
             if self.categorical_ordinal_calculation_type == "kaufman":
                 # each rank occurs at least once (Kaufman & Rousseeuw, 1990)
                 levels[j] = [v for v in levels[j] if v in counts_map] or levels[j]
@@ -932,7 +935,6 @@ class Gower:
                 ratio_mins=self.ratio_mins,
                 ratio_maxs=self.ratio_maxs,
                 data_type=self.data_type,
-                stacklevel=2,
                 names=names,
             )
 
@@ -1046,12 +1048,12 @@ class Gower:
         """
         own = unshared(self)
         if own is self:
-            self._fit_for_transform(X)
+            self._fit_for_transform(self.fit, X)
             return self.transform(X)
 
         previous = own._fitted_settings  # noqa: SLF001
         try:
-            own._fit_for_transform(X)
+            own._fit_for_transform(own.fit, X)
         finally:
             # Refusing sparse input leaves the fit untouched.
             if own._fitted_settings is not previous:  # noqa: SLF001
