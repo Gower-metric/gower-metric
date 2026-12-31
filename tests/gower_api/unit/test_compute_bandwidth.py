@@ -389,7 +389,9 @@ def test_exact_eighths_keep_their_gaps_after_a_shift(dtype: Any) -> None:
     for offset in (0, 1 / 16):
         X = x + offset
         gower = Gower(cfg).fit(X)
-        assert calculate_matrix(gower, X)[7, 9] == gower(X[7], X[9]) == dtype(gap / span)
+        assert (
+            calculate_matrix(gower, X)[7, 9] == gower(X[7], X[9]) == dtype(gap / span)
+        )
 
 
 def test_tiny_negative_values_do_not_look_like_exact_eighths() -> None:

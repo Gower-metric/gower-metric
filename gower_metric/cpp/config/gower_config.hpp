@@ -82,7 +82,7 @@ struct FeatureDomain {
   /// Binary features: the code that means present.
   T positive = 1;
   /// Binary features: how many new codes still fit; -1 means no limit.
-  std::size_t room = -1;
+  std::size_t room = static_cast<std::size_t>(-1);
 };
 
 /// The two contributions to the threshold test, in units of 2^-1075.

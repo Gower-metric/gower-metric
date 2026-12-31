@@ -69,7 +69,7 @@ from gower_metric.utils.ranges import (
     unstorable,
 )
 from gower_metric.utils.row_cache import RowEncodeCache
-from gower_metric.utils.to_array import as_array, column_values, is_same
+from gower_metric.utils.to_array import TABLE_NDIM, as_array, column_values, is_same
 from gower_metric.utils.transforms import (
     transform_binary_asymmetric,
     transform_binary_symmetric,
@@ -98,19 +98,21 @@ _KEYED_BY_COLUMN = {
 
 _PENDING = local()
 
-_TABLE_NDIM = 2
-
 _BLOCK = 1024
 """Rows whose numeric columns ``transform`` reads together."""
 
 
 def _raw_table(X: DataFrameOrArray, *, fitting: bool = False) -> AnyArray:
     """Keep time units and the precision of fractional labels during lookup."""
-    if type(X) is np.ndarray and X.dtype.isnative:
-        if X.dtype.str.endswith("[ns]") or (
-            not fitting and X.dtype.type in (np.float16, np.float32)
-        ):
-            return X
+    if (
+        type(X) is np.ndarray
+        and X.dtype.isnative
+        and (
+            X.dtype.str.endswith("[ns]")
+            or (not fitting and X.dtype.type in (np.float16, np.float32))
+        )
+    ):
+        return X
     return as_array(X, object, fitting=fitting)
 
 
@@ -640,7 +642,7 @@ class Gower:
             if isinstance(i, int) and t == "ratio_scale_interval"
         ]
         arr = cast("Any", _raw_table(X, fitting=True))
-        if arr.ndim != _TABLE_NDIM:
+        if arr.ndim != TABLE_NDIM:
             msg = f"X must be a two-dimensional table, got shape {arr.shape}."
             raise ValueError(msg)
 
@@ -802,13 +804,12 @@ class Gower:
             data_type=self.data_type,
         )
 
-        if col_names is not None and self.binary_asymmetric_indices:
-            # Only the keys in feature_types can be used to declare an order.
-            order_keys = [
-                self._names.get(("feature_types", j), j) for j in range(self.n_feats)
-            ]
-        else:
-            order_keys = None
+        # Only the keys in feature_types can be used to declare an order.
+        order_keys = (
+            [self._names.get(("feature_types", j), j) for j in range(self.n_feats)]
+            if col_names is not None and self.binary_asymmetric_indices
+            else None
+        )
         self.binary_asymmetric_metadata = fit_binary_features(
             arr,
             self.binary_asymmetric_indices,
@@ -1056,7 +1057,7 @@ class Gower:
 
         previous = own._fitted_settings  # noqa: SLF001
         try:
-            own._fit_for_transform(own.fit, X)
+            own._fit_for_transform(own.fit, X)  # noqa: SLF001
         finally:
             # Refusing sparse input leaves the fit untouched.
             if own._fitted_settings is not previous:  # noqa: SLF001

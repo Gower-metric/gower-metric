@@ -102,9 +102,9 @@ class TestMatrixCompute:
         rows: npt.NDArray[np.generic] = np.eye(2, dtype=dtype)
         config = Config(feature_types={0: "numeric", 1: "categorical_nominal"})
         gower = Gower(config).fit(rows)
-        with pytest.raises(ValueError, match="2 columns.*1"):
+        with pytest.raises(ValueError, match=r"2 columns.*1"):
             gower(rows[0, :1], rows[1])
-        with pytest.raises(ValueError, match="2 columns.*1"):
+        with pytest.raises(ValueError, match=r"2 columns.*1"):
             gower(rows[0], rows[1, :1])
 
     @pytest.mark.parametrize("dtype", [np.int64, np.float32])
@@ -114,9 +114,9 @@ class TestMatrixCompute:
         model.fit(X)
         assert model(X[:1], X[1]) == model(X[0], X[1]) == 1
         for record in (X[:, :1], X[0].reshape(1, 2, 1), pd.DataFrame(X[:, :1])):
-            with pytest.raises(ValueError, match="2 columns.*shape"):
+            with pytest.raises(ValueError, match=r"2 columns.*shape"):
                 model(record, X[1])
-            with pytest.raises(ValueError, match="2 columns.*shape"):
+            with pytest.raises(ValueError, match=r"2 columns.*shape"):
                 model(X[0], record)
 
     def test_invalid_numeric_text_identifies_the_column(self) -> None:

@@ -232,14 +232,26 @@ def build_cpp_config(self: "Gower") -> CppConfig | CppConfigF | CppConfigH:
     data.category_values = {j: [*c.values()] for j, c in kept.items()}
 
     ordinal = {j: _code_mapping(self.ordinal_metadata[j]) for j in data.ordinal_counts}
+    _record_label_types(self, {**kept, **ordinal})
+
+    cfg = config_cls()
+    cfg.configure_arguments(data)  # type: ignore[arg-type]
+    return cfg
+
+
+def _record_label_types(
+    model: "Gower",
+    mappings: dict[int, dict[object, float]],
+) -> None:
+    """Record which labels could be mistaken for their numeric codes."""
     text_columns = []
     text_labels = {}
     time_code_counts = {}
     recoded = []
     integer_labels = []
     only_numbers = True
-    narrow = np.float16 if self.data_type is np.float16 else np.float32
-    for j, c in {**kept, **ordinal}.items():
+    narrow = np.float16 if model.data_type is np.float16 else np.float32
+    for j, c in mappings.items():
         codes = np.array([*c.values()])
         if own_codes(c) is None:  # a label may be a number or a text like "1"
             only_numbers = False
@@ -273,7 +285,7 @@ def build_cpp_config(self: "Gower") -> CppConfig | CppConfigF | CppConfigH:
         if other.any():
             recoded.append(j)
     # at once: another thread may already read them
-    vars(self).update(
+    vars(model).update(
         text_columns=text_columns,
         text_labels=text_labels,
         time_code_counts=time_code_counts,
@@ -281,7 +293,3 @@ def build_cpp_config(self: "Gower") -> CppConfig | CppConfigF | CppConfigH:
         integer_labels=integer_labels,
         only_numbers=only_numbers,
     )
-
-    cfg = config_cls()
-    cfg.configure_arguments(data)  # type: ignore[arg-type]
-    return cfg

@@ -6,7 +6,7 @@ from typing import Final
 import numpy as np
 
 from gower_metric._typing import FloatArray, FloatDType
-from gower_metric.utils.ranges import gaps_in_eighths, window_in_precision
+from gower_metric.utils.ranges import EIGHTH, gaps_in_eighths, window_in_precision
 
 NAME: Final = "knn"
 
@@ -63,9 +63,10 @@ def bandwidth(
         near = np.diff(x) <= 2 * h
         own = np.spacing(np.abs(x).astype(given)).astype(float)
         half = np.spacing(np.abs(x).astype(dtype)).astype(float) / 2
-        if not gaps_in_eighths(x) or (
-            (own > 0.125) & (x % np.minimum(2 * own, 1) != 0)
-        ).any():
+        if (
+            not gaps_in_eighths(x)
+            or ((own > EIGHTH) & (x % np.minimum(2 * own, 1) != 0)).any()
+        ):
             single = given == np.float64 and (x == x.astype(np.float32)).all()
             own = np.finfo(np.float32 if single else given).eps * np.abs(x)
             if given == np.float32 or single:

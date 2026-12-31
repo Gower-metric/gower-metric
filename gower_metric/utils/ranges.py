@@ -18,6 +18,7 @@ from gower_metric.core.config import OutOfRangeStrategy
 from gower_metric.core.exceptions import _warn_user
 from gower_metric.utils.to_array import PER_NS, as_array, column_values
 
+EIGHTH = 1 / 8
 _COMPLEX = "A numeric column holds complex numbers."
 
 _DATELESS = {
@@ -195,13 +196,14 @@ def numeric_values(
                 type(v) not in ordinary for v in values.flat
             ):
                 raise
-            for j, column in zip(columns, values.T, strict=True):
+            for index, column in zip(columns, values.T, strict=True):
                 try:
                     for v in column:
                         if type(v) in text:
                             float(v)
                 except ValueError as bad:
                     if str(bad) == str(exc):
+                        j = index
                         break
             else:
                 raise
@@ -408,9 +410,9 @@ def bounds_in_precision(
 def gaps_in_eighths(x: FloatArray) -> bool:
     """Check for multiples of one eighth between values, regardless of the origin."""
     # Keep the remainder near zero. Ordinary modulo can round tiny negatives to 1/8.
-    remainder = np.fmod(x, 0.125)
-    remainder[remainder >= 0.0625] -= 0.125
-    remainder[remainder < -0.0625] += 0.125
+    remainder = np.fmod(x, EIGHTH)
+    remainder[remainder >= EIGHTH / 2] -= EIGHTH
+    remainder[remainder < -EIGHTH / 2] += EIGHTH
     return bool((remainder == remainder[:1]).all())
 
 
@@ -429,7 +431,9 @@ def window_in_precision(h: float, x: FloatArray, data_type: FloatDType) -> float
     """
     with np.errstate(over="ignore", invalid="ignore"):
         window = data_type(h)
-        if window in (0, np.inf) or (gaps_in_eighths(x) and (x == x.astype(data_type)).all()):
+        if window in (0, np.inf) or (
+            gaps_in_eighths(x) and (x == x.astype(data_type)).all()
+        ):
             return h
         below_max = np.nextafter(np.finfo(data_type).max, data_type(0))
         half = float(np.spacing(min(window, below_max))) / 2
@@ -500,7 +504,7 @@ def check_out_of_range(
     ]
 
 
-def enforce_oor_policy(
+def enforce_oor_policy(  # noqa: PLR0913
     X: DataFrameOrArray,
     *,
     strategy: OutOfRangeStrategy,

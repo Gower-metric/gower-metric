@@ -146,7 +146,7 @@ class TestMatrixAutoFit:
             handle_unseen_categorical_ordinal="warning",
         )
         rows = np.array([["low"], ["hgih"], ["high"]], dtype=object)
-        with pytest.warns(UserWarning) as caught:
+        with pytest.warns(UserWarning, match=r"Calling \.fit|Unseen values") as caught:
             calculate_matrix(Gower(cfg), rows, Y=np.array([["other"]], dtype=object))
         messages = [str(w.message) for w in caught]
         assert sum("hgih" in msg for msg in messages) == 1
