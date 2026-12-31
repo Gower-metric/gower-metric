@@ -207,6 +207,17 @@ def as_encoded(
     return arr if categories_survive(model, arr) else None
 
 
+def check_dense(X: object) -> None:
+    """Reject SciPy sparse inputs before interpreting their shape."""
+    sparse = sys.modules.get("scipy.sparse")
+    if sparse is not None and sparse.issparse(X):
+        msg = (
+            "Sparse matrices are currently not supported as direct input. "
+            "Please provide a dense matrix."
+        )
+        raise ValueError(msg)
+
+
 def _as_table(model: "Gower", X: DataFrameOrArray) -> AnyArray:
     """Return ``X`` as an array, which has to have the columns of ``fit``."""
     arr = as_array(X)
@@ -635,20 +646,14 @@ def calculate_matrix(
             >>> similarity_matrix = calculate_matrix(gower, data, matrix_type='similarity')
 
     Raises:
-        ValueError: If ``X`` is a scipy sparse matrix, ``matrix_type`` is unknown,
+        ValueError: If ``X`` or ``Y`` is a scipy sparse matrix, ``matrix_type`` is unknown,
             ``X`` or ``Y`` has a wrong number of columns or a DataFrame has the
             columns of ``fit`` in another order.
         SharedMemoryError: If ``out`` shares memory with ``X`` or ``Y``.
         TypeError: If ``data_type`` is an integer or bool type and ``out`` is None.
 
     """
-    sparse = sys.modules.get("scipy.sparse")
-    if sparse is not None and sparse.issparse(X):
-        msg = (
-            "Sparse matrices are currently not supported as direct input. "
-            "Please provide a dense matrix."
-        )
-        raise ValueError(msg)
+    check_dense(X)
 
     # A subclass may decide on the original instance. A refit can fail after that.
     fitted = fitted_view(gower) if gower.is_fitted else None
@@ -676,6 +681,8 @@ def calculate_matrix(
 
     if is_same(X, Y):  # each record meets itself on the diagonal
         Y = None
+    if Y is not None:
+        check_dense(Y)
     others = cast("AnyArray", [Y] if _is_record(Y) else Y)
     record = None
     if isinstance(Y, pd.Series):

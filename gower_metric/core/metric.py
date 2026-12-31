@@ -57,6 +57,7 @@ from gower_metric.utils.matrix.distance import (
     SKIPPING_OOR,
     as_encoded,
     as_native,
+    check_dense,
     temporary_skip_oor,
     transform_for_kernel,
 )
@@ -65,6 +66,7 @@ from gower_metric.utils.ranges import (
     enforce_oor_policy,
     get_numeric_bounds,
     get_numeric_ranges,
+    numeric_values,
     unstorable,
 )
 from gower_metric.utils.row_cache import RowEncodeCache
@@ -111,6 +113,17 @@ def _raw_table(X: DataFrameOrArray, *, fitting: bool = False) -> AnyArray:
         ):
             return X
     return as_array(X, object, fitting=fitting)
+
+
+def _check_record_sizes(expected: int, a: AnyArray, b: AnyArray) -> None:
+    """Check both records before looking up columns in either of them."""
+    allowed = ((expected,), (1, expected))
+    if a.shape not in allowed or b.shape not in allowed:
+        msg = (
+            f"The model was fitted on {expected} columns, "
+            f"expected a vector or a single row, got shapes {a.shape} and {b.shape}."
+        )
+        raise ValueError(msg)
 
 
 def _equal(a: Any, b: Any) -> bool:
@@ -903,9 +916,11 @@ class Gower:
         check_column_order(self, X)
         shape = df.shape if is_df else X_arr.shape
         if shape[1:] != (self.n_feats,):
+            check_dense(X)
             msg = f"The model was fitted on {self.n_feats} columns, got shape {shape}."
             raise ValueError(msg)
 
+        names = df.columns if is_df else self.fitted_columns
         if not (skip_oor or self.skip_oor):
             enforce_oor_policy(
                 X if is_df or plain else X_arr,
@@ -918,14 +933,15 @@ class Gower:
                 ratio_maxs=self.ratio_maxs,
                 data_type=self.data_type,
                 stacklevel=2,
+                names=names,
             )
 
         def numeric(values: AnyArray, columns: list[int]) -> FloatArray:
             # Preserve NumPy's notifications, but let the kernel report errors.
             if for_kernel and np.geterr()["over"] != "raise":
-                return as_floats(values, self.data_type)
+                return numeric_values(values, columns, self.data_type, names)
             with np.errstate(over="ignore"):
-                result = as_floats(values, self.data_type)
+                result = numeric_values(values, columns, self.data_type, names)
             if for_kernel:
                 return result
             infinite = np.isinf(result)
@@ -1058,7 +1074,8 @@ class Gower:
 
         Raises:
             IllegalStateError: If fit(X) was not called before computing distance.
-            ValueError: If a record has the columns of ``fit`` in another order.
+            ValueError: If a record is not a vector or a single row with the
+                number and order of columns used in ``fit``.
 
         Example:
             >>> import pandas as pd
@@ -1095,12 +1112,17 @@ class Gower:
                 return dtype(kernel.calculate_distance(a, b) * other)
         except (AttributeError, TypeError):
             pass
+        except ValueError:
+            if isinstance(a, np.ndarray) and isinstance(b, np.ndarray):
+                _check_record_sizes(len(settings["feature_types"]), a, b)
+            raise
         self = as_fitted(self)  # noqa: PLW0642
         # A record is at 0 from itself, or at NaN if it has nothing to compare.
         other = self.missing_strategy != "max_dist" or not is_same(a, b)
         kernel = cast("NativeKernel", self.cpp_config)
         check_column_order(self, a, b)
         a_arr, b_arr = as_array(a), as_array(b)
+        _check_record_sizes(self.n_feats, a_arr, b_arr)
 
         sure_x = as_encoded(self, a, a_arr, beside=b_arr)
         sure_y = as_encoded(self, b, b_arr, beside=a_arr)

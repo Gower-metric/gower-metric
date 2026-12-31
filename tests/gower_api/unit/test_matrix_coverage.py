@@ -96,6 +96,48 @@ class TestMatrixCompute:
         with pytest.raises(ValueError, match="2 columns"):
             gower(table[0], table[1])
 
+    @pytest.mark.parametrize("dtype", [np.int64, np.float32])
+    def test_a_short_record_reports_the_column_count(self, dtype: type) -> None:
+        rows: npt.NDArray[np.generic] = np.eye(2, dtype=dtype)
+        config = Config(feature_types={0: "numeric", 1: "categorical_nominal"})
+        gower = Gower(config).fit(rows)
+        with pytest.raises(ValueError, match="2 columns.*1"):
+            gower(rows[0, :1], rows[1])
+        with pytest.raises(ValueError, match="2 columns.*1"):
+            gower(rows[0], rows[1, :1])
+
+    @pytest.mark.parametrize("dtype", [np.int64, np.float32])
+    def test_only_a_vector_or_a_single_row_is_a_record(self, dtype: type) -> None:
+        X: npt.NDArray[np.generic] = np.eye(2, dtype=dtype)
+        model = Gower(Config(feature_types={0: "numeric", 1: "categorical_nominal"}))
+        model.fit(X)
+        assert model(X[:1], X[1]) == model(X[0], X[1]) == 1
+        for record in (X[:, :1], X[0].reshape(1, 2, 1), pd.DataFrame(X[:, :1])):
+            with pytest.raises(ValueError, match="2 columns.*shape"):
+                model(record, X[1])
+            with pytest.raises(ValueError, match="2 columns.*shape"):
+                model(X[0], record)
+
+    def test_invalid_numeric_text_identifies_the_column(self) -> None:
+        X = pd.DataFrame({"age": [1, 2], "city": ["a", "b"], "inc": [3, 4]})
+        config = Config(
+            feature_types={0: "numeric", 1: "categorical_nominal", 2: "numeric"},
+        )
+        bad = X.assign(age=pd.Series([pd.NA, 2], dtype=object), inc=["3", "?"])
+        gower = Gower(config).fit(X)
+        with pytest.raises(ValueError, match=r"inc.*\?"):
+            gower.transform(bad)
+        with pytest.raises(ValueError, match=r"inc.*\?"):
+            gower.transform(bad.to_numpy())
+        with pytest.raises(ValueError, match=r"inc.*\?"):
+            calculate_matrix(gower, bad)
+        with pytest.raises(ValueError, match=r"inc.*\?"):
+            gower(bad.iloc[0], bad.iloc[1])
+        with pytest.raises(ValueError, match=r"inc.*\?"):
+            gower.fit(bad)
+        with pytest.raises(ValueError, match=r"Column 2.*\?"):
+            Gower(config).fit(X.to_numpy()).transform(bad.to_numpy())
+
     def test_a_row_as_x_beside_a_table_has_to_be_a_table(self) -> None:
         """A 1-D ``X`` is refused beside a table; ``iloc[[i]]`` gives its distances."""
         X = pd.DataFrame({"n": [0.0, 1.0, 4.0], "c": ["x", "y", "x"]})

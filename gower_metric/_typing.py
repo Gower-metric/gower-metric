@@ -25,8 +25,8 @@ FloatDType: TypeAlias = type[np.floating]
 DataFrameOrArray: TypeAlias = pd.DataFrame | AnyArray
 """A tabular input accepted at the public boundary."""
 
-Record: TypeAlias = AnyArray | pd.Series | Sequence[object]
-"""A single observation."""
+Record: TypeAlias = AnyArray | pd.Series | pd.DataFrame | Sequence[object]
+"""A single observation as a vector or a one-row table."""
 
 RecordKey: TypeAlias = tuple[object, ...]
 """A record identified by its values, for use as a mapping key."""

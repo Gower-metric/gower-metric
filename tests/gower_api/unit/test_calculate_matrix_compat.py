@@ -114,9 +114,13 @@ class TestValidation:
 
     def test_sparse_input_is_rejected(self) -> None:
         gower = _fitted()
-
+        sparse: Any = sp.csr_matrix(np.eye(3))
         with pytest.raises(ValueError, match=r"Sparse matrices"):
-            calculate_matrix(gower, sp.csr_matrix(np.eye(3)))  # type: ignore[arg-type]
+            calculate_matrix(gower, sparse)
+        with pytest.raises(ValueError, match=r"Sparse matrices"):
+            calculate_matrix(gower, _data(), Y=sparse)
+        with pytest.raises(ValueError, match=r"Sparse matrices"):
+            gower.transform(sparse)
 
     def test_unfitted_model_is_fitted_with_warning(self) -> None:
         gower = Gower(Config(feature_types=FEATURE_TYPES))

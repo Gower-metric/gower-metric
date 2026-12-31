@@ -25,7 +25,8 @@ def calculate_similarity(gower: "Gower", a: Record, b: Record) -> np.floating:
 
     Raises:
         IllegalStateError: If fit(X) was not called on ``gower``.
-        ValueError: If a record has the columns of ``fit`` in another order.
+        ValueError: If a record is not a vector or a single row with the
+            number and order of columns used in ``fit``.
 
     Example:
         >>> import pandas as pd

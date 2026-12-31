@@ -609,9 +609,11 @@ class TestUncacheableRecords:
         gower = Gower(config).fit(rows)
         a: Any = {"value": "a"}.values()
         b: Any = {"value": "b"}.values()
-        assert np.isnan(gower(a, b))
+        with pytest.raises(ValueError, match="vector or a single row"):
+            gower(a, b)  # NumPy treats a bare mapping view as a scalar
+        assert np.isnan(gower([a], [b]))
         assert gower(rows[0], rows[1]) == 1
-        assert np.isnan(gower(a, b))
+        assert np.isnan(gower([a], [b]))
 
     def test_a_nested_row_cannot_bypass_the_column_count_check(self) -> None:
         rows = np.empty((2, 1), dtype=object)

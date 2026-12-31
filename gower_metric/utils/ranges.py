@@ -4,7 +4,8 @@
 import warnings
 from collections.abc import Sequence
 from contextlib import suppress
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
+from decimal import Decimal
 from fractions import Fraction
 from typing import Any
 
@@ -166,6 +167,48 @@ def as_floats(values: AnyArray, dtype: FloatDType = np.float64) -> FloatArray:
     return result
 
 
+def numeric_values(
+    values: AnyArray,
+    columns: int | list[int],
+    dtype: FloatDType,
+    names: "Sequence[object] | pd.Index[Any] | None" = None,
+) -> FloatArray:
+    """Convert a column or block, identifying invalid text in the original table."""
+    try:
+        return as_floats(values, dtype)
+    except ValueError as exc:
+        if type(exc) is not ValueError:
+            raise
+        if isinstance(columns, int):
+            j = columns
+        elif len(columns) == 1:
+            j = columns[0]
+        else:
+            # Do not retry custom conversions or blame unrelated text for their errors.
+            text = (str, bytes, np.str_, np.bytes_)
+            plain: tuple[type, ...] = (*text, int, float, bool, Decimal, Fraction)
+            dates = (date, datetime, timedelta, pd.Timestamp, pd.Timedelta)
+            missing = (type(None), type(pd.NA), type(pd.NaT), type(np.ma.masked))
+            ordinary = (*plain, *dates, *missing, *np.sctypeDict.values())
+            if values.dtype.kind == "O" and any(
+                type(v) not in ordinary for v in values.flat
+            ):
+                raise
+            for j, column in zip(columns, values.T, strict=True):
+                try:
+                    for v in column:
+                        if type(v) in text:
+                            float(v)
+                except ValueError as bad:
+                    if str(bad) == str(exc):
+                        break
+            else:
+                raise
+        name = names[j] if names is not None else j
+        msg = f"Column {name!r}: {exc}"
+        raise ValueError(msg) from exc
+
+
 def scale_span(valid: np.typing.NDArray[Any], method: str) -> float:
     """Compute the scaling span for a 1D array of valid (non-NaN) values.
 
@@ -246,7 +289,7 @@ def get_numeric_ranges(
     ranges = np.empty(len(indices), dtype=float)
     exact = 1 << (np.finfo(data_type or np.float64).nmant + 1)
     for pos, j in enumerate(indices):
-        col = as_floats(X[:, j])
+        col = numeric_values(X[:, j], j, np.float64, col_names)
         present = ~np.isnan(col)
         valid: AnyArray = col[present]
         if (
@@ -324,6 +367,7 @@ def _extract_float_columns(
     X: DataFrameOrArray,
     indices: list[int],
     data_type: FloatDType,
+    names: "pd.Index[Any] | None" = None,
 ) -> FloatArray:
     """Return the selected columns in the model's precision."""
     if isinstance(X, pd.DataFrame):
@@ -333,9 +377,9 @@ def _extract_float_columns(
         floats = np.empty(part.shape, dtype=data_type, order="F")
         for i, (_, col) in enumerate(part.items()):
             values = column_values(col, keep_integers=issubclass(data_type, np.float32))
-            floats[:, i] = as_floats(values, data_type)
+            floats[:, i] = numeric_values(values, indices[i], data_type, X.columns)
         return floats
-    return as_floats(as_array(X)[:, indices], data_type)
+    return numeric_values(as_array(X)[:, indices], indices, data_type, names)
 
 
 def bounds_in_precision(
@@ -403,6 +447,7 @@ def check_out_of_range(
     feature_label: str,
     data_type: FloatDType,
     strategy: OutOfRangeStrategy = "error",
+    names: "pd.Index[Any] | None" = None,
 ) -> list[str]:
     """Check which columns have values outside the fitted [min, max].
 
@@ -414,6 +459,7 @@ def check_out_of_range(
         feature_label (str): label like "numeric" or "ratio_scale".
         data_type (FloatDType): the model's precision.
         strategy (OutOfRangeStrategy): how to report out-of-range values.
+        names (pd.Index | None): fitted column names for conversion errors.
 
     Returns:
         list[str]: detail strings for offending columns (empty if all in range).
@@ -422,7 +468,7 @@ def check_out_of_range(
     varies = np.asarray(maxs) > np.asarray(mins)
     kept = [j for j, v in zip(indices, varies, strict=True) if v]
     with np.errstate(over="ignore", under="ignore"):
-        sub = _extract_float_columns(X, kept, data_type)
+        sub = _extract_float_columns(X, kept, data_type, names)
     if sub.shape[0] == 0:
         return []
 
@@ -458,6 +504,7 @@ def enforce_oor_policy(
     ratio_maxs: FloatArray,
     data_type: FloatDType,
     stacklevel: int = 3,
+    names: "pd.Index[Any] | None" = None,
 ) -> None:
     """Enforce the out-of-range policy for numeric and ratio-scale columns.
 
@@ -475,6 +522,7 @@ def enforce_oor_policy(
         ratio_maxs (FloatArray): fitted maximums for ratio-scale columns.
         data_type (FloatDType): the model's precision, in which the bounds are compared.
         stacklevel (int): stack depth for warnings.warn.
+        names (pd.Index | None): fitted column names for conversion errors.
 
     Raises:
         ValueError: for infinity with 'warning' or any out-of-range value with 'error'.
@@ -494,6 +542,7 @@ def enforce_oor_policy(
                 "numeric",
                 data_type,
                 strategy,
+                names,
             ),
         )
     if ratio_scale_indices and ratio_mins.size > 0:
@@ -506,6 +555,7 @@ def enforce_oor_policy(
                 "ratio_scale",
                 data_type,
                 strategy,
+                names,
             ),
         )
     if not oor_details:
