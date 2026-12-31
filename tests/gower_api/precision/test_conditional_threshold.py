@@ -125,6 +125,17 @@ def test_a_pair_just_above_the_threshold_gets_one(dtype: type[np.floating]) -> N
 
 
 @pytest.mark.parametrize("dtype", NUMPY_NUMERIC_TYPES, ids=lambda t: t.__name__)
+def test_equal_step_one_weights_act_as_unit_weights(dtype: type[np.floating]) -> None:
+    """A common factor cancels even for the smallest positive weight."""
+    unit = float(np.finfo(float).smallest_subnormal)
+    assert _first_pair(dtype, [unit] * 5, 2) == (1, 1)
+    assert _first_pair(dtype, [unit] * 5 + [0.0], 2) == (0.25, 0.25)
+    assert _first_pair(dtype, [0.0] + [2 * unit] * 5, 1, missing=2) == (1, 1)
+    # A missing feature still counts when deciding whether weights are equal.
+    assert _first_pair(dtype, [unit, 2 * unit] + [unit] * 4, 1, missing=2) == (0.25, 0.25)
+
+
+@pytest.mark.parametrize("dtype", NUMPY_NUMERIC_TYPES, ids=lambda t: t.__name__)
 def test_step_one_keeps_a_possible_tie_before_rescaling(
     dtype: type[np.floating],
 ) -> None:

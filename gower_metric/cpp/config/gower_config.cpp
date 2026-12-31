@@ -31,8 +31,9 @@ auto digits(std::uint64_t midpoint, int offset, unsigned count)
   return parts;
 }
 
-auto step_weight(double w, int n, int coeff) -> StepWeight {
+auto step_weight(double w, int n, int coeff, bool equal_weights) -> StepWeight {
   if (!(w > 0) || !std::isfinite(w)) return {};
+  if (equal_weights) w = 1;  // A common factor cancels before rounding.
   int exponent = 0;
   std::frexp(w, &exponent);
   int shift = std::max(0, exponent + 1021);
@@ -297,16 +298,22 @@ void CppConfig<T>::configure_locked(const CppConfigData<T>& data) {
                                : data.feature_weights;
     const double* weights = view_size(original) ? original.data() : nullptr;
     step_weights.resize(n);
+    double first_weight = 0;
+    bool equal_weights = true;
     for (std::size_t i = 0; i < n; ++i) {
       if (in_conditional_first_step(feature_types[i]) && !excluded[i] &&
           (!weights || weights[i] > 0)) {
+        const double w = weights ? weights[i] : 1;
+        if (p_cat == 0) first_weight = w;
+        if (w != first_weight) equal_weights = false;
         ++p_cat;
       }
     }
     for (std::size_t i = 0; i < n; ++i) {
       if (!in_conditional_first_step(feature_types[i]) || excluded[i]) continue;
       step_weights[i] = step_weight(weights ? weights[i] : 1, p_cat,
-                                    conditional_distances_threshold_coeff);
+                                    conditional_distances_threshold_coeff,
+                                    equal_weights);
     }
   }
   ordinal_group.erase(std::remove_if(ordinal_group.begin(), ordinal_group.end(),
