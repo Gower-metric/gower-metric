@@ -23,6 +23,7 @@ from gower_metric.utils.to_array import as_array, loses_type, to_array
 
 DEFAULT_MAXSIZE = 4096
 MAXSIZE_WIDTH = 256
+_TIME = object()  # a tuple can itself be a label
 
 
 def _record_key(record: Record) -> RecordKey:
@@ -41,11 +42,20 @@ def _record_key(record: Record) -> RecordKey:
     """
     if isinstance(record, np.ndarray):
         flat = record if record.ndim == 1 else record.ravel()
-        return tuple(flat if loses_type(flat.dtype) else flat.tolist())
-    if isinstance(record, (pd.Series, pd.DataFrame)):
-        return tuple(to_array(record).tolist())
-    # Iterating a flatiter would consume it, but NumPy sees the whole row.
-    return tuple(as_array(record, object))
+        if flat.dtype.kind not in "mMO":
+            return tuple(flat if loses_type(flat.dtype) else flat.tolist())
+    elif isinstance(record, (pd.Series, pd.DataFrame)):
+        flat = to_array(record)
+    else:
+        # Iterating a flatiter would consume it, but NumPy sees the whole row.
+        flat = as_array(record, object)
+    # Comparing times in different units can overflow even when hashing succeeds.
+    return tuple(
+        (_TIME, v.dtype, v.astype(np.int64))
+        if isinstance(v, (np.datetime64, np.timedelta64)) and not np.isnat(v)
+        else v
+        for v in flat
+    )
 
 
 class RowEncodeCache:

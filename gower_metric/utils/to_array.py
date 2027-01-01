@@ -38,15 +38,44 @@ def is_sequence(data: object) -> TypeGuard[Sequence[Any]]:
 
 
 def loses_type(dtype: np.dtype[Any], *, fitting: bool = False) -> bool:
-    """Tell whether casting to object drops a time unit or widens a float."""
+    """Tell whether casting to object can drop a time unit or widen a float."""
     if dtype.type in (np.float16, np.float32):
         return not fitting
-    if dtype.kind not in "mM":
-        return False
-    unit, _ = np.datetime_data(dtype)
-    return unit in ("ns", "ps", "fs", "as") or (
-        dtype.kind == "m" and unit in ("Y", "M")
-    )
+    return dtype.kind in "mM" and np.datetime_data(dtype)[0] != "generic"
+
+
+def _calendar_objects(values: AnyArray) -> ObjectArray | None:
+    """Keep Python labels where possible and NumPy units outside that range."""
+    unit, step = np.datetime_data(values.dtype.str)
+    if unit == "ns" or unit in PER_NS:
+        return None
+    if values.dtype.kind == "M":
+        # Round down in the source unit, including weeks and calendar months.
+        base = f"M8[{unit}]"
+        before = np.datetime64("0000-12-31T23:59:59.999999")
+        last = np.datetime64("9999-12-31T23:59:59.999999")
+        low = int(before.astype(base).astype(np.int64)) // step + 1
+        high = int(last.astype(base).astype(np.int64)) // step
+    else:
+        if unit in ("Y", "M"):
+            return None
+        # pandas reads a Python timedelta in whole microseconds.
+        micros = int(np.ones((), f"m8[{unit}]") / np.timedelta64(1, "us"))
+        high = np.iinfo(np.int64).max // (micros * step)
+        low = -high
+    ticks = values.view(f"{values.dtype.str[0]}i8")
+    outside = ((ticks < low) | (ticks > high)) & ~np.isnat(values)
+    if not outside.any():
+        return values.astype(object)
+    result = np.empty(values.shape, dtype=object)
+    result[~outside] = values[~outside].astype(object)
+    far = values[outside]
+    if step != 1:  # pandas cannot compare a label with a multiple like 2D
+        limit = np.iinfo(np.int64).max // step
+        if (np.abs(ticks[outside]) <= limit).all():
+            far = far.astype(f"{values.dtype.kind}8[{unit}]")
+    result[outside] = list(far)
+    return result
 
 
 def _pandas_array(
@@ -150,6 +179,11 @@ def as_array(
         and isinstance(native, np.ndarray)
         and loses_type(native.dtype, fitting=fitting)
     ):
+        if (
+            native.dtype.kind in "mM"
+            and (objects := _calendar_objects(native)) is not None
+        ):
+            return objects
         values = np.fromiter(native.flat, dtype=object, count=native.size)
         return values.reshape(native.shape)
     try:

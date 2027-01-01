@@ -35,36 +35,39 @@ _DATELESS = {
 
 def _in_nanoseconds(values: Any, dtype: FloatDType) -> FloatArray:
     """Return dates since 1970 and durations in nanoseconds, NaT as NaN."""
-    if values.dtype.str.endswith("[ns]") and issubclass(dtype, np.float32):
-        # A float64 intermediate can put an integer exactly on a float32 midpoint.
-        return np.where(np.isnat(values), np.nan, values.astype(dtype))
-    if values.dtype.kind == "M" and values.dtype.str.endswith(("Y]", "M]")):
-        values = values.astype("M8[D]")
-    count = values.astype(np.int64)
-    if values.dtype.str.endswith(("ps]", "fs]", "as]", "Y]", "M]")):
-        name, step = np.datetime_data(values.dtype)
-        per_ns = PER_NS.get(name, 1)
-        if per_ns == 1:  # apply the multiple after converting a single month or year
-            step *= int(np.ones((), f"m8[{name}]").astype("m8[ns]").astype(np.int64))
-        numbers = np.empty(count.shape)
-        single = issubclass(dtype, np.float32)
-        for i, n in enumerate(count.flat):
-            ticks = int(n) * step
-            whole, part = divmod(ticks, per_ns)
-            if single and not part and -(2**63) <= whole < 2**63:
-                numbers.flat[i] = np.float32(np.int64(whole))
-            else:
-                numbers.flat[i] = ticks / per_ns
-        return np.where(np.isnat(values), np.nan, numbers)
-    unit = np.ones((), f"m8{values.dtype.str[3:]}") / np.timedelta64(1, "ns")
-    low = count % 2**16  # both products are exact, so only their sum is rounded
-    numbers = (count - low) * unit + low * unit
-    if issubclass(dtype, np.float32) and 1 < unit <= np.iinfo(np.int64).max:
-        limit = np.iinfo(np.int64).max // int(unit)
-        fits = (count >= -limit) & (count <= limit)
-        exact = np.where(fits, count, 0) * int(unit)
-        numbers = np.where(fits, exact.astype(dtype), numbers)
-    return np.where(np.isnat(values), np.nan, numbers)
+    missing = np.isnat(values)
+    single = issubclass(dtype, np.float32)
+    target = dtype if single else np.float64
+    if values.dtype.str.endswith("[ns]"):
+        return np.where(missing, np.nan, values.astype(target))
+    count = np.where(missing, 0, values.astype(np.int64))
+    name, step = np.datetime_data(values.dtype)
+    per_ns = PER_NS.get(name, 1)
+    calendar = values.dtype.kind == "M" and name in ("Y", "M")
+    if calendar:
+        if name == "Y":
+            step *= 12
+    elif per_ns == 1:
+        # Apply the multiple after converting a single month or year.
+        step *= int(np.ones((), f"m8[{name}]").astype("m8[ns]").astype(np.int64))
+        limit = np.iinfo(np.int64).max // step
+        if limit and ((count >= -limit) & (count <= limit)).all():
+            return np.where(missing, np.nan, (count * step).astype(target))
+    # Multiply as integers before rounding, even outside the int64 range.
+    numbers = np.empty(count.shape)
+    for i, n in enumerate(count.flat):
+        ticks = int(n) * step
+        if calendar:
+            # Only convert the months left in a 400-year cycle to int64 days.
+            cycles, months = divmod(ticks, 4800)
+            days = np.datetime64(months, "M").astype("M8[D]").astype(np.int64)
+            ticks = (cycles * 146097 + int(days)) * 86400 * 10**9
+        whole, part = divmod(ticks, per_ns)
+        if single and not part and -(2**63) <= whole < 2**63:
+            numbers.flat[i] = np.float32(np.int64(whole))
+        else:
+            numbers.flat[i] = ticks / per_ns
+    return np.where(missing, np.nan, numbers)
 
 
 def _without_dates(column: AnyArray, dtype: FloatDType) -> AnyArray:

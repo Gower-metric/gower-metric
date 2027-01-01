@@ -504,6 +504,77 @@ def test_dates_and_durations_agree_in_every_unit(kind: str, unit: str) -> None:
         assert gower(seconds[0], X[3]) == want[0, 3]
 
 
+@pytest.mark.parametrize(
+    "start",
+    [
+        np.datetime64("12020-01-01", "s"),
+        np.datetime64("9999-12-31", "ms"),
+        np.timedelta64(10**9, "D").astype("timedelta64[s]"),
+        np.timedelta64(1000000040, "D").astype("timedelta64[ms]"),
+    ],
+)
+@pytest.mark.parametrize("policy", ["error", "clip"])
+def test_time_units_survive_python_calendar_limits(start: Any, policy: Any) -> None:
+    data = start + np.array([[0], [1], [4]], dtype="timedelta64[D]")
+    frame = pd.DataFrame(data)
+    days = data.astype(f"{data.dtype.kind}8[D]")
+    ns = np.array(
+        [int(t) * 86400 * 10**9 for t in days.astype(np.int64).flat],
+        dtype=float,
+    )
+    distance = (ns[1] - ns[0]) / (ns[2] - ns[0])
+    config = Config(
+        feature_types={0: "numeric"},
+        data_type=np.float64,
+        out_of_range=policy,
+    )
+    for table in (data, frame):
+        gower = Gower(config).fit(table)
+        for other in (frame, data, list(data), days):
+            np.testing.assert_array_equal(gower.transform(other), ns[:, None])
+            assert calculate_matrix(gower, table, Y=other)[0, 1] == distance
+        assert gower(data[0], frame.iloc[1]) == distance
+        assert calculate_similarity(gower, frame.iloc[0], data[1]) == 1 - distance
+
+
+@pytest.mark.parametrize(
+    ("unit", "ticks", "ns"),
+    [
+        ("M8[Y]", 3 * 10**16, 94670856 * 10**25),
+        ("M8[M]", 36 * 10**16, 94670856 * 10**25),
+        ("m8[ms]", 2**53 + 1, (2**53 + 1) * 10**6),
+        ("m8[293Y]", 1, 293 * 31556952 * 10**9),
+    ],
+)
+def test_time_conversion_rounds_once(unit: str, ticks: int, ns: int) -> None:
+    data = np.array([[0], [ticks]], dtype=unit)
+    gower = Gower(Config(feature_types={0: "numeric"}, data_type=np.float64)).fit(data)
+    np.testing.assert_array_equal(gower.transform(data), [[0.0], [float(ns)]])
+    assert gower(data[0], data[0]) == 0
+
+
+@pytest.mark.parametrize("unit", ["M8[2D]", "m8[2s]", "m8"])
+def test_time_labels_match_python_objects(unit: str) -> None:
+    data = np.array([[1], [2]], dtype=np.int64).view(unit)
+    gower = Gower(Config(feature_types={0: "categorical_nominal"})).fit(data)
+    np.testing.assert_array_equal(gower.transform(data), gower.transform(data.tolist()))
+    if unit == "M8[2D]":
+        data[1] = np.datetime64("12020-01-01")
+        gower.fit(data)
+        np.testing.assert_array_equal(gower.transform(data), [[0], [1]])
+        assert gower(data[0], data[1]) == 1
+
+
+@pytest.mark.parametrize("kind", ["M8", "m8"])
+def test_cached_times_keep_their_unit(kind: str) -> None:
+    days = np.array([[0], [2**62]], dtype=f"{kind}[D]")
+    five_days = np.array([2**62], dtype=f"{kind}[5D]")
+    gower = Gower(Config(feature_types={0: "numeric"}, data_type=np.float64))
+    gower.fit([[0.0], [float(2**62 * 5 * 86400 * 10**9)]])
+    assert gower(days[1], days[0]) == 0.2
+    assert gower(five_days, days[0]) == 1
+
+
 @pytest.mark.parametrize("wrap", [np.asarray, pd.DataFrame, lambda Z: [*map(list, Z)]])
 def test_each_duration_counts_in_its_own_unit(wrap: Any) -> None:
     """Beside the same durations as a number of hours."""
