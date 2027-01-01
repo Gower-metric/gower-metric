@@ -364,3 +364,16 @@ class TestBinaryValueOrderValidation(BaseTest):
         vo = getattr(cfg, f"{self.binary_type}_value_order")
         assert vo[0] == ["No", "Yes"]
         assert vo[1] == [False, True]
+
+    def test_partial_order(self) -> None:
+        """Only the first column has a declared order, including an unseen label."""
+        cfg = self._config(
+            feature_types={0: self.binary_type, 1: self.binary_type},
+            **{f"{self.binary_type}_value_order": {0: ("no", "yes")}},
+        )
+        a, b = ("a", "b") if self.binary_type == "binary_symmetric" else (0, 1)
+        gower = Gower(cfg).fit([["no", b], ["no", a]])
+
+        codes = gower.transform([["yes", a], ["no", b]])
+
+        np.testing.assert_array_equal(codes, [[1, 0], [0, 1]])

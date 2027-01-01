@@ -151,34 +151,20 @@ class Gower:
         self,
         config: Config,
     ) -> None:
-        """Initialize Gower with passed Config object.
+        """Initialize a model with a validated copy of the settings.
 
         Args:
-            config (Config): Configuration object containing all parameters needed for initialization.
+            config (Config): Feature types and comparison settings.
+
+        Raises:
+            ValueError: If the settings no longer pass validation.
 
         Example:
-            >>> import pandas as pd
             >>> from gower_metric import Config, Gower
-            >>> data = pd.DataFrame({
-            ...     'feature1': [1.0, 2.0, 3.0, 4.0],
-            ...     'feature2': ['A', 'B', 'A', 'C'],
-            ...     'feature3': [0, 1, 0, 1],
-            ... })
-            >>> feature_types = {
-            ...     'feature1': 'numeric',
-            ...     'feature2': 'categorical_nominal',
-            ...     'feature3': 'binary_symmetric',
-            ... }
-            >>> feature_weights = {
-            ...     0: 1.0,
-            ...     1: 2.0,
-            ...     2: 1.0,
-            ... }
-            >>> cfg = Config(
-            ...     feature_types=feature_types,
-            ...     feature_weights=feature_weights,
-            ... )
+            >>> cfg = Config(feature_types={0: "numeric", 1: "categorical_nominal"})
             >>> gower = Gower(cfg)
+            >>> gower.is_fitted
+            False
 
         """
         # A Config can change after validation. Validate and copy its fields again.
@@ -351,45 +337,41 @@ class Gower:
         }
 
     def fit(self, X: DataFrameOrArray) -> "Self":
-        """Fit the Gower model by computing numeric feature ranges.
+        """Learn numeric bounds, scales and category codes from a table.
 
         Changes to model settings take effect on the next fit.
 
         Args:
-            X (DataFrameOrArray): shape of (n_samples, n_features).
-                For DataFrame inputs, column names in feature_types are converted to indices.
-                Sparse matrices are not supported as direct input.
+            X (DataFrameOrArray): Dense table of shape ``(n_samples, n_features)``.
+                Use a DataFrame, a 2D array or a sequence of rows. A DataFrame
+                lets you specify columns by name. Fit resolves names to positions.
 
         Returns:
             Gower: The fitted instance.
 
         Raises:
-            ValueError: For incorrect input data and configuration parameters.
-            TypeError: If a numeric column holds complex numbers, or dates beside numbers.
+            ValueError: If the input is a SciPy sparse matrix, the table or settings
+                are invalid, or the model cannot represent the ranges or codes.
+                Fit also rejects a table if all declared features are excluded
+                or a conditional step has no retained feature with positive weight.
+            TypeError: If a numeric column holds complex numbers or an
+                incompatible mix of dates, durations and numbers.
+            NotImplementedError: If the model requests ``np.float16`` on a build
+                without native half precision.
+
+        Warns:
+            UserWarning: For excluded columns, loss of numeric precision or
+                undeclared ordinal labels with the warning policy.
 
         Example:
             >>> import pandas as pd
             >>> from gower_metric import Config, Gower
-            >>> data = pd.DataFrame({
-            ...     'feature1': [1.0, 2.0, 3.0, 4.0],
-            ...     'feature2': ['A', 'B', 'A', 'C'],
-            ...     'feature3': [0, 1, 0, 1],
-            ... })
-            >>> feature_types = {
-            ...     'feature1': 'numeric',
-            ...     'feature2': 'categorical_nominal',
-            ...     'feature3': 'binary_symmetric',
-            ... }
-            >>> feature_weights = {
-            ...     0: 1.0,
-            ...     1: 2.0,
-            ...     2: 1.0,
-            ... }
-            >>> cfg = Config(
-            ...     feature_types=feature_types,
-            ...     feature_weights=feature_weights,
-            ... )
+            >>> data = pd.DataFrame({"age": [20, 40], "city": ["A", "B"]})
+            >>> cfg = Config(feature_types={"age": "numeric", "city": "categorical_nominal"},
+            ...              feature_weights={"age": 2.0})
             >>> gower = Gower(cfg).fit(data)
+            >>> gower.is_fitted
+            True
 
         """
         sparse = sys.modules.get("scipy.sparse")
@@ -862,50 +844,43 @@ class Gower:
         self._is_fitted = True
 
     def transform(self, X: DataFrameOrArray) -> pd.DataFrame | FloatArray:
-        """Transform the input DataFrame or ndarray to contain only floats.
+        """Encode raw values in the fitted model's precision.
 
-        Useful when applying 'gower' distance metrics in scikit-learn methods
-        (e.g., KNN) requiring numeric input exclusively.
-
-        Note:
-            - Sparse matrices are not supported.
-            - Model ranges and parameters are NOT updated by this method (it is stateless).
-            - A column excluded at fit is not read; it comes out as a placeholder 0.
-            - Numeric dates and durations come out in nanoseconds, dates since 1970.
-            - Infinite numeric values are refused even when range checks are skipped.
+        Use the result as numeric input for later comparisons, including in
+        scikit-learn. The fitted ranges and codes stay unchanged. Excluded
+        columns contain zeros. Numeric dates and durations use nanoseconds,
+        with dates measured from 1970-01-01.
 
         Args:
-            X (DataFrameOrArray): shape of (n_samples, n_features).
-                A DataFrame needs its columns in the order they had in ``fit``.
+            X (DataFrameOrArray): Dense table of shape ``(n_samples, n_features)``
+                with the same column order as in ``fit``. DataFrame columns are
+                read by position. The model rejects a detected permutation of
+                the fitted labels.
 
         Returns:
-            pd.DataFrame | FloatArray:
-                Encoded data, preserving the index and
-                columns for DataFrame inputs.
+            pd.DataFrame | FloatArray: A table of the same shape. A DataFrame
+            keeps its index and columns. Other inputs give a NumPy array.
 
         Raises:
-            IllegalStateError: If fit(X) was not performed before calling transform(X).
-            ValueError: For incorrect input data and configuration parameters.
-            TypeError: If a numeric column holds complex numbers, or dates beside numbers.
+            IllegalStateError: If the model has not been fitted.
+            ValueError: For SciPy sparse input, invalid columns, infinity in active
+                numeric or ratio columns, or values rejected by the configured
+                policies.
+            TypeError: If an active numeric column holds complex numbers or an
+                incompatible mix of dates, durations and numbers.
+
+        Warns:
+            UserWarning: For unseen labels or out-of-range values when the
+                corresponding policy is ``"warning"``.
 
         Example:
             >>> import pandas as pd
             >>> from gower_metric import Config, Gower
-            >>> data = pd.DataFrame({
-            ...     'feature1': [1.0, 2.0, 3.0, 4.0],
-            ...     'feature2': ['A', 'B', 'A', 'C'],
-            ...     'feature3': [0, 1, 0, 1],
-            ... })
-            >>> feature_types = {
-            ...     'feature1': 'numeric',
-            ...     'feature2': 'categorical_nominal',
-            ...     'feature3': 'binary_symmetric',
-            ... }
-            >>> cfg = Config(
-            ...     feature_types=feature_types,
-            ... )
-            >>> gower = Gower(cfg).fit(data)
-            >>> data_transformed = gower.transform(data)
+            >>> data = pd.DataFrame({"city": ["A", "B"]}, index=[10, 20])
+            >>> gower = Gower(Config(feature_types={"city": "categorical_nominal"})).fit(data)
+            >>> encoded = gower.transform(data)
+            >>> encoded.index.equals(data.index) and encoded.columns.equals(data.columns)
+            True
 
         """
         skipped, kernel = SKIPPING_OOR.get()
@@ -1042,16 +1017,37 @@ class Gower:
         return transformed_data
 
     def fit_transform(self, X: DataFrameOrArray) -> pd.DataFrame | FloatArray:
-        """Fit to data, then transform it.
+        """Fit the model and encode the same table.
+
+        This runs ``fit`` and ``transform`` with their validation rules and
+        warnings. With ``missing_strategy="raise_error"``, missing values in
+        active columns raise an error at comparison time.
 
         Args:
-            X (DataFrameOrArray): shape of (n_samples, n_features).
-                For DataFrame inputs, column names in feature_types are converted to indices.
+            X (DataFrameOrArray): Dense table of shape ``(n_samples, n_features)``.
 
         Returns:
-            pd.DataFrame | FloatArray:
-                Encoded data, preserving the index and
-                columns for DataFrame inputs.
+            pd.DataFrame | FloatArray: Encoded values in the model's precision.
+            DataFrames keep their index and columns. Other inputs give a NumPy array.
+
+        Raises:
+            ValueError: If fitting or encoding rejects the data or settings.
+            TypeError: If a numeric column holds complex numbers or an
+                incompatible mix of dates, durations and numbers.
+            NotImplementedError: If the requested half precision is unavailable.
+
+        Example:
+            >>> import numpy as np
+            >>> from gower_metric import Config, Gower
+            >>> cfg = Config(feature_types={0: "numeric"}, missing_strategy="raise_error")
+            >>> gower = Gower(cfg)
+            >>> rows = gower.fit_transform([[0], [1], [np.nan]])
+            >>> bool(np.isnan(rows[2, 0]))
+            True
+            >>> gower(rows[0], rows[2])  # doctest: +ELLIPSIS
+            Traceback (most recent call last):
+                ...
+            ValueError: Missing values detected after encoding at b[0] ...
 
         """
         own = unshared(self)
@@ -1075,36 +1071,36 @@ class Gower:
     def __call__(self, a: Record, b: Record) -> np.floating:
         """Compute the Gower distance between two records.
 
+        Use the fitted column order for raw or encoded rows. A model fitted
+        on a DataFrame checks for permuted column labels and Series indexes.
+        Numeric inputs may be read as codes. Use ``transform`` to check raw
+        labels before comparing them.
+
         Args:
-            a (Record): First record of data.
-            b (Record): Second record of data.
+            a (Record): Vector of shape ``(n_features,)`` or one row of shape
+                ``(1, n_features)``.
+            b (Record): Second record in either form.
 
         Returns:
-            np.floating:
-                Gower distance in [0, 1], or np.nan if a required step
-                has no comparable feature with positive weight.
+            np.floating: Distance in [0, 1] in the model's precision, or
+            ``np.nan`` if a required step has no comparable feature with
+            positive weight.
 
         Raises:
-            IllegalStateError: If fit(X) was not called before computing distance.
-            ValueError: If a record is not a vector or a single row with the
-                number and order of columns used in ``fit``.
+            IllegalStateError: If the model has not been fitted.
+            ValueError: For invalid records, rejected labels or values, or
+                missing values in active columns with ``"raise_error"``.
+            TypeError: If an active numeric column holds complex numbers.
+
+        Warns:
+            UserWarning: For unseen labels or out-of-range values when the
+                corresponding policy is ``"warning"``.
 
         Example:
-            >>> import pandas as pd
             >>> from gower_metric import Config, Gower
-            >>> data = pd.DataFrame({
-            ...     'feature1': [1.0, 2.0, 3.0, 4.0],
-            ...     'feature2': ['A', 'B', 'A', 'C'],
-            ...     })
-            >>> feature_types = {
-            ...     'feature1': 'numeric',
-            ...     'feature2': 'categorical_nominal',
-            ... }
-            >>> cfg = Config(
-            ...     feature_types=feature_types,
-            ... )
-            >>> gower = Gower(cfg).fit(data)
-            >>> distance = gower(data.iloc[0], data.iloc[1])
+            >>> gower = Gower(Config(feature_types={0: "numeric"})).fit([[0], [4]])
+            >>> float(gower([1], [[3]]))
+            0.5
 
         """
         settings = self._fitted_settings

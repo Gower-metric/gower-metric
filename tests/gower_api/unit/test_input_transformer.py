@@ -111,6 +111,23 @@ def test_transform_with_df() -> None:
     pd.testing.assert_frame_equal(transformed_data, expected_data)  # type: ignore[arg-type]
 
 
+def test_missing_values_are_checked_at_comparison_time() -> None:
+    cfg = Config(
+        feature_types={0: "numeric"},
+        data_type=None,
+        missing_strategy="raise_error",
+    )
+    gower = Gower(cfg)
+    encoded = gower.fit_transform([[0], [1], [np.nan]])
+
+    assert isinstance(encoded, np.ndarray)
+    assert encoded.dtype == np.float32
+    assert np.isnan(encoded[2, 0])
+    assert gower(encoded[0], encoded[1]) == 1
+    with pytest.raises(ValueError, match=r"after encoding at b\[0\]"):
+        gower(encoded[0], encoded[2])
+
+
 def test_validate_transformation_pandas() -> None:
     data = pd.DataFrame(
         {

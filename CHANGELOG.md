@@ -9,6 +9,7 @@
 
 ### Changed
 
+- Clarified feature orders, missing values and matrix output in API docstrings.
 - Range errors and warnings now show the input and model bounds.
 - Missing value errors now show the first affected position after encoding.
 - Clarified messages for constant columns, binary codes and ordinal labels.

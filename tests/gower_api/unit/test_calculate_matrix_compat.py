@@ -219,6 +219,25 @@ class TestTemporarySkipOor:
 class TestOutBufferValidation:
     """A mismatched buffer must fail loudly, never be silently reallocated."""
 
+    def test_single_record_uses_the_range_of_x_and_dtype_of_out(self) -> None:
+        gower = Gower(Config(feature_types={0: "numeric"}, out_of_range="clip"))
+        X = [[0], [1], [2]]
+        out = np.full((3, 1), np.nan, dtype=np.float64)
+
+        with pytest.warns(UserWarning, match=r"Calling \.fit\(X\)") as seen:
+            result = calculate_matrix(gower, X, Y=[3], data_type=np.float32, out=out)
+
+        assert [w.filename for w in seen] == [__file__]
+        assert result is out
+        assert result.dtype == np.float64
+        assert_array_equal(out, [[1], [1], [0.5]])
+
+    def test_data_type_is_parsed_before_out_is_checked(self) -> None:
+        invalid: Any = "not-a-dtype"
+        out = np.empty((1, 1))
+        with pytest.raises(TypeError, match="not-a-dtype"):
+            calculate_matrix(_fitted(), _data(), data_type=invalid, out=out)
+
     def test_non_array_is_rejected(self) -> None:
         gower = _fitted()
 

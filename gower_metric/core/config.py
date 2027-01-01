@@ -64,62 +64,86 @@ def check_binary_values(
 
 
 class Config(BaseModel, extra="forbid"):
-    """Configuration object to initialize Gower.
+    """Configure a Gower model for a dense table.
+
+    Use the same column keys in each value order as in ``feature_types``.
+    A binary order can cover any subset of columns of that type. Each pair
+    must contain distinct, non-missing labels. Both are valid after fitting,
+    even if only one occurs in the training data.
+
+    For unseen values, all four ``handle_unseen_*`` settings accept ``"error"``
+    (raise ``ValueError``, the default), ``"missing"`` (encode as missing) or
+    ``"warning"`` (encode as missing and emit a ``UserWarning``).
 
     Args:
-        feature_types (dict[int | str, str]): Mapping of column indices (or DataFrame column names) to
-            specific type.
-        feature_weights (dict[int | str, float] | str | None): Optional mapping of column indices
-            (or DataFrame column names) to a float weight.
-            If None or "uniform", all features will have equal weight of 1. Otherwise,
-            the weights must be a dictionary, i.e. {0: 1.0, 1: 2.0} or {"age": 2.0}.
-        data_type (type[np.floating] | None): Optional data type required for __call__, transformation and matrix method.
-            If omitted, np.float32 will be used.
-        scale_method (str): Optional scaling method for numeric features. Can be 'range' or 'iqr'.
-            Default is 'range' if omitted.
-        discretization (str | None): Optional type of adaptive discretization. Can be None, 'silverman' or 'knn'.
-            Default is None if omitted. When enabled, it reduces the disproportionate influence of categorical variables on the final result.
-        silverman_constant (float): Optional flag to determine the value of parameter ``c`` during KDE
-            silverman calculations. Default to ``1.06`` if omitted. For more information, please refer to
-            references -> Distances with mixed type variables some modified Gower's coefficients (2021) p. 8-9.
-        missing_strategy (str): Optional strategy for handling missing values. Can be 'ignore',
-            'max_dist' or 'raise_error'. Default is 'ignore' if omitted.
-        categorical_ordinal_values_order (dict[int | str, list[str]] | None): Optional dict defining the order of the values contained in
-            the columns of type 'categorical_ordinal'. Must contain values for all such columns.
-        categorical_ordinal_calculation_type (str): Optional calculation type for categorical
-            ordinal features. Can be 'kaufman' or 'podani'. Default is 'kaufman' if omitted.
-            'kaufman' ranks only the levels that occur in the fitted data, so each rank occurs at least once (Kaufman & Rousseeuw, 1990).
-        k_neighbors (int | None): For 'knn', the column window starts from the median
-            gap between sorted values k positions apart. With n observed values,
-            k defaults to the integer part of the square root of n and is capped at n - 1
-            when n is at least two.
-        conditional_distances (bool): Default to False. If set to True, two-step approach will be
-            triggered to calculate formula. More information in `references year 2021 -> chapter 3 <https://arxiv.org/abs/2101.02481>`_.
-        conditional_distances_threshold_coeff (int): Value to be used as the numerator in the fraction (with p_cat as the denominator)
-            that defines the threshold above which the distance will be set to 1. More information in reference from year 2021 -> chapter 3.
-        handle_unseen_binary_asymmetric (UnseenStrategy): Strategy for handling unseen categories in binary asymmetric features. Can be 'warning', 'error' or 'missing'.
-            Default is 'error' if omitted. With 'warning' or 'missing' any other value met after fit counts as missing, as in Kaufman & Rousseeuw (1990).
-        binary_asymmetric_value_order (dict[int | str, list[object]] | None): Optional explicit ordering of binary values for binary_asymmetric features.
-            Similar to categorical_ordinal_values_order, as [absent, present]. If None, only a 0/1 or False/True coding is accepted (1 and True are present).
-            If provided, must contain exactly 2 values per binary column. Example: {0: [False, True], 1: ['No', 'Yes']}.
-            Recommended for production to ensure reproducibility and handle expected-but-not-yet-seen values.
-        handle_unseen_binary_symmetric (UnseenStrategy): Strategy for handling unseen categories in binary symmetric features. Can be 'warning', 'error' or 'missing'.
-            Default is 'error' if omitted.
-        binary_symmetric_value_order (dict[int | str, list[object]] | None): Optional explicit ordering of binary values for binary_symmetric features.
-            Similar to categorical_ordinal_values_order. If None, values are auto-detected from training data.
-            If provided, must contain exactly 2 values per binary column. Example: {0: [False, True], 1: ['No', 'Yes']}.
-            Recommended for production to ensure reproducibility and handle expected-but-not-yet-seen values.
-        handle_unseen_categorical_nominal (UnseenStrategy): Strategy for handling unseen categories in categorical nominal features. Can be 'warning', 'error' or 'missing'.
-            Default is 'error' if omitted.
-        handle_unseen_categorical_ordinal (UnseenStrategy): Strategy for handling unseen categories in categorical ordinal features. Can be 'warning', 'error' or 'missing'.
-            Default is 'error' if omitted. With 'kaufman', a declared level that does not occur in the fitted data is unseen too (package extension).
-        out_of_range (OutOfRangeStrategy): Strategy for handling numeric values outside the fitted range. Default is 'error' if omitted.
-            Can be: 'clip' silently clips normalized distances to [0, 1], 'warning' emits a UserWarning and clips, 'error' raises ValueError.
-        skip_out_of_range_validation (bool): If True, skips validation of out-of-range values.
-            Default is ``False`` if omitted.
+        feature_types (FeatureTypes): Map every column to ``"numeric"``,
+            ``"ratio_scale_interval"``, ``"categorical_nominal"``,
+            ``"categorical_ordinal"``, ``"binary_symmetric"`` or
+            ``"binary_asymmetric"``. Use zero-based positions or DataFrame
+            column names. Integer keys always refer to positions.
+        feature_weights (WeightsType | None): Finite, non-negative weights by
+            position or name. Unspecified columns get weight 1. The default
+            ``{}``, ``None`` and ``"uniform"`` give every column weight 1.
+        data_type (type[np.floating] | None): Precision for encoding and
+            comparisons. The model uses ``np.float32`` by default and for
+            ``None``. Use ``np.float64`` for more precision or ``np.float16``
+            on builds with native half precision.
+        scale_method (str): Scale numeric and ratio columns by their
+            ``"range"`` (default) or interquartile range (``"iqr"``).
+        discretization (str | None): Use a ``"silverman"`` or ``"knn"`` window
+            per numeric or ratio column. Default ``None`` disables both.
+        silverman_constant (float): Positive finite multiplier for
+            ``"silverman"``. Only this method accepts a value other than
+            ``1.06``. See equation 8 in `D'Orazio (2021) <https://arxiv.org/abs/2101.02481>`_
+            and `R's bandwidth selectors <https://stat.ethz.ch/R-manual/R-devel/library/stats/html/bandwidth.html>`_.
+        missing_strategy (str): When comparing records, skip missing features
+            (``"ignore"``, default), count a missing feature as a full difference
+            (``"max_dist"``) or raise ``ValueError`` (``"raise_error"``).
+            With ``"max_dist"``, inputs recognized as the same record have
+            distance zero when defined. Excluded columns are
+            skipped even with ``"raise_error"``.
+        categorical_ordinal_values_order (OrdinalValueOrders | None): Give
+            every ordinal column a nonempty sequence of distinct string labels
+            from lowest to highest. Omit this setting if there are no ordinal columns.
+        categorical_ordinal_calculation_type (str): Use ``"kaufman"`` (default)
+            or ``"podani"``. The former ranks only observed levels.
+        k_neighbors (int | None): Positive step for the package's ``"knn"``
+            heuristic. Set it only with ``discretization="knn"``. The window
+            starts at the median gap between sorted values
+            k places apart. With n observed values, ``None`` uses the integer
+            part of the square root of n. For n > 1, k is capped at n - 1.
+        conditional_distances (bool): Compare binary and nominal features
+            first, then numeric, ratio and ordinal features if the first
+            distance is within the threshold. Both groups must have a usable
+            feature with positive weight. Default ``False``.
+        conditional_distances_threshold_coeff (int): Positive numerator of
+            the fixed threshold. The denominator counts retained binary and
+            nominal features with positive weight. A distance above the threshold
+            gives 1. Changing the default of 1 requires ``conditional_distances=True``.
+        handle_unseen_binary_asymmetric (UnseenStrategy): How to treat
+            unknown presence or absence labels after fitting.
+        binary_asymmetric_value_order (BinaryValueOrders | None): Pairs in
+            absent, present order, e.g. ``{0: ("no", "yes")}``. Columns without
+            an order require numeric 0/1 or False/True. Default ``None``.
+        handle_unseen_binary_symmetric (UnseenStrategy): How to treat
+            unknown symmetric binary labels after fitting.
+        binary_symmetric_value_order (BinaryValueOrders | None): Optional label
+            pairs. For columns without an order, fit learns up to two
+            sortable labels from the data. Default ``None``.
+        handle_unseen_categorical_nominal (UnseenStrategy): How to treat
+            nominal labels absent from the fitted data.
+        handle_unseen_categorical_ordinal (UnseenStrategy): How to treat
+            undeclared levels. With ``"kaufman"``, a declared level absent
+            from the fitted data also counts as unseen during transformation.
+        out_of_range (OutOfRangeStrategy): For numeric and ratio values outside
+            the model bounds, raise ``ValueError`` (``"error"``, default), warn
+            (``"warning"``) or proceed silently (``"clip"``). The last two limit
+            distances to [0, 1] and leave the values in ``transform`` unclipped.
+        skip_out_of_range_validation (bool): Skip range errors and warnings.
+            Active numeric and ratio columns still reject infinity. Default ``False``.
 
     Raises:
-            ValueError: If custom validation rules fail.
+        ValueError: If a setting is invalid or incompatible with another setting.
 
     """
 

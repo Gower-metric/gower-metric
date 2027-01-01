@@ -37,10 +37,10 @@ def fit_binary_features(
     Args:
         arr (ObjectArray): Input data array.
         binary_indices (list[int]): Indices of binary features.
-        binary_value_order (ValueOrder): Optional explicit ordering of binary values.
-            If provided, specifies expected values for each binary column (must be exactly 2 values).
-            Creates full mapping for all expected values, even if not present in training data.
-            If None, values are auto-detected from training data.
+        binary_value_order (ValueOrder): Optional pairs of labels for selected
+            columns. Both labels are valid even if only one occurs in training.
+            Other columns use 0/1 or False/True for asymmetric features and
+            the observed labels for symmetric features.
         asymmetric (bool): Whether these are asymmetric (presence/absence) features.
         data_type (FloatDType): Precision of the stored codes.
         col_names (Sequence[object] | None): Column names, for error messages.

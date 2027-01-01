@@ -618,62 +618,73 @@ def calculate_matrix(
     out: FloatArray | None = None,
     Y: DataFrameOrArray | Record | None = None,
 ) -> FloatArray:
-    """Return the pairwise Gower distance matrix.
+    """Compute a dense matrix of pairwise distances or similarities.
 
-    Scipy sparse matrices are not supported as direct input. The result is
-    always dense; for a sparse one convert it, e.g. ``scipy.sparse.csr_matrix(m)``
-    (scipy has no float16: convert with ``m.astype(np.float32)`` first).
+    Keep the fitted column order for raw or encoded inputs. Numeric
+    values may be read as codes. Use ``gower.transform`` to check raw labels
+    before comparing them. To convert the result to a sparse matrix, use
+    ``scipy.sparse.csr_matrix`` (cast float16 to float32 first).
 
     Args:
-        gower (gower_metric.Gower): Fitted Gower instance.
-        X (DataFrameOrArray): shape of (n_samples, n_features).
-        data_type (FloatDType | None): data type used for the output distance matrix.
-            If None, uses the data_type from the Gower instance configuration.
-        matrix_type (str): Type of matrix to compute, either 'distance' or 'similarity'.
-            Default is 'distance'.
-        out (FloatArray | None): optional preallocated output buffer, written
-            zero-copy. Its dtype may be any width the native kernel writes and
-            need not match the model's ``data_type``; when given, it overrides
-            the ``data_type`` argument. It must not share memory with ``X`` or
-            ``Y``. Default None.
-        Y (DataFrameOrArray | Record | None): optional second table or single
-            record. A vector or Series gives one column. A shared row view that can
-            be identified uniquely on both sides counts as the record itself,
-            even under ``max_dist``. Default None.
+        gower (gower_metric.Gower): Model to use. If unfitted, it fits on
+            ``X`` alone before comparing rows.
+        X (DataFrameOrArray): Dense table of shape ``(n, n_features)``.
+        data_type (FloatDType | None): Output precision without ``out``.
+            Defaults to the model's precision, which always determines
+            the calculation precision.
+        matrix_type (str): ``"distance"`` (default) or ``"similarity"``.
+        out (FloatArray | None): Optional writable, C-contiguous NumPy array
+            of the result shape. Use native-endian float32 or float64, or
+            float16 on builds with native half precision. The buffer must
+            not overlap ``X`` or ``Y``. Its dtype determines the output dtype.
+            NumPy still parses ``data_type`` before the buffer is checked.
+        Y (DataFrameOrArray | Record | None): Optional second table of shape
+            ``(m, n_features)`` or a single record. A vector or Series counts
+            as one record. When omitted, each row of ``X`` is compared with
+            every row of ``X``.
 
     Returns:
-        FloatArray:
-            Distances or similarities with one row per record in ``X``
-            and one column per record in ``Y``, or in ``X`` when ``Y`` is omitted.
-
-    Note:
-        If fit(X) was not called before computing the matrix, the model will be
-            fitted automatically and a UserWarning will be emitted.
-
-
-    Examples:
-        Basic usage:
-            >>> import numpy as np
-            >>> from gower_metric import Config, Gower
-            >>> from gower_metric.utils.matrix.distance import calculate_matrix
-            >>> data = np.array([[1, 'a'], [2, 'b'], [3, 'a'], [4, 'c']], dtype=object)
-            >>> feature_types = {
-            ...     0: 'ratio_scale_interval',
-            ...     1: 'categorical_nominal',
-            ... }
-            >>> cfg = Config(
-            ...     feature_types=feature_types,
-            ... )
-            >>> gower = Gower(cfg).fit(data)
-            >>> distance_matrix = calculate_matrix(gower, data)
-            >>> similarity_matrix = calculate_matrix(gower, data, matrix_type='similarity')
+        FloatArray: Shape ``(n, n)`` without ``Y``, ``(n, m)`` with a second
+        table or ``(n, 1)`` with one record. The function writes directly
+        into ``out`` and returns that same object when supplied.
 
     Raises:
-        ValueError: If ``X`` or ``Y`` is a scipy sparse matrix, ``matrix_type`` is unknown,
-            ``X`` or ``Y`` has a wrong number of columns or a DataFrame has the
-            columns of ``fit`` in another order.
-        SharedMemoryError: If ``out`` shares memory with ``X`` or ``Y``.
-        TypeError: If ``data_type`` is an integer or bool type and ``out`` is None.
+        ValueError: For SciPy sparse inputs, invalid columns, an unknown
+            matrix type, rejected values, a read-only buffer or an invalid
+            buffer shape, dtype or layout.
+        SharedMemoryError: If ``out`` overlaps an input.
+        TypeError: If ``out`` is not a NumPy array, NumPy cannot parse
+            ``data_type``, or an active numeric column holds complex numbers or an
+            incompatible mix of dates, durations and numbers. Without ``out``,
+            requesting an integer or boolean result also raises this error.
+        NotImplementedError: If automatic fitting requires unavailable
+            native half precision.
+
+    Warns:
+        UserWarning: After automatic fitting on ``X``. The usual fitting
+            and comparison warnings also apply.
+
+    Note:
+        With ``"max_dist"``, a shared row view that can be identified
+        uniquely on both sides counts as the record itself.
+
+        On POSIX builds with OpenMP, a child forked after the engine was
+        imported computes matrices on one thread, even if the parent never
+        computed one. This does not guarantee general fork safety.
+
+    Example:
+        >>> import numpy as np
+        >>> from gower_metric import Config, Gower
+        >>> from gower_metric.utils.matrix.distance import calculate_matrix
+        >>> data = np.array([[0], [1], [2]])
+        >>> gower = Gower(Config(feature_types={0: "numeric"})).fit(data)
+        >>> out = np.empty((3, 1), dtype=np.float32)
+        >>> calculate_matrix(gower, data, Y=[1], out=out) is out
+        True
+        >>> out.ravel().tolist()
+        [0.5, 0.0, 0.5]
+        >>> calculate_matrix(gower, data, matrix_type="similarity").shape
+        (3, 3)
 
     """
     check_dense(X)
