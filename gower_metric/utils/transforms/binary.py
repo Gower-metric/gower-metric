@@ -72,7 +72,7 @@ def _transform_binary(
         try:
             unique = set(values if values.dtype == object else np.unique(values))
             unseen_vals = unique - fitted_vals
-        except (TypeError, ValueError):  # cannot count, report the first below
+        except (TypeError, ValueError, OverflowError):  # report the first below
             unseen_vals = set()
         total_unique = len(fitted_vals) + len(unseen_vals)
 

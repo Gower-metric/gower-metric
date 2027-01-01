@@ -4,6 +4,9 @@
 import math
 import operator
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
+from datetime import timedelta
+from functools import total_ordering
 from typing import Any, Literal, get_args
 
 import numpy as np
@@ -36,6 +39,36 @@ BinaryValueOrders = Mapping[Any, Sequence[object]]
 MAX_BINARY_UNIQUE_VALUES = 2
 
 
+@total_ordering
+@dataclass(frozen=True, slots=True)
+class DurationLabel:
+    """Keep durations distinct from numeric labels with the same tick count."""
+
+    calendar: bool
+    value: Any
+    use_count: bool = field(default=False, compare=False)
+
+    def __lt__(self, other: object) -> bool:
+        """Sort durations before numbers and keep calendar units together."""
+        if not isinstance(other, DurationLabel):
+            return True
+        return (self.calendar, self.value) < (other.calendar, other.value)
+
+    def __repr__(self) -> str:
+        """Show the input label in diagnostics."""
+        return repr(self.value)
+
+
+def duration_label(value: object) -> object:
+    """Keep months and years separate from fixed durations and numbers."""
+    if not isinstance(value, (np.timedelta64, timedelta)):
+        return value
+    unit = (
+        np.datetime_data(value.dtype)[0] if isinstance(value, np.timedelta64) else None
+    )
+    return DurationLabel(unit in ("M", "Y"), value)
+
+
 def check_binary_values(
     binary_type: str,
     col_idx: object,
@@ -51,8 +84,9 @@ def check_binary_values(
         raise ValueError(msg)
 
     try:
-        unique = len(set(values))
-    except (TypeError, ValueError) as error:
+        # A NumPy duration may compare equal to its integer tick count.
+        unique = len(set(map(duration_label, values)))
+    except (TypeError, ValueError, OverflowError) as error:
         msg = (
             f"Binary {binary_type} values for column {col_idx} "
             "must be hashable and comparable."

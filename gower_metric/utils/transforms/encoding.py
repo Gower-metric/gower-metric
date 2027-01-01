@@ -12,6 +12,7 @@ import numpy as np
 import pandas as pd
 
 from gower_metric._typing import AnyArray, FittedEncoder, FloatArray, FloatDType
+from gower_metric.core.config import DurationLabel
 from gower_metric.utils.to_array import as_labels
 
 if TYPE_CHECKING:
@@ -49,18 +50,27 @@ def own_codes(values: Iterable[object]) -> dict[object, float] | None:
     return codes
 
 
+class _DurationCodes(dict[object, float]):
+    """A mapping that needs duration labels separated from numbers on lookup."""
+
+
 def label_codes(values: Iterable[object], dtype: FloatDType) -> dict[object, float]:
     """Reserve numeric labels first, keeping the declared order of binary states."""
     keys = list(values)
+    if keys and isinstance(first := keys[0], DurationLabel) and first.use_count:
+        return {k: _number(k.value) for k in keys if isinstance(k, DurationLabel)}
     numbers = own_codes(keys)
     if numbers is not None:
         return numbers
-    result = {key: float(i) for i, key in enumerate(keys)}
+    result: dict[object, float] = (
+        _DurationCodes() if any(isinstance(k, DurationLabel) for k in keys) else {}
+    )
     exact = any(isinstance(v, (Decimal, Fraction)) for v in keys)
     used: set[float] = set()
     pending = []
     with np.errstate(over="ignore", under="ignore"):
-        for key in keys:
+        for i, key in enumerate(keys):
+            result[key] = float(i)
             if not isinstance(key, (*_NUMBERS, Decimal, Fraction)) or isinstance(
                 key,
                 np.timedelta64,
@@ -159,6 +169,8 @@ def find_codes(
     data_type: FloatDType,
 ) -> FloatArray:
     """Give the code of each value, or NaN if it is not a label."""
+    if isinstance(codes, _DurationCodes):
+        values = as_labels(values, lookup=True, separate_durations=True)
     if values.dtype.kind in "mM":  # the labels may be pandas or NumPy dates
         where, dates = pd.factorize(values)
         pairs = zip(pd.Series(dates).astype(object), dates, strict=True)
@@ -171,14 +183,17 @@ def find_codes(
             count=len(values),
         )
         left = np.flatnonzero(np.isnan(found))
-    except (TypeError, ValueError):  # some cells cannot be hashed or compared
+    except (TypeError, ValueError, OverflowError):  # unhashable or incomparable
         found = np.full(len(values), np.nan, dtype=data_type)
         ask = []
         for i, value in enumerate(values):
-            with suppress(TypeError, ValueError):
+            try:
                 found[i] = _find_code(value, codes)
-                if np.isnan(found[i]):
-                    ask.append(i)
+            except (TypeError, ValueError, OverflowError):
+                if not isinstance(value, (np.datetime64, np.timedelta64)):
+                    continue
+            if np.isnan(found[i]):
+                ask.append(i)
         left = np.asarray(ask, dtype=np.intp)
     cells: AnyArray = values[left]
     if left.size and labels is None and cells.dtype.kind in "iu":
@@ -263,10 +278,10 @@ def restore_fractions(model: "Gower", j: int, values: AnyArray) -> FloatArray | 
 
 
 def label_repr(value: object) -> str:
-    """Keep the unseen-value policy even if an integer has too many digits."""
+    """Keep the unseen-value policy even for huge integers or dates."""
     try:
         return repr(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return f"<{type(value).__name__}>"
 
 
@@ -274,7 +289,7 @@ def label_list(values: Iterable[object], *, sort: bool = False) -> str:
     """List labels in a diagnostic, including unhashable cells."""
     try:
         return repr(sorted(values, key=str) if sort else [*dict.fromkeys(values)])
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return f"[{', '.join(map(label_repr, values))}]"
 
 

@@ -630,6 +630,144 @@ def test_time_labels_match_python_objects(unit: str) -> None:
         assert gower(data[0], data[1]) == 1
 
 
+@pytest.mark.parametrize("unit", ["D", "ns"])
+@pytest.mark.parametrize("kind", ["M8", "m8"])
+@pytest.mark.parametrize("feature", ["categorical_nominal", "binary_symmetric"])
+def test_scaled_time_labels_match_pandas(kind: str, feature: str, unit: str) -> None:
+    dates = np.array([-1, 2], dtype=f"{kind}[2{unit}]")
+    boxed = np.array([[v] for v in dates], dtype=object)
+    frame = pd.DataFrame({0: np.array([-2, 4], dtype=f"{kind}[{unit}]")})
+    options: dict[str, Any] = {f"handle_unseen_{feature}": "missing"}
+    model = Gower(Config(feature_types={0: feature}, **options))
+    for train in (boxed, frame):
+        model.fit(train)
+        np.testing.assert_array_equal(model.transform(boxed), [[0], [1]])
+        np.testing.assert_array_equal(model.transform(frame), [[0], [1]])
+        matrix = calculate_matrix(model, boxed, Y=frame)
+        np.testing.assert_array_equal(matrix, [[0, 1], [1, 0]])
+        assert model(boxed[0], frame.iloc[0]) == 0
+        unseen = np.array([[1], ["NaT"]], dtype=f"{kind}[2{unit}]")
+        np.testing.assert_array_equal(model.transform(unseen), [[np.nan], [np.nan]])
+
+
+@pytest.mark.parametrize("unit", ["M", "Y"])
+def test_scaled_time_labels_keep_calendar_units(unit: str) -> None:
+    scaled = np.array([[1], [2]], dtype=f"m8[2{unit}]")
+    plain = np.array([[2], [4]], dtype=f"m8[{unit}]")
+    model = Gower(Config(feature_types={0: "categorical_nominal"}))
+    np.testing.assert_array_equal(model.fit_transform(scaled), [[2], [4]])
+    np.testing.assert_array_equal(model.transform(plain), [[2], [4]])
+
+
+@pytest.mark.parametrize("feature", ["categorical_nominal", "binary_symmetric"])
+def test_scaled_time_labels_distinguish_months_from_years(feature: str) -> None:
+    months = np.array(1, dtype="m8[2M]")[()]
+    years = np.timedelta64(2, "Y")
+    mixed = np.array([[months], [years]], dtype=object)
+    model = Gower(Config(feature_types={0: feature})).fit(mixed)
+    np.testing.assert_array_equal(model.transform(mixed), [[0], [1]])
+    assert model(mixed[0], mixed[1]) == 1
+    twelve = np.timedelta64(12, "M")
+    one = np.timedelta64(1, "Y")
+    for pair in ((twelve, one), (one, twelve)):
+        same = np.array([[pair[0]], [pair[1]], [np.timedelta64(24, "M")]], object)
+        np.testing.assert_array_equal(model.fit_transform(same), [[0], [0], [1]])
+
+
+@pytest.mark.parametrize("unit", ["M", "Y", "ns", "D"])
+@pytest.mark.parametrize(
+    "feature",
+    ["categorical_nominal", "binary_symmetric", "binary_asymmetric"],
+)
+def test_scaled_time_label_beside_a_number(unit: str, feature: str) -> None:
+    scaled = np.array(1, dtype=f"m8[2{unit}]")[()]
+    plain = np.array(2, dtype=f"m8[{unit}]")[()]
+    options: dict[str, Any] = {}
+    if feature == "binary_asymmetric":
+        options["binary_asymmetric_value_order"] = {0: [plain, 2]}
+    model = Gower(Config(feature_types={0: feature}, **options))
+    data = np.array([[scaled], [2]], dtype=object)
+    np.testing.assert_array_equal(model.fit_transform(data), [[0], [2]])
+    np.testing.assert_array_equal(model.transform([[plain], [2]]), [[0], [2]])
+    assert model(data[0], data[1]) == 1
+    assert calculate_matrix(model, data)[0, 1] == 1
+
+
+def test_scaled_time_labels_keep_binary_order() -> None:
+    labels = list(np.array([2, 1], dtype="m8[2ns]"))
+    config = Config(
+        feature_types={0: "binary_asymmetric"},
+        binary_asymmetric_value_order={0: labels},
+    )
+    frame = pd.DataFrame({0: pd.to_timedelta([2, 4], unit="ns")})
+    model = Gower(config).fit(frame)
+    np.testing.assert_array_equal(model.transform(frame), [[1], [0]])
+    np.testing.assert_array_equal(model.transform([[v] for v in labels]), [[0], [1]])
+
+
+@pytest.mark.parametrize(
+    "months",
+    [np.timedelta64(2, "M"), np.array(1, dtype="m8[2M]")[()]],
+)
+def test_scaled_time_labels_separate_months_and_nanoseconds(months: Any) -> None:
+    labels = [months, pd.Timedelta(2, "ns")]
+    config = Config(
+        feature_types={0: "binary_asymmetric"},
+        binary_asymmetric_value_order={0: labels},
+    )
+    model = Gower(config).fit([[labels[1]]])
+    np.testing.assert_array_equal(model.transform([[v] for v in labels]), [[0], [1]])
+
+
+def test_scaled_time_labels_in_an_unseen_unit() -> None:
+    config = Config(
+        feature_types={0: "categorical_nominal"},
+        handle_unseen_categorical_nominal="missing",
+    )
+    months = np.array([[1], [2]], dtype="m8[2M]")
+    nanos = np.array([[2], [4]], dtype="m8[ns]")
+    for train, query in ((months, nanos), (nanos, months)):
+        model = Gower(config).fit(train)
+        np.testing.assert_array_equal(model.transform(query), [[np.nan], [np.nan]])
+
+
+@pytest.mark.parametrize("kind", ["M8", "m8"])
+@pytest.mark.parametrize("unit", ["2ns", "2000ps", "2ps"])
+def test_scaled_time_labels_do_not_overflow_into_nat(kind: str, unit: str) -> None:
+    values = np.array([[-(2**62)], [0]], dtype=f"{kind}[{unit}]")
+    model = Gower(Config(feature_types={0: "categorical_nominal"}))
+    with pytest.raises(ValueError, match=r"int64.*coarser unit"):
+        model.fit(values)
+    valid = np.array([[-(2**62)], [0]], dtype=f"{kind}[1000ps]")
+    np.testing.assert_array_equal(model.fit_transform(valid), [[0], [1]])
+
+
+@pytest.mark.parametrize("feature", ["categorical_nominal", "binary_symmetric"])
+def test_unseen_scaled_time_label_outside_int64(feature: str) -> None:
+    options: dict[str, Any] = {f"handle_unseen_{feature}": "warning"}
+    model = Gower(Config(feature_types={0: feature}, **options))
+    model.fit(np.array([[0], [2]], dtype="M8[ns]"))
+    query = np.array([[-(2**62)], [1]], dtype="M8[2ns]")
+    with pytest.warns(UserWarning, match="Treating as missing"):
+        np.testing.assert_array_equal(model.transform(query), [[np.nan], [1]])
+    model.fit(np.array([[0], [2]], dtype=object))
+    with pytest.warns(UserWarning, match="Treating as missing"):
+        np.testing.assert_array_equal(model.transform(query[:1]), [[np.nan]])
+
+
+def test_scaled_time_labels_beside_an_unhashable_cell() -> None:
+    config = Config(
+        feature_types={0: "categorical_nominal"},
+        handle_unseen_categorical_nominal="missing",
+    )
+    a, b = np.array([0, 4], dtype="m8[2ps]")
+    model = Gower(config).fit([[a], [b]])
+    np.testing.assert_array_equal(
+        model.transform([[a], [b], [[2]]]),
+        [[0], [4], [np.nan]],
+    )
+
+
 @pytest.mark.parametrize("kind", ["M8", "m8"])
 def test_cached_times_keep_their_unit(kind: str) -> None:
     days = np.array([[0], [2**62]], dtype=f"{kind}[D]")

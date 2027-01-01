@@ -15,6 +15,7 @@ import pandas as pd
 from numpy.ma import MaskedArray
 
 from gower_metric._typing import AnyArray, DataFrameOrArray, ObjectArray, Record
+from gower_metric.core.config import DurationLabel, duration_label
 
 TABLE_NDIM = 2
 _MANY_FORMS = (date, np.datetime64, timedelta, np.timedelta64, Decimal, Fraction)
@@ -356,24 +357,43 @@ def is_same(a: object, b: object, *, record: bool = False) -> bool:
     return False
 
 
-def _as_label(value: Any) -> object:
-    """Give a label the form its equals have."""
-    with suppress(ValueError, OverflowError):  # too large, in months or not text
-        if isinstance(value, (np.datetime64, np.timedelta64)):
-            unit, step = np.datetime_data(value.dtype)
+def _time_label(value: Any, *, lookup: bool) -> object:
+    """Expand units such as 2D before pandas compares the label."""
+    original = value
+    if isinstance(value, (np.datetime64, np.timedelta64)):
+        unit, step = np.datetime_data(value.dtype)
+        if step != 1 or unit in PER_NS:
+            ticks = int(value.astype(np.int64)) * step
+            if unit in PER_NS and not ticks % PER_NS[unit]:
+                ticks //= PER_NS[unit]
+                unit = "ns"
+            if abs(ticks) > np.iinfo(np.int64).max:  # includes the NaT sentinel
+                if lookup:
+                    return None
+                msg = f"Time label exceeds int64 in {unit}. Use a coarser unit."
+                raise ValueError(msg)
             if unit in PER_NS:
-                whole, part = divmod(int(value.astype(np.int64)) * step, PER_NS[unit])
-                if part:
-                    return value
-                value = type(value)(whole, "ns")
-        if isinstance(value, (date, np.datetime64)):
-            day = pd.Timestamp(value)
-            day = day if day.tz is None else day.tz_convert("UTC")
-            if MINYEAR <= day.year <= MAXYEAR:
-                return day
-            return day.asm8 if day.tz is None else value
+                return value
+            value = np.int64(ticks).view(f"{value.dtype.kind}8[{unit}]")
+        if isinstance(value, np.timedelta64) and unit in ("M", "Y"):
+            return DurationLabel(calendar=True, value=value)
+    with suppress(ValueError, OverflowError):  # outside the pandas range
         if isinstance(value, (timedelta, np.timedelta64)):
             return pd.Timedelta(value)
+        day = pd.Timestamp(value)
+        day = day if day.tz is None else day.tz_convert("UTC")
+        if MINYEAR <= day.year <= MAXYEAR:
+            return day
+        if day.tz is None:
+            original = day.asm8
+    return original
+
+
+def _as_label(value: Any, *, lookup: bool = False) -> object:
+    """Give a label the form its equals have."""
+    if isinstance(value, (date, np.datetime64, timedelta, np.timedelta64)):
+        return _time_label(value, lookup=lookup)
+    with suppress(ValueError, OverflowError):
         if isinstance(value, (Decimal, Fraction)):
             number = float(value)
             number = int(value) if number.is_integer() else number
@@ -388,23 +408,61 @@ def as_labels(
     kinds: type | tuple[type, ...] = _MANY_FORMS,
     *,
     lookup: bool = False,
+    separate_durations: bool = False,
 ) -> AnyArray:
     """Give equal labels of the given kinds one form."""
-    if values.dtype.str.endswith("[ns]") and kinds is _MANY_FORMS:
+    if (
+        values.dtype.str.endswith("[ns]")
+        and kinds is _MANY_FORMS
+        and not separate_durations
+    ):
         where, dates = pd.factorize(values, use_na_sentinel=False)
         return pd.Series(dates).to_numpy(dtype=object)[where]
-    if not any(issubclass(t, kinds) for t in {*map(type, values)}):
+    types = {*map(type, values)}
+    if not any(issubclass(t, kinds) for t in types):
         return values
-    forms = (_as_label(v) if isinstance(v, kinds) else v for v in values)
+    forms = (_as_label(v, lookup=lookup) if isinstance(v, kinds) else v for v in values)
     labels = np.fromiter(forms, dtype=object)
-    # Fitting compares the labels with each other. pandas cannot compare a
-    # whole nanosecond with a fraction of one. A lookup needs only one label.
+    if (
+        not lookup
+        and kinds is _MANY_FORMS
+        and any(issubclass(t, (np.timedelta64, timedelta)) for t in types)
+    ):
+        separate_durations |= any(
+            issubclass(t, (int, float, np.number, np.bool_, Decimal, Fraction))
+            for t in types - {np.timedelta64}
+        ) or (
+            np.timedelta64 in types
+            and any(isinstance(v, DurationLabel) for v in labels)
+        )
+    if separate_durations:
+        # Decide before deduplication: 12 months and 1 year compare equal.
+        first = labels[0] if labels.size else None
+        if (
+            not lookup
+            and isinstance(first, DurationLabel)
+            and first.calendar
+            and all(
+                isinstance(v, DurationLabel) and v.value.dtype == first.value.dtype
+                for v in labels
+            )
+        ):
+            for i, v in enumerate(labels):
+                labels[i] = DurationLabel(calendar=True, value=v.value, use_count=True)
+            return labels
+        for i, v in enumerate(labels):
+            labels[i] = duration_label(v)
+        return labels
+    # Keep one form when pandas cannot compare all labels during fit.
     if (
         not lookup
         and kinds is _MANY_FORMS
         and any(
             isinstance(v, (np.datetime64, np.timedelta64))
-            and np.datetime_data(v.dtype)[0] in PER_NS
+            and (
+                np.datetime_data(v.dtype)[0] in PER_NS
+                or np.datetime_data(v.dtype)[1] != 1
+            )
             for v in labels
         )
     ):
