@@ -15,42 +15,20 @@ repos:
         pass_filenames: false
         files: ^gower_metric/cpp/.*\.(cpp|hpp)$
 
-  - repo: local
-    hooks:
-      - id: derive-license-header
-        name: derive license header from LICENSE.txt
-        language: system
-        pass_filenames: false
-        always_run: true
-        entry: >-
-          bash -c 'printf "%s\nSPDX-License-Identifier: %s\n"
-          "$(grep -m1 ^Copyright LICENSE.txt)"
-          "$(sed -n "1s/ License$//p" LICENSE.txt)"
-          > .license-header.generated.txt'
-
-  - repo: https://github.com/Lucas-C/pre-commit-hooks
-    rev: v1.5.6
-    hooks:
       - id: insert-license
         name: insert license (Python)
+        language: python
+        entry: python .github/hooks/insert_license.py
+        types: [text]
         files: \.py$
-        args:
-          - --license-filepath
-          - .license-header.generated.txt
-          - --use-current-year
-          - --comment-style
-          - "#"
 
       - id: insert-license
         alias: insert-license-cpp
         name: insert license (C++)
+        language: python
+        entry: python .github/hooks/insert_license.py
+        types: [text]
         files: ^gower_metric/cpp/.*\.(cpp|hpp)$
-        args:
-          - --license-filepath
-          - .license-header.generated.txt
-          - --use-current-year
-          - --comment-style
-          - "//"
 
   - repo: https://github.com/astral-sh/ruff-pre-commit
     rev: v0.16.1

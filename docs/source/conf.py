@@ -1,4 +1,4 @@
-# Copyright (c) 2025 - 2026 the gower-metric developers
+# Copyright (c) 2027 the gower-metric developers
 # SPDX-License-Identifier: MIT
 
 import subprocess
@@ -8,7 +8,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path("..").resolve()))
 
 project = "Gower-metric"
-copyright = "2025 & 2026, gower-metric developers"  # noqa: A001
+copyright = "2027, gower-metric developers"  # noqa: A001
 author = "gower-metric developers"
 
 release = "0.1.0a1"

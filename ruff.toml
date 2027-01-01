@@ -37,6 +37,7 @@ ignore = [
 
 [lint.per-file-ignores]
 "**/*.ipynb" = ["CPY001"]
+".github/hooks/insert_license.py" = ["INP001"]
 
 "examples/**" = [
     "D101",

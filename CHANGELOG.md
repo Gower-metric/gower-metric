@@ -9,6 +9,7 @@
 
 ### Changed
 
+- Updated copyright notices to 2027 and synced source headers with `LICENSE.txt`.
 - Updated the matrix example and references.
 - Clarified setup, testing and documentation builds.
 - Simplified dependency groups and removed unused development tools.

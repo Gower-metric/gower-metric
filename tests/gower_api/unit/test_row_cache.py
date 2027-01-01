@@ -1,4 +1,4 @@
-# Copyright (c) 2025 - 2026 the gower-metric developers
+# Copyright (c) 2027 the gower-metric developers
 # SPDX-License-Identifier: MIT
 
 """Behaviour tests for the per-record encode cache used by ``Gower.__call__``."""

@@ -1,4 +1,4 @@
-# Copyright (c) 2025 - 2026 the gower-metric developers
+# Copyright (c) 2027 the gower-metric developers
 # SPDX-License-Identifier: MIT
 
 """The float16 native classes are optional; without them float16 is reported missing."""

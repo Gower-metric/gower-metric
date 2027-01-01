@@ -1,4 +1,4 @@
-# Copyright (c) 2025 - 2026 the gower-metric developers
+# Copyright (c) 2027 the gower-metric developers
 # SPDX-License-Identifier: MIT
 
 """Exact reference for Gower (1971), https://doi.org/10.2307/2528823."""

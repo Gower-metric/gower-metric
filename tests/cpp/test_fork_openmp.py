@@ -1,4 +1,4 @@
-# Copyright (c) 2025 - 2026 the gower-metric developers
+# Copyright (c) 2027 the gower-metric developers
 # SPDX-License-Identifier: MIT
 
 """A forked child must not hang if another library used OpenMP before the fork."""
