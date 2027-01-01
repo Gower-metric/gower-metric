@@ -3,6 +3,7 @@
 
 """Compatibility tests for the ``calculate_matrix`` entry point."""
 
+import mmap
 import sys
 import threading
 from contextvars import ContextVar
@@ -389,6 +390,88 @@ class TestOutBufferValidation:
         assert calculate_matrix(gower, X, out=out) is out
         assert_array_equal(out, [[0, 1], [1, 0]])
         assert_array_equal(X, [[1], [0]])
+
+    @pytest.mark.parametrize("side", ["X", "Y", "view", "mask"])
+    def test_out_overlaps_another_mmap(self, tmp_path: Path, side: str) -> None:
+        clean = np.arange(3.0).reshape(3, 1)
+        gower = Gower(Config(feature_types={0: "numeric"})).fit(clean)
+        page = mmap.ALLOCATIONGRANULARITY
+        with (tmp_path / "data").open("w+b") as file:
+            file.truncate(2 * page)
+            with (
+                mmap.mmap(file.fileno(), page, offset=page) as src,
+                mmap.mmap(file.fileno(), 0) as dest,
+                memoryview(src)[:24].cast("d", shape=(3, 1)) as view,
+            ):
+                out = np.ndarray((3, 3), np.float64, buffer=dest, offset=page)
+                data = np.ndarray(clean.shape, np.float64, buffer=src)
+                if side == "mask":
+                    mask = np.ndarray(out.shape, bool, src, 7, (24, 8))
+                    out = np.ma.array(out, mask=mask, copy=False)
+                else:
+                    data[:] = clean
+                X = data if side == "X" else clean
+                Y = data if side == "Y" else clean
+                before = src[:]
+                with pytest.raises(SharedMemoryError):
+                    calculate_matrix(gower, view if side == "view" else X, Y=Y, out=out)
+                assert src[:] == before
+
+    @pytest.mark.skipif(
+        sys.platform not in {"darwin", "linux", "win32"},
+        reason="needs mapping metadata",
+    )
+    def test_mmap_output_in_a_gap_or_private_copy(self, tmp_path: Path) -> None:
+        with (tmp_path / "data").open("w+b") as file:
+            file.truncate(64)
+            with (
+                mmap.mmap(file.fileno(), 0) as src,
+                mmap.mmap(file.fileno(), 0) as dest,
+                mmap.mmap(file.fileno(), 0, access=mmap.ACCESS_COPY) as private,
+            ):
+                X = np.ndarray(
+                    (2, 1),
+                    np.float64,
+                    buffer=src,
+                    offset=48,
+                    strides=(-48, 8),
+                )
+                X[:] = [[1], [0]]
+                gower = Gower(Config(feature_types={0: "numeric"})).fit(X)
+                if sys.platform != "win32":  # Windows cannot verify file offsets.
+                    gap = np.ndarray((2, 2), np.float64, dest, 8)
+                    assert calculate_matrix(gower, X, out=gap) is gap
+                    assert_array_equal(gap, [[0, 1], [1, 0]])
+                out = np.ndarray((2, 2), np.float64, private, 24)
+                for _ in range(2):  # Reuse the mapping after a private write.
+                    assert calculate_matrix(gower, X, out=out) is out
+                    assert_array_equal(out, [[0, 1], [1, 0]])
+                    assert_array_equal(X, [[1], [0]])
+                overlap = np.ndarray((2, 2), np.float64, dest, 24)
+                with pytest.raises(SharedMemoryError):
+                    calculate_matrix(gower, X, out=overlap)
+
+    def test_unknown_mmap_identity(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.setattr(distance, "_mapped_file", lambda _: (None, None, False))
+        with (tmp_path / "data").open("w+b") as file:
+            file.truncate(80)
+            with (
+                mmap.mmap(file.fileno(), 0) as src,
+                mmap.mmap(file.fileno(), 0) as dest,
+            ):
+                X = np.ndarray((2, 1), np.float64, buffer=src)
+                X[:] = [[1], [0]]
+                gower = Gower(Config(feature_types={0: "numeric"})).fit(X)
+                out = np.ndarray((2, 2), np.float64, buffer=dest, offset=16)
+                with pytest.raises(SharedMemoryError, match=r"np\.empty"):
+                    calculate_matrix(gower, X, out=out)
+                same = np.ndarray(out.shape, out.dtype, buffer=src, offset=16)
+                assert calculate_matrix(gower, X, out=same) is same
+                assert_array_equal(same, [[0, 1], [1, 0]])
 
     @pytest.mark.skipif(
         sys.platform not in {"darwin", "linux"},

@@ -7,7 +7,7 @@ import numpy
 from numpy.typing import NDArray
 
 
-def _mapped_file(arg: int, /) -> tuple[int, int] | None: ...
+def _mapped_file(arg: int, /) -> tuple[tuple[int, int] | None, int | None, bool]: ...
 
 
 class CppConfigData:

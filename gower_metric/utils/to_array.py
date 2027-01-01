@@ -11,6 +11,7 @@ from datetime import MAXYEAR, MINYEAR, date, datetime, timedelta
 from decimal import Decimal
 from fractions import Fraction
 from itertools import chain
+from mmap import mmap
 from typing import Any, TypeGuard
 
 import numpy as np
@@ -47,7 +48,7 @@ def is_sequence(data: object) -> TypeGuard[Sequence[Any]]:
 class _ArrayView:
     """Keep the original array visible for overlap checks on file mappings."""
 
-    def __init__(self, base: AnyArray, array: AnyArray) -> None:
+    def __init__(self, base: AnyArray | mmap, array: AnyArray) -> None:
         self.base = base
         self.array = array
         self.__array_interface__ = array.__array_interface__
@@ -87,7 +88,7 @@ def buffer_array(view: "memoryview[Any]") -> AnyArray:
         owner = root = view.obj
         while type(root) is np.ndarray:
             root = root.base
-        if root is not None and isinstance(owner, np.ndarray):
+        if root is not None and isinstance(owner, (np.ndarray, mmap)):
             # A buffer export hides the original mapping from out validation.
             mapped = np.asarray(_ArrayView(owner, array), copy=False)
             return mapped if mapped.dtype == array.dtype else mapped.view(array.dtype)

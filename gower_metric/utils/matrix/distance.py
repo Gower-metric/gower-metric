@@ -9,6 +9,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar, copy_context
 from enum import Enum
 from itertools import chain
+from mmap import mmap
 from pathlib import Path
 from typing import cast
 
@@ -362,48 +363,67 @@ def _as_native_matrix(
         return as_native(arr, X if record is None else record, model)
 
 
-def _array_base(array: AnyArray) -> AnyArray:
+def _file_mapping(array: AnyArray) -> AnyArray | None:
     """Find the original mapping, even under a view or a memoryview."""
+    if not array.size:
+        return None
     while True:
         base = array.base
         if isinstance(base, memoryview):
             base = base.obj
-        elif not isinstance(base, np.ndarray):  # as_strided wraps the base
+        elif not isinstance(base, (np.ndarray, mmap)):  # as_strided wraps the base
             base = getattr(base, "base", None)
         if not isinstance(base, np.ndarray) or base is array:
-            return array
+            break
         array = base
+    if isinstance(array, np.memmap) and array.offset is not None:
+        return array
+    if isinstance(base, mmap):
+        return np.ndarray(len(base), dtype=np.uint8, buffer=base)
+    return None
 
 
 def _shares_file(out: FloatArray, table: AnyArray) -> bool:
     """Check the bytes of a second mapping that the contiguous output would write."""
-    target = _array_base(out)
-    if not isinstance(target, np.memmap) or target.mode == "c" or target.offset is None:
+    target = _file_mapping(out)
+    if target is None or (isinstance(target, np.memmap) and target.mode == "c"):
         return False
-    source = _array_base(table)
-    if not isinstance(source, np.memmap) or source.offset is None:
+    source = _file_mapping(table)
+    if source is None or source.base is target.base:
         return False
-    first = _mapped_file(source.ctypes.data)
-    second = _mapped_file(target.ctypes.data)
-    if first is not None and second is not None:
-        if first != second:
-            return False
+    target_id, target_offset, private = _mapped_file(target.ctypes.data)
+    if private:
+        return False
+    source_id, source_offset, _ = _mapped_file(source.ctypes.data)
+    unknown = "Cannot rule out overlapping file mappings. Use np.empty for out."
+    if source_id is not None and target_id is not None:
+        same = source_id == target_id
+    elif not isinstance(source, np.memmap) or not isinstance(target, np.memmap):
+        raise SharedMemoryError(unknown)
     elif source.filename is None or target.filename is None:
         return False
-    elif source.filename != target.filename:
+    elif source.filename == target.filename:
+        same = True
+    else:
         try:
             path = Path(os.fsdecode(source.filename))
             same = path.samefile(os.fsdecode(target.filename))
         except OSError:  # the file may no longer have its original name
             same = False
-        if not same:
-            return False
+    if not same:
+        return False
 
+    if isinstance(source, np.memmap):
+        source_offset = source.offset
+        source = np.ndarray(source.nbytes, dtype=np.uint8, buffer=source)
+    if isinstance(target, np.memmap):
+        target_offset = target.offset
+    if source_offset is None or target_offset is None:
+        raise SharedMemoryError(unknown)
     start = (
-        int(target.offset) + out.ctypes.data - target.ctypes.data - int(source.offset)
+        int(target_offset) + out.ctypes.data - target.ctypes.data - int(source_offset)
     )
-    mapped = np.ndarray(source.nbytes, dtype=np.uint8, buffer=source)
-    return np.shares_memory(table, mapped[max(0, start) : max(0, start + out.nbytes)])
+    return np.shares_memory(table, source[max(0, start) : max(0, start + out.nbytes)])
 
 
 def _shares_memory(
@@ -501,7 +521,7 @@ def _validate_out(
     Raises:
         TypeError: If ``out`` is not a NumPy array.
         ValueError: If the buffer is invalid or has masked entries.
-        SharedMemoryError: If ``out`` overlaps ``X``, ``Y`` or its own mask.
+        SharedMemoryError: If ``out`` may overlap ``X``, ``Y`` or its own mask.
 
     """
     if not isinstance(out, np.ndarray):
@@ -701,7 +721,8 @@ def calculate_matrix(
         ValueError: For SciPy sparse inputs, invalid columns, an unknown
             matrix type, rejected values, masked entries in ``out``, a read-only
             buffer or an invalid buffer shape, dtype or layout.
-        SharedMemoryError: If ``out`` overlaps an input or its own mask.
+        SharedMemoryError: If ``out`` overlaps an input or its own mask, or if
+            overlap with a separate ``mmap`` cannot be ruled out.
         TypeError: If ``out`` is not a NumPy array, NumPy cannot parse
             ``data_type``, or an active numeric column holds complex numbers or an
             incompatible mix of dates, durations and numbers. Without ``out``,

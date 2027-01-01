@@ -21,6 +21,7 @@
 
 ### Fixed
 
+- Reject overlapping or unverifiable `mmap` buffers before writing to `out`.
 - Keep shared `memoryview` inputs valid during concurrent reads without the GIL.
 - Fixed Pyright errors in input handling and native configuration.
 - Round decimal, fractional and text inputs directly to float32.
