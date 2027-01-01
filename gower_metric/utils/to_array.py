@@ -221,6 +221,12 @@ def _row_buffers(frame: pd.DataFrame) -> Iterable[AnyArray]:
             yield np.asarray(getattr(values, "asi8", values))
 
 
+def _single_block(frame: pd.DataFrame) -> object:
+    """Return the sole data block when a pandas row can be a view."""
+    blocks = getattr(getattr(frame, "_mgr", None), "arrays", None)
+    return blocks[0] if blocks and len(blocks) == 1 else None
+
+
 def row_buffers(a: pd.DataFrame, b: pd.DataFrame) -> list[tuple[AnyArray, AnyArray]]:
     """Pair views only when both frames interpret the stored values the same way."""
     if not a.dtypes.equals(b.dtypes) or any(
@@ -228,8 +234,7 @@ def row_buffers(a: pd.DataFrame, b: pd.DataFrame) -> list[tuple[AnyArray, AnyArr
         for x, y in zip(a.dtypes, b.dtypes, strict=True)
     ):
         return []
-    blocks = (getattr(getattr(f, "_mgr", None), "arrays", None) for f in (a, b))
-    if all(v and len(v) == 1 and isinstance(v[0], np.ndarray) for v in blocks):
+    if all(isinstance(_single_block(f), np.ndarray) for f in (a, b)):
         return [(a.to_numpy(copy=False), b.to_numpy(copy=False))]
     return list(zip(_row_buffers(a), _row_buffers(b), strict=True))
 
@@ -248,8 +253,39 @@ def row_name(label: Any) -> tuple[type, object]:
     return type(label), None if pd.isna(label) else label
 
 
-def is_same(a: object, b: object) -> bool:
+def is_row_array(value: object) -> TypeGuard[AnyArray]:
+    """Limit row indexing to arrays with known view semantics."""
+    return type(value) in (np.ndarray, np.memmap, MaskedArray)
+
+
+def _record_view(value: object) -> object:
+    """Compare a single row with a vector without dropping its mask or name."""
+    if is_sequence(value) and len(value) == 1:
+        row = value[0]
+        if is_sequence(row) or (
+            isinstance(row, (np.ndarray, pd.Series, memoryview)) and row.ndim == 1
+        ):
+            value = row
+    if isinstance(value, memoryview):
+        value = np.asarray(value, copy=False)
+    if is_row_array(value) and value.ndim == TABLE_NDIM and len(value) == 1:
+        return value[0]
+    return value
+
+
+def is_same(a: object, b: object, *, record: bool = False) -> bool:
     """Tell whether both are one object, or one part of an array."""
+    if record and (a is not b or isinstance(a, tuple)):
+        a, b = _record_view(a), _record_view(b)
+        if type(a) is pd.Series and type(b) is pd.DataFrame:
+            a, b = b, a
+        if (
+            type(a) is pd.DataFrame
+            and type(b) is pd.Series
+            and len(a) == 1
+            and _single_block(a) is not None
+        ):
+            a = a.iloc[0]
     if a is b:  # two records may share one tuple, None or NaN
         return hasattr(a, "__setitem__") and a is not np.ma.masked
     if type(a) is type(b) is pd.DataFrame and len(a) == len(b) == 1:
@@ -269,7 +305,7 @@ def is_same(a: object, b: object) -> bool:
         a = np.asarray(a)
     if type(b) is np.memmap:
         b = np.asarray(b)
-    if type(a) is type(b) is np.ndarray and np.may_share_memory(a, b):
+    if type(a) is np.ndarray and type(b) is np.ndarray and np.may_share_memory(a, b):
         # A read-only view or a different step on a singleton axis visits the same cells.
         return (
             a.ctypes.data == b.ctypes.data

@@ -143,9 +143,82 @@ def test_max_dist_recognises_read_only_views_and_checks_the_mask() -> None:
 
     masked = np.ma.masked_invalid(data, copy=False)
     assert gower(masked[2], masked[2]) == 0
+    assert gower(masked[2:], masked[2]) == 0
     other = np.ma.array(data, mask=False)
     other[2, 0] = np.ma.masked
     assert gower(masked[2], other[2]) == 1
+    assert gower(masked[2:], other[2]) == 1
+
+
+def test_max_dist_matches_a_vector_to_its_one_row_view() -> None:
+    data = np.array([[0, 0], [1, 1], [0, np.nan]], dtype=np.float32)
+    cfg = Config(
+        feature_types={0: "numeric", 1: "numeric"},
+        missing_strategy="max_dist",
+    )
+    gower = Gower(cfg).fit(data)
+    assert gower(data[2], data[2:]) == 0
+    assert calculate_similarity(gower, data[2:], data[2]) == 1
+    assert gower(data[2], data[2:].copy()) == 0.5
+    frame = pd.DataFrame(data)
+    assert gower(frame.iloc[2], frame.iloc[2:]) == 0
+    assert gower(frame.iloc[2:], frame.iloc[2].rename("2")) == 0.5
+    series = frame.iloc[2]
+    assert calculate_matrix(gower, [series], Y=frame)[0, 2] == 0
+    assert np.all(calculate_matrix(gower, frame, Y=[series, series])[2] == 0.5)
+    for row in (data[2], data[2].data, data[2].tolist(), series):
+        assert gower([row], row) == gower(row, (row,)) == 0
+        wrapped = (row,)
+        assert gower(wrapped, wrapped) == 0
+
+
+def test_max_dist_does_not_merge_date_units_to_identify_a_row() -> None:
+    frame = pd.DataFrame(
+        {
+            0: np.array(["2300-01-01", "2300-01-04"], dtype="datetime64[s]"),
+            1: np.array(["2020-01-01", "2020-01-04"], dtype="datetime64[ns]"),
+        },
+    )
+    cfg = Config(
+        feature_types={0: "numeric", 1: "numeric"},
+        missing_strategy="max_dist",
+        out_of_range="clip",
+        data_type=np.float64,
+    )
+    gower = Gower(cfg).fit(frame)
+    column = frame.iloc[:, 0]
+    assert gower(frame[:1], column) == 0.5
+    assert calculate_matrix(gower, frame, Y=[column])[0, 0] == 0.5
+
+
+def test_max_dist_keeps_separate_records_with_the_same_scalar() -> None:
+    cfg = Config(feature_types={0: "numeric"}, missing_strategy="max_dist")
+    gower = Gower(cfg).fit([[0], [1]])
+    cell = np.array(np.nan)
+    assert gower([cell], [cell]) == 1
+
+
+def test_max_dist_matches_memoryviews_by_the_cells_they_visit() -> None:
+    data = np.array([[0, np.nan], [1, 1], [0, np.nan], [0, 0]])
+    cfg = Config(
+        feature_types={0: "numeric", 1: "numeric"},
+        missing_strategy="max_dist",
+    )
+    gower = Gower(cfg).fit(data)
+    table, row = data.data, data[2].data
+    assert gower(row, row[:]) == gower(data[2:3], row) == 0
+    assert gower(row, data[0].data) == 0.5
+    want = calculate_matrix(gower, data)
+    out = np.empty((4, 2))
+    assert calculate_matrix(gower, table, Y=table[2::-2], out=out) is out
+    np.testing.assert_array_equal(out, want[:, 2::-2])
+    np.testing.assert_array_equal(calculate_matrix(gower, data, Y=row), want[:, [2]])
+    np.testing.assert_array_equal(calculate_matrix(gower, [row], Y=table), want[[2]])
+    assert np.all(calculate_matrix(gower, [row, data[2]], Y=row) == 0.5)
+    masked = np.ma.array(data[2])
+    assert gower(row, masked) == 0.5
+    distances = calculate_matrix(gower, [row, masked], Y=row)
+    np.testing.assert_array_equal(distances, [[0], [0.5]])
 
 
 def test_max_dist_does_not_format_series_names() -> None:

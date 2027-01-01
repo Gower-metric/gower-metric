@@ -1135,7 +1135,7 @@ class Gower:
             raise
         self = as_fitted(self)  # noqa: PLW0642
         # A record is at 0 from itself, or at NaN if it has nothing to compare.
-        other = self.missing_strategy != "max_dist" or not is_same(a, b)
+        other = self.missing_strategy != "max_dist" or not is_same(a, b, record=True)
         kernel = cast("NativeKernel", self.cpp_config)
         check_column_order(self, a, b)
         a_arr, b_arr = as_array(a), as_array(b)

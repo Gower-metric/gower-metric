@@ -40,6 +40,7 @@ from gower_metric.utils.ranges import as_floats
 from gower_metric.utils.to_array import (
     as_array,
     column_values,
+    is_row_array,
     is_same,
     is_sequence,
     row_buffers,
@@ -546,18 +547,23 @@ def _positions(rows: Iterable[object]) -> dict[object, int]:
     positions: dict[object, int] = {}
     for i, row in enumerate(rows):
         key: object = id(row)
-        values = row
-        if isinstance(row, pd.Series) and isinstance(row.dtype, np.dtype):
+        values = np.asarray(row, copy=False) if isinstance(row, memoryview) else row
+        if type(row) is pd.Series and isinstance(row.dtype, np.dtype):
             values = row.to_numpy()  # extension types can allocate a temporary array
-        if isinstance(values, np.ndarray):
+        if is_row_array(values):
             key = (
                 values.ctypes.data,
                 values.shape,
                 values.squeeze().strides,
                 values.dtype,
             )
-            if isinstance(row, MaskedArray) and isinstance(row.mask, np.ndarray):
-                key = key, row.mask.ctypes.data, row.mask.squeeze().strides
+            if isinstance(row, MaskedArray):
+                mask = row.mask
+                key = (
+                    (key, mask.ctypes.data, mask.squeeze().strides)
+                    if isinstance(mask, np.ndarray)
+                    else (key, None)
+                )
             elif isinstance(row, pd.Series):
                 key = key, row_name(row.name)
         positions[key] = -1 if key in positions else i
@@ -569,26 +575,45 @@ def _shared_rows(
     Y: DataFrameOrArray | Record,
 ) -> Iterable[tuple[int, int]]:
     """Locate a record on both sides of a cross matrix before encoding loses its identity."""
+    if isinstance(X, memoryview):
+        X = np.asarray(X, copy=False)
+    if isinstance(Y, memoryview):
+        Y = np.asarray(Y, copy=False)
     if is_sequence(X) or is_sequence(Y):
-        if isinstance(X, pd.DataFrame) or isinstance(Y, pd.DataFrame):
+        if isinstance(Y, pd.DataFrame):
+            for j, i in _shared_rows(Y, X):
+                yield i, j
             return
         rows = [Y] if _is_record(Y) else Y
+        if isinstance(X, pd.DataFrame):
+            for j in _positions(rows).values():
+                if j >= 0 and isinstance(series := rows[j], pd.Series):
+                    for i, _ in _shared_array_rows(X, series):
+                        yield i, j
+            return
         positions = _positions(X)
         for key, j in _positions(rows).items():
             i = positions.get(key, -1)
-            if i >= 0 and j >= 0 and is_same(X[i], rows[j]):
+            if i >= 0 and j >= 0 and is_same(X[i], rows[j], record=True):
                 yield i, j
         return
+    yield from _shared_array_rows(X, Y)
 
+
+def _shared_array_rows(
+    X: DataFrameOrArray,
+    Y: DataFrameOrArray | Record,
+) -> Iterable[tuple[int, int]]:
+    """Find matching rows by their offsets in NumPy or pandas buffers."""
     columns: list[tuple[AnyArray, AnyArray]] = []
     if isinstance(X, pd.DataFrame) and isinstance(Y, pd.DataFrame):
         columns = row_buffers(X, Y)
         if not columns:
             return
         x, y = columns[0]
-    elif isinstance(X, pd.DataFrame) and isinstance(Y, pd.Series):
+    elif isinstance(X, pd.DataFrame) and isinstance(Y, pd.Series) and X.shape[1]:
         x, y = X.iloc[:, 0].to_numpy(), Y.to_numpy()[:1]
-    elif isinstance(X, np.ndarray) and isinstance(Y, np.ndarray):
+    elif is_row_array(X) and is_row_array(Y):
         x, y = X, Y[np.newaxis] if Y.ndim == 1 else Y
     else:
         return
@@ -609,7 +634,7 @@ def _shared_rows(
                 is_same(a[i : i + 1], b[j : j + 1]) for a, b in columns
             )
         elif isinstance(X, pd.DataFrame):
-            same = is_same(X.iloc[i], Y)
+            same = is_same(X.iloc[i : i + 1], Y, record=True)
         else:
             same = is_same(x[i], y[j])
         if same:
