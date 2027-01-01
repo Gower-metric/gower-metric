@@ -10,6 +10,7 @@ import pandas as pd
 import pytest
 
 from gower_metric import Config, Gower
+from gower_metric.core.config import UnseenStrategy
 from tests.gower_api.precision.base import BaseTest
 
 
@@ -236,8 +237,46 @@ class TestRaiseErrorMessage(BaseTest):
             data_type=self.dtype,
         )
         gower = Gower(cfg).fit(data)
-        with pytest.raises(ValueError, match="Missing values detected"):
+        with pytest.raises(
+            ValueError,
+            match=r"Missing values detected after encoding at b\[0\] \(zero-based\)",
+        ):
             gower(data[0], data[2])
+
+    @pytest.mark.parametrize(
+        ("strategy", "value", "expected"),
+        [
+            ("missing", 0, r"after encoding at b\[2\]"),
+            ("missing", np.nan, r"after encoding at a\[1\]"),
+            ("warning", 0, r"after encoding at b\[2\]"),
+            ("error", np.nan, "Unseen value 2 .*column 2"),
+        ],
+    )
+    def test_unseen_in_second_record(
+        self,
+        strategy: UnseenStrategy,
+        value: float,
+        expected: str,
+    ) -> None:
+        cfg = Config(
+            feature_types={0: "numeric", 1: "numeric", 2: "categorical_nominal"},
+            handle_unseen_categorical_nominal=strategy,
+            missing_strategy="raise_error",
+            data_type=self.dtype,
+        )
+        gower = Gower(cfg).fit([[0, 0, 0], [1, 1, 1]])
+        a = np.array([0, value, 0], dtype=self.dtype)
+        b = np.array([1, 1, 2], dtype=self.dtype)
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            with pytest.raises(ValueError, match=expected):
+                gower(a, b)
+        if strategy == "warning":
+            assert [w.filename for w in caught] == [__file__]
+            assert caught[0].category is UserWarning
+            assert "Unseen value 2" in str(caught[0].message)
+        else:
+            assert not caught
 
 
 class TestPodaniNaN(BaseTest):

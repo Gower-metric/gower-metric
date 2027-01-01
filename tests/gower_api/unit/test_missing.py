@@ -41,7 +41,8 @@ def test_missing_values_when_the_other_table_is_empty(
     assert calculate_matrix(gower, X, Y=Y, matrix_type=matrix_type).shape == shape
     data[-1, 1] = np.nan
     if strategy == "raise_error":
-        with pytest.raises(ValueError, match="Missing values detected"):
+        side = "Y" if reverse else "X"
+        with pytest.raises(ValueError, match=rf"after encoding at {side}\[1, 1\]"):
             calculate_matrix(gower, X, Y=Y, matrix_type=matrix_type)
     else:
         assert calculate_matrix(gower, X, Y=Y, matrix_type=matrix_type).shape == shape

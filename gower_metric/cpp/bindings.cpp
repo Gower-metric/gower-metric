@@ -314,8 +314,8 @@ void register_config(const RegisterConfigParams<T>& params) {
                 const T* b = check_rows(self, y.data(), 1, fixed_y, unseen);
                 unseen.warn();
                 const T distance = self.calculate_distance(a, b);
-                gower_detail::raise_if_missing(self, a, x.shape(0));
-                gower_detail::raise_if_missing(self, b, y.shape(0));
+                gower_detail::raise_if_missing(self, a, x.shape(0), 'a');
+                gower_detail::raise_if_missing(self, b, y.shape(0), 'b');
                 return distance;
               },
               "x"_a.noconvert(), "y"_a.noconvert(),

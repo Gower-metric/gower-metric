@@ -427,22 +427,54 @@ class TestRaiseErrorStrategyReachesPython:
 
     def test_square_path_raises(self) -> None:
         gower, data = self._fitted_with_missing()
+        data[7, 4] = data[8, 0] = np.nan
 
-        with pytest.raises(ValueError, match=r"Missing values detected"):
+        with pytest.raises(ValueError, match=r"after encoding at X\[7, 3\]"):
             calculate_matrix(gower, data)
 
     def test_cross_path_raises(self) -> None:
         gower, data = self._fitted_with_missing()
+        out = np.full((len(data), 50), 7, dtype=np.float32)
 
-        with pytest.raises(ValueError, match=r"Missing values detected"):
-            calculate_matrix(gower, data, Y=data[:50])
+        with pytest.raises(ValueError, match=r"after encoding at X\[7, 3\]"):
+            calculate_matrix(gower, data, Y=data[7:57], out=out)
+        assert_array_equal(out, 7)
+
+    @pytest.mark.filterwarnings("error::UserWarning")
+    @pytest.mark.parametrize("value", [np.nan, 2])
+    def test_missing_in_y_even_with_zero_weight(self, value: float) -> None:
+        X = np.array([[0, 0, 0], [1, 1, 1]], dtype=np.float32)
+        Y = np.array([[0, 0, 0], [1, 1, value], [1, 1, 1]], dtype=np.float32)
+        cfg = Config(
+            feature_types={0: "numeric", 1: "numeric", 2: "categorical_nominal"},
+            feature_weights={2: 0.0},
+            handle_unseen_categorical_nominal="missing",
+            missing_strategy="raise_error",
+        )
+        gower = Gower(cfg).fit(X)
+        out = np.full((len(X), len(Y)), 7, dtype=np.float32)
+
+        message = r"Missing values detected after encoding at Y\[1, 2\] \(zero-based\)"
+        with pytest.raises(ValueError, match=message):
+            calculate_matrix(gower, X, Y=Y, out=out)
+        assert_array_equal(out, 7)
+
+    def test_range_error_in_y_precedes_missing_value_in_x(self) -> None:
+        gower, data = self._fitted_with_missing()
+        Y = data[:1].copy()
+        Y[0, 0] = data[:, 0].max() + 1
+        out = np.full((len(data), 1), 7, dtype=np.float32)
+
+        with pytest.raises(ValueError, match="Out-of-range"):
+            calculate_matrix(gower, data, Y=Y, out=out)
+        assert_array_equal(out, 7)
 
     @pytest.mark.parametrize("rows", [1, 2])
     def test_a_missing_value_raises_and_leaves_out_alone(self, rows: int) -> None:
         gower, data = self._fitted_with_missing()
         out = np.full((rows, rows), 7, dtype=np.float32)
 
-        with pytest.raises(ValueError, match=r"Missing values detected"):
+        with pytest.raises(ValueError, match=rf"after encoding at X\[{rows - 1}, 3\]"):
             calculate_matrix(gower, data[8 - rows : 8], out=out)
 
         assert (out == 7).all()
@@ -475,11 +507,12 @@ class TestRaiseErrorStrategyReachesPython:
 
         # Call the kernel directly to simulate a change during the calculation.
         assert isinstance(gower.cpp_config, CppConfigF)
+        message = rf"after encoding at {given_as[0]}\[0, 0\]"
         if Y is None:
-            with pytest.raises(ValueError, match=r"Missing values detected"):
+            with pytest.raises(ValueError, match=message):
                 gower.cpp_config.calculate_matrix(X, out, similarity=False)
         else:
-            with pytest.raises(ValueError, match=r"Missing values detected"):
+            with pytest.raises(ValueError, match=message):
                 gower.cpp_config.calculate_matrix_xy(X, Y, out, similarity=False)
 
     def test_a_value_lost_to_the_diagonal_raises(self, tmp_path: Path) -> None:
@@ -496,7 +529,7 @@ class TestRaiseErrorStrategyReachesPython:
             calculate_matrix(gower, table, out=out)
 
         assert isinstance(gower.cpp_config, CppConfigF)
-        with pytest.raises(ValueError, match=r"Missing values detected"):
+        with pytest.raises(ValueError, match=r"after encoding at X\[2, 0\]"):
             gower.cpp_config.calculate_matrix(table, out, similarity=False)
 
     def test_clean_data_still_computes(self) -> None:

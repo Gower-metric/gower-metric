@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <limits>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 #include "../engine.hpp"
@@ -26,27 +27,25 @@ inline std::atomic<bool> forked_child{false};
 /// Whether OpenMP threads may start here. If not, one thread does the work.
 inline auto may_start_team() -> bool { return !forked_child; }
 
-/// True when a record misses a value the model reads.
-template <typename T>
-inline auto row_has_missing(const CppConfig<T>& cfg, const T* row) -> bool {
-  for (int f = 0; f < cfg.n_features; ++f) {
-    if (cfg.excluded[f] == 0 && !gower_detail::is_present(row[f])) return true;
-  }
-  return false;
-}
-
-/// Throws on a missing value when missing_strategy is "raise_error".
+/// Report the first missing value in a column the model reads.
 template <typename T>
 inline void raise_if_missing(const CppConfig<T>& cfg, const T* data,
-                             const std::size_t count) {
+                             const std::size_t count, const char input = 'X') {
   if (cfg.missing_strategy != MissingStrategy::RAISE_ERROR) return;
   if (!gower_blocked::has_missing(data, count)) return;
   const auto nf = static_cast<std::size_t>(cfg.n_features);
   for (std::size_t r = 0; r < count; r += nf) {
-    if (!row_has_missing(cfg, data + r)) continue;
-    throw std::invalid_argument(
-        "Missing values detected in data. Set missing_strategy='ignore' or "
-        "'max_dist' to handle them.");
+    for (std::size_t f = 0; f < nf; ++f) {
+      if (cfg.excluded[f] || is_present(data[r + f])) continue;
+      std::string cell(1, input);
+      cell += '[';
+      if (input == 'X' || input == 'Y') cell += std::to_string(r / nf) + ", ";
+      cell += std::to_string(f) + "]";
+      throw std::invalid_argument(
+          "Missing values detected after encoding at " + cell +
+          " (zero-based). Set missing_strategy='ignore' or 'max_dist' to "
+          "handle them.");
+    }
   }
 }
 
@@ -222,7 +221,8 @@ void compute_gower_matrix_xy(const CppConfig<T>& cfg, const T* x_data,
                              const std::size_t n_y, TOut* out,
                              bool similarity) {
   const auto nf = static_cast<std::size_t>(cfg.n_features);
-  if (n_x == 0) return gower_detail::raise_if_missing(cfg, y_data, n_y * nf);
+  if (n_x == 0)
+    return gower_detail::raise_if_missing(cfg, y_data, n_y * nf, 'Y');
   if (n_y == 0) return gower_detail::raise_if_missing(cfg, x_data, n_x * nf);
 
   const bool parallel = static_cast<double>(n_x) * static_cast<double>(n_y) *
@@ -252,7 +252,7 @@ void compute_gower_matrix_xy(const CppConfig<T>& cfg, const T* x_data,
     total_weight = gower_blocked::weight_total(cfg);
   }
   gower_detail::raise_if_missing(cfg, x_data, n_x * nf);
-  gower_detail::raise_if_missing(cfg, y_data, n_y * nf);
+  gower_detail::raise_if_missing(cfg, y_data, n_y * nf, 'Y');
   const T* x_soa_data = x_soa.data();
   const T* y_soa_data = y_soa.data();
   const unsigned char* clean_cols = clean.data();
@@ -313,7 +313,7 @@ void compute_gower_matrix_xy(const CppConfig<T>& cfg, const T* x_data,
   }
   if (!blocked) {
     gower_detail::raise_if_missing(cfg, x_data, n_x * nf);
-    gower_detail::raise_if_missing(cfg, y_data, n_y * nf);
+    gower_detail::raise_if_missing(cfg, y_data, n_y * nf, 'Y');
   }
 }
 
