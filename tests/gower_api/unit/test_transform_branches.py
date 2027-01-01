@@ -5,6 +5,8 @@
 
 import itertools
 import warnings
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 from typing import Any, ClassVar, Literal, assert_type
 
 import numpy as np
@@ -391,6 +393,28 @@ def test_memoryview_rows_keep_their_numeric_dtype() -> None:
     data = np.arange(9, dtype=np.float16).reshape(3, 3)
     rows = [row.data for row in data]
     np.testing.assert_array_equal(as_array(rows), data, strict=True)
+
+
+def test_threads_can_read_the_same_memoryview() -> None:
+    data = np.arange(6, dtype=np.float32)[::-2, None]
+    gower = Gower(Config(feature_types={0: "numeric"})).fit(data)
+    expected = calculate_matrix(gower, data)
+    start = Barrier(4)
+
+    def read() -> None:
+        start.wait(timeout=10)
+        for _ in range(100):
+            assert np.shares_memory(as_array(view), data)
+            assert np.array_equal(calculate_matrix(gower, view), expected)
+
+    with data.data.toreadonly() as view, ThreadPoolExecutor(4) as pool:
+        futures = [pool.submit(read) for _ in range(4)]
+        for future in futures:
+            future.result()
+        assert view.shape == data.shape
+
+    with pytest.raises(ValueError, match="released memoryview"):
+        gower.transform(view)
 
 
 def test_numeric_memoryview_tables() -> None:

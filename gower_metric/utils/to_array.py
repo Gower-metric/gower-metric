@@ -1,6 +1,9 @@
 # Copyright (c) 2027 the gower-metric developers
 # SPDX-License-Identifier: MIT
 
+import os
+import sys
+import threading
 from collections import UserString
 from collections.abc import Iterable, Sequence
 from contextlib import suppress
@@ -26,6 +29,9 @@ def is_sequence(data: object) -> TypeGuard[Sequence[Any]]:
     """Identify sequences of rows or cells without unwrapping array buffers."""
     if isinstance(data, (list, tuple)):
         return True
+    if isinstance(data, memoryview):
+        _ = data.ndim  # Reject a released view without creating a child.
+        return False
     if not isinstance(data, Sequence) or isinstance(
         data,
         (str, UserString, np.ndarray),
@@ -36,6 +42,57 @@ def is_sequence(data: object) -> TypeGuard[Sequence[Any]]:
     except TypeError:
         return True
     return False
+
+
+class _ArrayView:
+    """Keep the original array visible for overlap checks on file mappings."""
+
+    def __init__(self, base: AnyArray, array: AnyArray) -> None:
+        self.base = base
+        self.array = array
+        self.__array_interface__ = array.__array_interface__
+        self.__array_interface__["strides"] = array.strides
+
+
+class _Reader:
+    """Lock the shared view count only while creating or releasing a child."""
+
+    lock = threading.RLock()
+
+    def __init__(self, view: "memoryview[Any]") -> None:
+        self.view = view
+
+    def __buffer__(self, flags: int, /) -> "memoryview[Any]":
+        with self.lock:
+            return memoryview(self.view)
+
+    def __release_buffer__(self, buffer: "memoryview[Any]", /) -> None:
+        with self.lock:
+            buffer.release()
+
+    @classmethod
+    def after_fork(cls) -> None:
+        """Replace the lock inherited from the parent."""
+        cls.lock = threading.RLock()
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_Reader.after_fork)
+
+
+def buffer_array(view: "memoryview[Any]") -> AnyArray:
+    """Keep the caller's view releasable while NumPy holds its own view."""
+    if sys.version_info >= (3, 13) and not sys._is_gil_enabled():  # noqa: SLF001
+        array = np.asarray(_Reader(view), copy=False)
+        owner = root = view.obj
+        while type(root) is np.ndarray:
+            root = root.base
+        if root is not None and isinstance(owner, np.ndarray):
+            # A buffer export hides the original mapping from out validation.
+            mapped = np.asarray(_ArrayView(owner, array), copy=False)
+            return mapped if mapped.dtype == array.dtype else mapped.view(array.dtype)
+        return array
+    return np.asarray(view, copy=False)
 
 
 def loses_type(dtype: np.dtype[Any], *, fitting: bool = False) -> bool:
@@ -193,7 +250,7 @@ def as_array(
             fitting=fitting,
         )
         return np.where(X.mask, np.nan, kept) if X.mask.any() else kept
-    native = np.asarray(X) if isinstance(X, memoryview) else X
+    native = buffer_array(X) if isinstance(X, memoryview) else X
     if (
         dtype is object
         and isinstance(native, np.ndarray)
@@ -207,9 +264,9 @@ def as_array(
         values = np.fromiter(native.flat, dtype=object, count=native.size)
         return values.reshape(native.shape)
     try:
-        arr = np.asarray(X, dtype=dtype)
+        arr = np.asarray(native, dtype=dtype)
     except ValueError:  # a label may be a tuple
-        arr = np.asarray(X, dtype=object)
+        arr = np.asarray(native, dtype=object)
     if isinstance(native, np.ndarray) and not native.dtype.hasobject:
         return arr
     return _unmask(arr)
@@ -314,7 +371,7 @@ def _record_view(value: object) -> object:
         ):
             value = row
     if isinstance(value, memoryview):
-        value = np.asarray(value, copy=False)
+        value = buffer_array(value)
     if is_row_array(value) and value.ndim == TABLE_NDIM and len(value) == 1:
         return value[0]
     return value

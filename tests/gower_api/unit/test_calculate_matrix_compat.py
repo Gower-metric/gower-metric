@@ -23,6 +23,7 @@ from gower_metric.cpp import CppConfigF
 from gower_metric.utils.matrix import distance
 from gower_metric.utils.matrix.distance import calculate_matrix, temporary_skip_oor
 from gower_metric.utils.similarity import calculate_similarity
+from gower_metric.utils.to_array import as_array
 
 FEATURE_TYPES: dict[int | str, str] = {
     0: "ratio_scale_interval",
@@ -373,10 +374,17 @@ class TestOutBufferValidation:
         X[:] = [[1], [0]]
         gower = Gower(Config(feature_types={0: "numeric"})).fit(X)
         other = np.asarray(np.memmap(path, np.float32, "r+", offset=4))
+        single = data.data[::10]
+        assert as_array(single).strides == single.strides
 
         for start in (1, 10):  # bytes 8:24 and 44:60
+            overlap = other[start : start + 4].reshape(2, 2)
             with pytest.raises(SharedMemoryError):
-                calculate_matrix(gower, X, out=other[start : start + 4].reshape(2, 2))
+                calculate_matrix(gower, X, out=overlap)
+            with pytest.raises(SharedMemoryError), X.data as view:
+                calculate_matrix(gower, view, out=overlap)
+            with pytest.raises(SharedMemoryError):
+                calculate_matrix(gower, as_array(X.data), out=overlap)
         out = other[9:13].reshape(2, 2)  # bytes 40:56, between the rows
         assert calculate_matrix(gower, X, out=out) is out
         assert_array_equal(out, [[0, 1], [1, 0]])

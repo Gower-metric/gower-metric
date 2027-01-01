@@ -40,6 +40,7 @@ from gower_metric.utils.fit_checks import check_column_order
 from gower_metric.utils.ranges import as_floats
 from gower_metric.utils.to_array import (
     as_array,
+    buffer_array,
     column_values,
     is_row_array,
     is_same,
@@ -154,7 +155,9 @@ def as_encoded(
             raw = any(types[j].kind in "iub" for j in identifiers)
         elif isinstance(X, pd.Series):
             raw = getattr(X.dtype, "categories", X).dtype.kind in "iu"
-        elif isinstance(X, (np.ndarray, memoryview)):
+        elif isinstance(X, memoryview):
+            raw = arr.dtype.kind != "f"
+        elif isinstance(X, np.ndarray):
             raw = np.asarray(X).dtype.kind != "f"
         else:
             original = as_array(X, object).reshape(arr.shape)
@@ -410,6 +413,8 @@ def _shares_memory(
 ) -> bool:
     """Check the original buffers before columns or rows are combined into a copy."""
     parts: Iterable[object]
+    if isinstance(table, memoryview):
+        table = buffer_array(table)
     if type(table) is np.ndarray:
         shared = np.shares_memory(out, table) or (
             out.base is not None and table.base is not None and _shares_file(out, table)
@@ -557,7 +562,7 @@ def _positions(rows: Iterable[object]) -> dict[object, int]:
     positions: dict[object, int] = {}
     for i, row in enumerate(rows):
         key: object = id(row)
-        values = np.asarray(row, copy=False) if isinstance(row, memoryview) else row
+        values = buffer_array(row) if isinstance(row, memoryview) else row
         if type(row) is pd.Series and isinstance(row.dtype, np.dtype):
             values = row.to_numpy()  # extension types can allocate a temporary array
         if is_row_array(values):
@@ -587,9 +592,9 @@ def _shared_rows(
 ) -> Iterable[tuple[int, int]]:
     """Locate a record on both sides of a cross matrix before encoding loses its identity."""
     if isinstance(X, memoryview):
-        X = np.asarray(X, copy=False)
+        X = buffer_array(X)
     if isinstance(Y, memoryview):
-        Y = np.asarray(Y, copy=False)
+        Y = buffer_array(Y)
     if is_sequence(X) or is_sequence(Y):
         if isinstance(Y, pd.DataFrame):
             for j, i in _shared_rows(Y, X):
