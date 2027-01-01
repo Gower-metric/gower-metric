@@ -7,7 +7,7 @@ from contextlib import suppress
 from datetime import date, datetime, timedelta
 from decimal import Context, Decimal
 from fractions import Fraction
-from typing import Any
+from typing import Any, TypeGuard
 
 import numpy as np
 import pandas as pd
@@ -19,6 +19,7 @@ from gower_metric.core.exceptions import PrecisionLossError, _warn_user
 from gower_metric.utils.to_array import PER_NS, as_array, column_values
 
 EIGHTH = 1 / 8
+_FLOAT32_OVERFLOW = 2**128 - 2**103  # Halfway from the largest float32 to 2**128.
 _COMPLEX = "A numeric column holds complex numbers."
 
 _DATELESS = {
@@ -180,6 +181,15 @@ def _without_dates(column: AnyArray, dtype: FloatDType) -> AnyArray:
     return np.where(missing, np.nan, column)
 
 
+def _is_whole_decimal(value: object) -> TypeGuard[Decimal]:
+    """Recognise whole decimals without setting the caller's rounding flags."""
+    return (
+        isinstance(value, Decimal)
+        and value.is_finite()
+        and value == value.to_integral_value()
+    )
+
+
 def as_floats(values: AnyArray, dtype: FloatDType = np.float64) -> FloatArray:
     """Return ``values`` as ``dtype``, reading a missing value as NaN.
 
@@ -224,7 +234,9 @@ def as_floats(values: AnyArray, dtype: FloatDType = np.float64) -> FloatArray:
                 else:
                     return result
             for at in np.flatnonzero(large):
-                value = values.flat[at]
+                value: object = values.flat[at]
+                if _is_whole_decimal(value) and value.copy_abs() < _FLOAT32_OVERFLOW:
+                    value = int(value)
                 if isinstance(value, int):
                     # Round to odd in 53 bits so float64 cannot invent a float32 tie.
                     step = 1 << max(0, value.bit_length() - 53)
@@ -360,11 +372,10 @@ def get_numeric_ranges(
         col = numeric_values(X[:, j], j, np.float64, col_names)
         present = ~np.isnan(col)
         valid: AnyArray = col[present]
-        if (
-            valid.size
-            and (valid.min() <= -exact or valid.max() >= exact)
-            and infer_dtype(raw := X[present, j], skipna=False) == "integer"
-        ):
+        large = valid.size and (valid.min() <= -exact or valid.max() >= exact)
+        raw = X[present, j] if large else valid
+        kind = infer_dtype(raw, skipna=False) if large else None
+        if kind == "integer":
             try:
                 valid = raw.astype(np.uint64 if valid.min() >= 0 else np.int64)
             except OverflowError:  # Python integers can exceed both widths.
@@ -384,6 +395,16 @@ def get_numeric_ranges(
                         "offset before conversion."
                     )
                     raise PrecisionLossError(msg)
+        elif kind in {"decimal", "mixed-integer"} and np.dtype(data_type).type in (
+            np.float32,
+            np.float64,
+        ):
+            # Boolean indexing already made a copy. Keep fractional columns intact.
+            for i, value in enumerate(raw):
+                if _is_whole_decimal(value) and np.isfinite(float(value)):
+                    raw[i] = int(value)
+            if infer_dtype(raw, skipna=False) == "integer":
+                valid = raw
         # Let check_precision report an overflowing span with the column name.
         with np.errstate(over="ignore" if method == "range" else None):
             ranges[pos] = scale_span(valid, method)

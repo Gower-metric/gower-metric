@@ -74,15 +74,24 @@ class TestFitErrors:
             Gower(config).fit(np.ones((2, 1)))
 
     @pytest.mark.filterwarnings("error::RuntimeWarning")
+    @pytest.mark.parametrize(
+        ("lo", "hi"),
+        [
+            (-np.finfo(float).max, np.finfo(float).max),
+            (-1, 2**1024 - 2**970 - 1),
+            (-1, Decimal(2**1024 - 2**970 - 1)),
+        ],
+    )
     @pytest.mark.parametrize("kind", ["numeric", "ratio_scale_interval"])
     @pytest.mark.parametrize("method", ["range", "iqr"])
     def test_fit_reports_the_column_when_its_span_overflows(
         self,
+        lo: object,
+        hi: object,
         kind: str,
         method: Literal["range", "iqr"],
     ) -> None:
-        top = np.finfo(float).max
-        rows = pd.DataFrame({"value": [-top, -top, top, top, top]})
+        rows = pd.DataFrame({"value": [lo, lo, hi, hi, hi]})
         cfg = Config(
             feature_types={"value": kind},
             data_type=np.float64,
@@ -544,6 +553,70 @@ class TestDtypeEdgeCases:
         with pytest.warns(UserWarning, match="in steps"):
             gower = Gower(cfg).fit(rows)
         assert gower.ratio_ranges.tolist() == [span]
+
+    @pytest.mark.parametrize("sign", [-1, 1])
+    @pytest.mark.parametrize("power", [53, 60, 64])
+    def test_whole_decimal_rounds_like_an_integer(self, sign: int, power: int) -> None:
+        step = 2 ** (power - 23)
+        middle = 2**power + step
+        low = sign * (middle - step // 2 + 1)
+        high = sign * (middle + step // 2 - 1)
+        rows: list[list[object]] = [
+            [0],
+            [Decimal(f"{low}.00")],
+            [low],
+            [Decimal(high)],
+            [high],
+        ]
+        cfg = Config(feature_types={0: "numeric"}, data_type=np.float32)
+        gower = Gower(cfg).fit(rows)
+        codes = np.asarray(gower.transform(rows))
+        np.testing.assert_array_equal(codes[1:], sign * middle)
+        assert gower(rows[1], rows[2]) == calculate_matrix(gower, rows)[1, 2] == 0
+
+    @pytest.mark.parametrize("dtype", [np.float32, np.float64])
+    @pytest.mark.parametrize(("method", "span"), [("range", 513), ("iqr", 256.5)])
+    def test_whole_decimal_span_survives_a_float64_tie(
+        self,
+        dtype: type[np.floating],
+        method: Literal["range", "iqr"],
+        span: float,
+    ) -> None:
+        tie = 2**60 + 2**36
+        rows = pd.DataFrame(
+            {"x": [Decimal(tie - 1), None, np.uint64(tie + 1), Decimal(tie + 512)]},
+        )
+        cfg = Config(
+            feature_types={"x": "ratio_scale_interval"},
+            scale_method=method,
+            data_type=dtype,
+        )
+        with pytest.warns(UserWarning, match="in steps"):
+            gower = Gower(cfg).fit(rows)
+        assert gower.ratio_ranges.tolist() == [span]
+        expected = 512 / 513 if dtype is np.float64 and method == "range" else 1
+        assert calculate_matrix(gower, rows)[0, 3] == expected
+
+    def test_whole_decimal_keeps_a_finite_float32_scale(self) -> None:
+        top = int(np.finfo(np.float32).max)
+        lo = -(2**75 + 2**74)
+        hi = top - 2**75 + 1
+        rows = [[Decimal(lo)], [Decimal(hi)]]
+        cfg = Config(feature_types={0: "numeric"}, data_type=np.float32)
+        gower = Gower(cfg).fit(rows)
+        assert gower.numeric_ranges.tolist() == [float(hi - lo)]
+        assert calculate_matrix(gower, rows)[0, 1] == 1
+
+    def test_whole_decimal_distinguishes_a_constant_from_lost_variation(self) -> None:
+        start = 2**53 + 2**29 + 1
+        cfg = Config(feature_types={0: "numeric", 1: "numeric"}, data_type=np.float32)
+        rows: list[list[object]] = [[Decimal(start), 0], [start, 0], [None, 1]]
+        with pytest.warns(UserWarning, match="constant"):
+            gower = Gower(cfg).fit(rows)
+        assert gower.excluded_features == [0]
+        assert calculate_matrix(gower, rows)[0, 1] == 0
+        with pytest.raises(PrecisionLossError, match=r"Column 0.*float32"):
+            gower.fit([[Decimal(start), 0], [start + 1, 1]])
 
     def test_fit_refuses_to_lose_all_integer_variation(self) -> None:
         rows = pd.DataFrame({"x": [2**53, 2**53 + 1]})

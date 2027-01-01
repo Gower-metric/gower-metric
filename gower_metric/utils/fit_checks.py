@@ -69,14 +69,13 @@ def check_precision(
         ),
     ):
         constant = np.isfinite(lo) and lo == hi
-        if (
-            not constant
-            and max(abs(float(lo)), abs(float(hi)), float(hi) - float(lo)) > limit
-        ):
+        # An exact integer span can overflow even when the rounded endpoints fit.
+        span = np.inf if np.isinf(scale) else float(hi) - float(lo)
+        if not constant and max(abs(float(lo)), abs(float(hi)), span) > limit:
             name = col_names[j] if col_names is not None else j
             if not np.isfinite(lo) or not np.isfinite(hi):
                 advice = "Use finite values."
-            elif not np.isfinite(float(hi) - float(lo)):
+            elif not np.isfinite(span):
                 advice = "Rescale the values before fitting."
             else:
                 advice = "Use a wider data_type."
