@@ -19,6 +19,8 @@ from gower_metric.cpp import (
     CppConfigDataH,
     CppConfigF,
     CppConfigH,
+    _ConfigClasses,
+    _CppConfig,
 )
 from gower_metric.utils.ranges import bounds_in_precision
 from gower_metric.utils.transforms.encoding import (
@@ -31,16 +33,11 @@ if TYPE_CHECKING:
     from gower_metric.core.metric import Gower
 
 
-_ConfigClasses = (
-    tuple[type[CppConfigH], type[CppConfigDataH]]
-    | tuple[type[CppConfigF], type[CppConfigDataF]]
-    | tuple[type[CppConfig], type[CppConfigData]]
-)
 CLASSES_BY_ITEMSIZE: dict[int, _ConfigClasses] = {
     np.dtype(np.float32).itemsize: (CppConfigF, CppConfigDataF),
     np.dtype(np.float64).itemsize: (CppConfig, CppConfigData),
 }
-if HAS_FLOAT16:
+if CppConfigH is not None and CppConfigDataH is not None:
     CLASSES_BY_ITEMSIZE[np.dtype(np.float16).itemsize] = (
         CppConfigH,
         CppConfigDataH,
@@ -135,7 +132,7 @@ def fitted_view(model: "Gower") -> "Gower | None":
     return view
 
 
-def build_cpp_config(self: "Gower") -> CppConfig | CppConfigF | CppConfigH:
+def build_cpp_config(self: "Gower") -> _CppConfig:
     """Build the native config matching ``self.data_type``'s precision.
 
     Returns:

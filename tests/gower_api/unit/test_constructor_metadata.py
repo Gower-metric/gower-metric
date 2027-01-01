@@ -82,9 +82,9 @@ class TestBinaryAbMapping:
 
         # features are sorted alphabetically, so A -> 0.0 and B -> 1.0
 
-        res1 = transformed["feature1"].to_numpy()  # type: ignore[call-overload]
+        res1 = transformed["feature1"].to_numpy()
         np.testing.assert_array_equal(res1, [0.0, 1.0, 0.0, 1.0])
-        res2 = transformed["feature2"].to_numpy()  # type: ignore[call-overload]
+        res2 = transformed["feature2"].to_numpy()
         np.testing.assert_array_equal(res2, [0.0, 0.0, 1.0, 1.0])
 
 
@@ -110,12 +110,12 @@ class TestOrdinalConsistency:
         gower.fit(X_train)
 
         t_train = gower.transform(X_train)
-        res_train = t_train["ord"].to_numpy()  # type: ignore[call-overload]
+        res_train = t_train["ord"].to_numpy()
 
         np.testing.assert_array_equal(res_train, [0.0, 1.0])
 
         t_test = gower.transform(X_test)
-        res_test = t_test["ord"].to_numpy()  # type: ignore[call-overload]
+        res_test = t_test["ord"].to_numpy()
 
         np.testing.assert_array_equal(res_test, [np.nan, np.nan])
 
@@ -163,7 +163,7 @@ class TestBinaryUnseenValueDegenerateFit:
         # 'A' -> {A: 0.0}. 'B' is unseen, maps to NaN
         expected = np.array([np.nan])
 
-        res = transformed["feature1"].to_numpy()  # type: ignore[call-overload]
+        res = transformed["feature1"].to_numpy()
 
         np.testing.assert_array_equal(res, expected)
 

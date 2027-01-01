@@ -216,7 +216,7 @@ class TestHandleUnseenBinary:
         gower = Gower(cfg).fit(X_train)
 
         result = gower.transform(X_test)
-        assert np.isnan(result.to_numpy()[0, 0])  # type: ignore[union-attr]
+        assert np.isnan(result.to_numpy()[0, 0])
 
     def test_strategy_with_multiple_unseen_values(self) -> None:
         """Every value outside the coding is missing, however many there are."""

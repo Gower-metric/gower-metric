@@ -4,7 +4,7 @@
 """Shared type aliases."""
 
 from collections.abc import Callable, Mapping, Sequence
-from typing import Literal, Protocol, TypeAlias, TypedDict
+from typing import TYPE_CHECKING, Literal, Protocol, TypeAlias, TypedDict
 
 import numpy as np
 import numpy.typing as npt
@@ -22,10 +22,18 @@ AnyArray: TypeAlias = npt.NDArray[np.generic]
 FloatDType: TypeAlias = type[np.floating]
 """A float precision selected by configuration."""
 
-DataFrameOrArray: TypeAlias = (
-    pd.DataFrame | AnyArray | Sequence[AnyArray | pd.Series | Sequence[object]]
+if TYPE_CHECKING:
+    _NumericView = memoryview[int] | memoryview[float] | memoryview[bool]
+else:
+    _NumericView = memoryview  # Older Python versions cannot subscript memoryview.
+
+ArrayOrRows: TypeAlias = (
+    AnyArray | _NumericView | Sequence[AnyArray | pd.Series | Sequence[object]]
 )
-"""A table as a DataFrame, a two-dimensional array or a sequence of rows."""
+"""A two-dimensional array, numeric memoryview or sequence of rows."""
+
+DataFrameOrArray: TypeAlias = pd.DataFrame | ArrayOrRows
+"""A table accepted by fit, transform and matrix operations."""
 
 Record: TypeAlias = AnyArray | pd.Series | pd.DataFrame | Sequence[object]
 """A single observation as a vector or a one-row table."""
@@ -99,6 +107,7 @@ MatrixType: TypeAlias = Literal["distance", "similarity"]
 
 __all__ = [
     "AnyArray",
+    "ArrayOrRows",
     "BinaryMetadata",
     "DataFrameOrArray",
     "FittedEncoder",

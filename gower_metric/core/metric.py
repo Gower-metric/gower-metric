@@ -3,7 +3,7 @@
 
 import sys
 from threading import local
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, Self, cast, overload
 
 import numpy as np
 import pandas as pd
@@ -11,6 +11,7 @@ from numpy.ma import MaskedArray
 
 from gower_metric._typing import (
     AnyArray,
+    ArrayOrRows,
     BinaryMetadata,
     DataFrameOrArray,
     FittedEncoder,
@@ -27,6 +28,7 @@ from gower_metric.core.config import (
     OutOfRangeStrategy,
 )
 from gower_metric.core.exceptions import IllegalStateError, _warn_user
+from gower_metric.cpp import _CppConfig
 from gower_metric.utils.binary_ut import fit_binary_features
 from gower_metric.utils.cat_ord_ut import get_cardinalities_mapping
 from gower_metric.utils.categorical_ut import (
@@ -82,11 +84,6 @@ from gower_metric.weights.weights import get_weights
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
-    from typing import Self
-
-    from gower_metric.cpp import CppConfig, CppConfigF, CppConfigH
-
-    _CppConfig = CppConfig | CppConfigF | CppConfigH
 
 _KEYED_BY_COLUMN = {
     "feature_types": "",
@@ -258,12 +255,12 @@ class Gower:
         self.step_one_weights: FloatArray | None = None
 
     @property
-    def cpp_config(self) -> "_CppConfig | None":
+    def cpp_config(self) -> _CppConfig | None:
         """The native config belongs to the fit that created it."""
         return self._fitted_settings.get("cpp_config")
 
     @cpp_config.setter
-    def cpp_config(self, value: "_CppConfig | None") -> None:
+    def cpp_config(self, value: _CppConfig | None) -> None:
         self._fitted_settings["cpp_config"] = value
 
     @property
@@ -336,7 +333,7 @@ class Gower:
             "handle_unseen_categorical_ordinal": self.handle_unseen_categorical_ordinal,
         }
 
-    def fit(self, X: DataFrameOrArray) -> "Self":
+    def fit(self, X: DataFrameOrArray) -> Self:
         """Learn numeric bounds, scales and category codes from a table.
 
         Changes to model settings take effect on the next fit.
@@ -843,6 +840,12 @@ class Gower:
 
         self._is_fitted = True
 
+    @overload
+    def transform(self, X: ArrayOrRows) -> FloatArray: ...
+
+    @overload
+    def transform(self, X: pd.DataFrame) -> pd.DataFrame: ...
+
     def transform(self, X: DataFrameOrArray) -> pd.DataFrame | FloatArray:
         """Encode raw values in the fitted model's precision.
 
@@ -1015,6 +1018,12 @@ class Gower:
             )
 
         return transformed_data
+
+    @overload
+    def fit_transform(self, X: ArrayOrRows) -> FloatArray: ...
+
+    @overload
+    def fit_transform(self, X: pd.DataFrame) -> pd.DataFrame: ...
 
     def fit_transform(self, X: DataFrameOrArray) -> pd.DataFrame | FloatArray:
         """Fit the model and encode the same table.

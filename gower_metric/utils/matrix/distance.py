@@ -4,18 +4,19 @@
 import os
 import sys
 import warnings
-from collections.abc import Generator, Iterable
+from collections.abc import Callable, Generator, Iterable
 from contextlib import contextmanager
 from contextvars import ContextVar, copy_context
 from enum import Enum
 from itertools import chain
 from pathlib import Path
-from typing import TYPE_CHECKING, cast
+from typing import cast
 
 import numpy as np
 import pandas as pd
 from numpy.ma import MaskedArray
 
+import gower_metric  # noqa: TC001  # Resolve Gower after the package finishes importing.
 from gower_metric._typing import (
     AnyArray,
     DataFrameOrArray,
@@ -47,22 +48,24 @@ from gower_metric.utils.to_array import (
 from gower_metric.utils.transforms.categorical import _transform_column
 from gower_metric.utils.transforms.encoding import restore_fractions
 
-if TYPE_CHECKING:
-    from gower_metric import Gower
-
 _NUMERIC_DTYPE_KINDS = "iuf"
 """Dtype kind codes of real numbers."""
 
 _OUT_DTYPES = [np.dtype(f"f{size}") for size in sorted(CLASSES_BY_ITEMSIZE)]
 
-SKIPPING_OOR: ContextVar[tuple["Gower | None", bool]] = ContextVar(
+SKIPPING_OOR: ContextVar[tuple["gower_metric.Gower | None", bool]] = ContextVar(
     "SKIPPING_OOR",
     default=(None, False),
 )
 """The model skipping its range check and whether the kernel will check it."""
 
 
-def categories_survive(model: "Gower", arr: AnyArray, *, file: bool = False) -> bool:
+def categories_survive(
+    model: "gower_metric.Gower",
+    arr: AnyArray,
+    *,
+    file: bool = False,
+) -> bool:
     """Whether the nominal and binary columns of ``arr`` survive the cast to data_type.
 
     With ``file`` a number may also be the short text that a file holds for its code.
@@ -107,7 +110,7 @@ def _may_round_integers(arr: AnyArray, X: DataFrameOrArray | Record) -> bool:
 
 
 def as_encoded(
-    model: "Gower",
+    model: "gower_metric.Gower",
     X: DataFrameOrArray | Record,
     arr: AnyArray,
     *,
@@ -222,7 +225,7 @@ def check_dense(X: object) -> None:
         raise ValueError(msg)
 
 
-def _as_table(model: "Gower", X: DataFrameOrArray) -> AnyArray:
+def _as_table(model: "gower_metric.Gower", X: DataFrameOrArray) -> AnyArray:
     """Return ``X`` as an array, which has to have the columns of ``fit``."""
     arr = as_array(X)
     if arr.shape[1:] != (model.n_feats,):
@@ -242,19 +245,23 @@ def _is_record(Y: Record | None) -> bool:
 
 
 def transform_for_kernel(
-    model: "Gower",
+    model: "gower_metric.Gower",
     X: DataFrameOrArray,
 ) -> pd.DataFrame | FloatArray:
     """Let the kernel check the range without changing the caller's context."""
     context = copy_context()
     context.run(SKIPPING_OOR.set, (model, True))
-    return context.run(model.transform, X)
+    transform = cast(
+        "Callable[[DataFrameOrArray], pd.DataFrame | FloatArray]",
+        model.transform,
+    )
+    return context.run(transform, X)
 
 
 def as_native(
     arr: AnyArray,
     X: DataFrameOrArray | Record,
-    model: "Gower",
+    model: "gower_metric.Gower",
 ) -> FloatArray:
     """Round integers directly and never round an unknown code to a valid rank."""
     dtype = model.data_type
@@ -320,7 +327,7 @@ def as_native(
 
 
 def _as_native_matrix(
-    model: "Gower",
+    model: "gower_metric.Gower",
     X: DataFrameOrArray,
     record: pd.Series | None = None,
 ) -> FloatArray:
@@ -510,7 +517,7 @@ def _validate_out(
 
 
 @contextmanager
-def temporary_skip_oor(gower: "Gower") -> Generator[None]:
+def temporary_skip_oor(gower: "gower_metric.Gower") -> Generator[None]:
     """Temporarily skip the out-of-range check in ``gower.transform``.
 
     Only the innermost model skips the check in the current context. Exiting
@@ -610,7 +617,7 @@ def _shared_rows(
 
 
 def calculate_matrix(
-    gower: "Gower",
+    gower: "gower_metric.Gower",
     X: DataFrameOrArray,
     *,
     data_type: FloatDType | None = None,

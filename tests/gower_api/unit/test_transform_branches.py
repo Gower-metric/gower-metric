@@ -5,7 +5,7 @@
 
 import itertools
 import warnings
-from typing import Any, ClassVar, Literal
+from typing import Any, ClassVar, Literal, assert_type
 
 import numpy as np
 import numpy.typing as npt
@@ -13,6 +13,7 @@ import pandas as pd
 import pytest
 
 from gower_metric import Config, Gower
+from gower_metric._typing import FloatArray
 from gower_metric.utils.matrix.distance import calculate_matrix
 from gower_metric.utils.to_array import as_array
 from tests.conftest import NUMPY_NUMERIC_TYPES
@@ -390,6 +391,20 @@ def test_memoryview_rows_keep_their_numeric_dtype() -> None:
     data = np.arange(9, dtype=np.float16).reshape(3, 3)
     rows = [row.data for row in data]
     np.testing.assert_array_equal(as_array(rows), data, strict=True)
+
+
+def test_numeric_memoryview_tables() -> None:
+    data = np.arange(2).reshape(-1, 1)
+    values = np.array([0.25, 1.0]).data.cast("B").cast("d", (2, 1))
+    gower = Gower(Config(feature_types={0: "numeric"})).fit(data.data)
+    encoded = assert_type(gower.transform(values), FloatArray)
+    np.testing.assert_array_equal(encoded, [[0.25], [1]])
+    np.testing.assert_array_equal(
+        calculate_matrix(gower, values, Y=data[1:].data),
+        [[0.75], [0]],
+    )
+    flags = memoryview(bytes([0, 1])).cast("?", (2, 1))
+    np.testing.assert_array_equal(gower.fit_transform(flags), data)
 
 
 class TestTransformDtypeVariants:

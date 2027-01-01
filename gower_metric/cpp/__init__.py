@@ -26,6 +26,13 @@ else:
         CppConfigDataH = None
         HAS_FLOAT16 = False
 
+_CppConfig = CppConfig | CppConfigF | CppConfigH
+_ConfigClasses = (
+    tuple[type[CppConfigH], type[CppConfigDataH]]
+    | tuple[type[CppConfigF], type[CppConfigDataF]]
+    | tuple[type[CppConfig], type[CppConfigData]]
+)
+
 __all__ = [
     "HAS_FLOAT16",
     "CppConfig",

@@ -1,17 +1,13 @@
 # Copyright (c) 2027 the gower-metric developers
 # SPDX-License-Identifier: MIT
 
-from typing import TYPE_CHECKING
-
 import numpy as np
 
+from gower_metric import Gower
 from gower_metric._typing import Record
 
-if TYPE_CHECKING:
-    from gower_metric import Gower
 
-
-def calculate_similarity(gower: "Gower", a: Record, b: Record) -> np.floating:
+def calculate_similarity(gower: Gower, a: Record, b: Record) -> np.floating:
     """Compute the Gower similarity between two records.
 
     The same input checks and warning policies apply as for ``gower(a, b)``.

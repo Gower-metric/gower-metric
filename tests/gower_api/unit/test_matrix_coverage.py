@@ -804,7 +804,7 @@ class TestMatrixCompute:
 
         monkeypatch.setattr(scipy.sparse, "issparse", check)
         with pytest.raises(ValueError, match="Sparse matrices"):
-            gower.fit_transform(sparse)  # type: ignore[arg-type]
+            gower.fit_transform(sparse)  # type: ignore[call-overload]
         assert gower(*X) == 0.25
 
     @pytest.mark.parametrize("bad", [False, True])

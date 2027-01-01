@@ -1,6 +1,8 @@
 # Copyright (c) 2027 the gower-metric developers
 # SPDX-License-Identifier: MIT
 
+from typing import TYPE_CHECKING, assert_type
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -10,6 +12,25 @@ from gower_metric.core.exceptions import IllegalStateError
 from gower_metric.cpp import HAS_FLOAT16
 
 DTYPE = np.float16 if HAS_FLOAT16 else np.float32
+
+if TYPE_CHECKING:
+    from gower_metric._typing import DataFrameOrArray, FloatArray
+
+    def _check_transform_types(
+        gower: Gower,
+        df: pd.DataFrame,
+        table: DataFrameOrArray,
+    ) -> None:
+        rows = [[0], [1]]
+        array = np.asarray(rows)
+        assert_type(gower.transform(df), pd.DataFrame)
+        assert_type(gower.fit_transform(df), pd.DataFrame)
+        assert_type(gower.transform(array), FloatArray)
+        assert_type(gower.fit_transform(array), FloatArray)
+        assert_type(gower.transform(rows), FloatArray)
+        assert_type(gower.fit_transform(rows), FloatArray)
+        assert_type(gower.transform(table), pd.DataFrame | FloatArray)
+        assert_type(gower.fit_transform(table), pd.DataFrame | FloatArray)
 
 
 def test_transform_before_fit() -> None:
@@ -108,7 +129,7 @@ def test_transform_with_df() -> None:
         dtype=DTYPE,
     )
 
-    pd.testing.assert_frame_equal(transformed_data, expected_data)  # type: ignore[arg-type]
+    pd.testing.assert_frame_equal(transformed_data, expected_data)
 
 
 def test_missing_values_are_checked_at_comparison_time() -> None:
@@ -148,7 +169,7 @@ def test_validate_transformation_pandas() -> None:
 
     for i in range(data.shape[0] - 1):
         assert gower(data.iloc[i], data.iloc[i + 1]) == pytest.approx(
-            gower(d_t.iloc[i], d_t.iloc[i + 1]),  # type: ignore[union-attr]
+            gower(d_t.iloc[i], d_t.iloc[i + 1]),
         )
 
 
@@ -162,4 +183,4 @@ def test_fit_transform() -> None:
     gower = Gower(cfg)
     transformed_data = gower.fit_transform(data)
     expected_data = pd.DataFrame({"level": [0.0, 1.0, 2.0]}, dtype=DTYPE)
-    pd.testing.assert_frame_equal(transformed_data, expected_data)  # type: ignore[arg-type]
+    pd.testing.assert_frame_equal(transformed_data, expected_data)

@@ -21,6 +21,7 @@
 
 ### Fixed
 
+- Fixed transform and memoryview types, runtime hints and typing without float16.
 - Fixed the README table of contents.
 - Included `pytest-cov` in the `r_env_tests` group.
 

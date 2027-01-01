@@ -77,3 +77,12 @@ nanobind_add_stub(
 
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/cpp_engine.pyi"
         DESTINATION gower_metric/cpp)
+
+# Use the classes in the generated stub to select the package annotations.
+install(CODE "
+  file(STRINGS \"\${CMAKE_CURRENT_LIST_DIR}/cpp_engine.pyi\" half REGEX \"^class CppConfigH[(:]\")
+  if(NOT half)
+    file(INSTALL \"${CMAKE_CURRENT_SOURCE_DIR}/cmake/no_float16.pyi\"
+         DESTINATION \"\${CMAKE_INSTALL_PREFIX}/gower_metric/cpp\" RENAME \"__init__.pyi\")
+  endif()
+")

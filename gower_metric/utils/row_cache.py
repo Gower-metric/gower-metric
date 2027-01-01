@@ -57,6 +57,7 @@ class RowEncodeCache:
     """
 
     _width = MAXSIZE_WIDTH
+    passed: weakref.WeakValueDictionary[int, object]
 
     def __init__(self, maxsize: int = DEFAULT_MAXSIZE) -> None:
         """Initialize an empty cache.
