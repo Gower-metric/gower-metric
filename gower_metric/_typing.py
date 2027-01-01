@@ -22,6 +22,8 @@ AnyArray: TypeAlias = npt.NDArray[np.generic]
 FloatDType: TypeAlias = type[np.floating]
 """A float precision selected by configuration."""
 
+_FLOAT32: FloatDType = np.float32
+
 if TYPE_CHECKING:
     _NumericView = memoryview[int] | memoryview[float] | memoryview[bool]
 else:

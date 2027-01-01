@@ -10,6 +10,7 @@ import pandas as pd
 from numpy.ma import MaskedArray
 
 from gower_metric._typing import (
+    _FLOAT32,
     AnyArray,
     ArrayOrRows,
     BinaryMetadata,
@@ -431,7 +432,7 @@ class Gower:
         }
         if cols is not None:
             names: dict[tuple[str, object], object] = {}
-            positions: dict[str, int] = {}
+            positions: dict[object, int] = {}
             for i, label in enumerate(cols):
                 names["", i] = str.__str__(label) if isinstance(label, str) else i
                 if isinstance(label, str):
@@ -454,7 +455,7 @@ class Gower:
                 keyed: dict[object, object] = {}
                 source: dict[object, object] = {}
                 items = [*(given or {}).items()]
-                follow: dict[object, str] = {}
+                follow: dict[int, str] = {}
                 if purpose:  # in an order a name wins over a position, so it comes last
                     items.sort(key=lambda item: isinstance(item[0], str))
                     if given and previous:
@@ -511,7 +512,7 @@ class Gower:
                             raise ValueError(msg)
                         i = positions[k]
                     else:
-                        i = k
+                        i = cast("int", k)
                     if i in keyed and not _equal(keyed[i], value):
                         # what the last fit left gives way to what was set later
                         both = source[i], key
@@ -893,26 +894,25 @@ class Gower:
         for_kernel = skip_oor and kernel
         self = as_fitted(self)  # noqa: PLW0642
 
-        is_df = isinstance(X, pd.DataFrame)
-        X_arr: AnyArray
-        if isinstance(X, pd.DataFrame):
-            df: pd.DataFrame = X
-        else:
-            X_arr = _raw_table(X)
-
+        table = X if isinstance(X, pd.DataFrame) else _raw_table(X)
         plain = type(X) is np.ndarray and X.dtype.kind in "biuf"
 
         check_column_order(self, X)
-        shape = df.shape if is_df else X_arr.shape
+        shape = table.shape
         if shape[1:] != (self.n_feats,):
             check_dense(X)
             msg = f"The model was fitted on {self.n_feats} columns, got shape {shape}."
             raise ValueError(msg)
 
-        names = df.columns if is_df else self.fitted_columns
+        if isinstance(table, np.ndarray):
+            names = self.fitted_columns
+            by_column = not plain and shape[0] > _BLOCK
+        else:
+            names = table.columns
+            by_column = True
         if not (skip_oor or self.skip_oor):
             enforce_oor_policy(
-                X if is_df or plain else X_arr,
+                X if plain else table,
                 strategy=self.out_of_range,
                 numeric_indices=self.numeric_indices,
                 numeric_mins=self.numeric_mins,
@@ -947,15 +947,19 @@ class Gower:
                 transformed_data[:, col_idx] = 0
                 continue
 
+            if not by_column and ftype in ("numeric", "ratio_scale_interval"):
+                numbers.append(col_idx)
+                continue
+
             col: AnyArray = (
                 column_values(
-                    df.iloc[:, col_idx],
+                    table.iloc[:, col_idx],
                     keep_integers=bool(self.recoded)
                     or col_idx in self.time_code_counts
-                    or issubclass(self.data_type, np.float32),
+                    or issubclass(self.data_type, _FLOAT32),
                 )
-                if is_df
-                else X_arr[:, col_idx]
+                if isinstance(table, pd.DataFrame)
+                else table[:, col_idx]
             )
 
             if ftype == "binary_asymmetric":
@@ -997,27 +1001,24 @@ class Gower:
                     handle_unseen=self.handle_unseen_categorical_nominal,
                     data_type=self.data_type,
                 )
-            elif is_df or (not plain and shape[0] > _BLOCK):
+            else:
                 transformed_col = numeric(col, [col_idx])
-            else:  # one type or one block, so the columns are read together
-                numbers.append(col_idx)
-                continue
 
             with np.errstate(under="ignore"):
                 transformed_data[:, col_idx] = transformed_col
 
-        for i in range(0, shape[0], _BLOCK) if numbers else ():
-            source = X if type(X) is np.ndarray and plain else X_arr
-            block = source[i : i + _BLOCK, numbers]
-            transformed_data[i : i + _BLOCK, numbers] = numeric(block, numbers)
-
-        if is_df:
+        if isinstance(table, pd.DataFrame):
             return pd.DataFrame(
                 transformed_data,
-                columns=df.columns,
-                index=df.index,
+                columns=table.columns,
+                index=table.index,
                 copy=False,
             )
+
+        for i in range(0, shape[0], _BLOCK) if numbers else ():
+            source = X if type(X) is np.ndarray and plain else table
+            block = source[i : i + _BLOCK, numbers]
+            transformed_data[i : i + _BLOCK, numbers] = numeric(block, numbers)
 
         return transformed_data
 

@@ -7,7 +7,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import timedelta
 from functools import total_ordering
-from typing import Any, Literal, get_args
+from typing import TYPE_CHECKING, Any, Literal, cast, get_args
 
 import numpy as np
 import pandas as pd
@@ -19,6 +19,9 @@ from pydantic import (
     model_validator,
 )
 from pydantic.types import StrictBool
+
+if TYPE_CHECKING:
+    from typing import SupportsIndex
 
 FeatureType = Literal[
     "numeric",
@@ -37,6 +40,12 @@ BinaryValueOrders = Mapping[Any, Sequence[object]]
 
 
 MAX_BINARY_UNIQUE_VALUES = 2
+_FLOAT_TYPES: tuple[type[np.floating], ...] = (
+    np.float16,
+    np.float32,
+    np.float64,
+    np.longdouble,
+)
 
 
 @total_ordering
@@ -229,7 +238,7 @@ class Config(BaseModel, extra="forbid"):
                 column = (
                     str.__str__(whole)
                     if isinstance(whole, str)
-                    else operator.index(whole)
+                    else operator.index(cast("SupportsIndex", whole))
                 )
             except TypeError:
                 msg = f"Invalid key {key!r}: must be a column name (str) or position (int)"
@@ -247,10 +256,7 @@ class Config(BaseModel, extra="forbid"):
     @classmethod
     def check_data_type(cls, v: type[np.floating] | None) -> type[np.floating] | None:
         """Require a concrete floating-point type."""
-        if v is not None and not issubclass(
-            v,
-            (np.float16, np.float32, np.float64, np.longdouble),
-        ):
+        if v is not None and not issubclass(v, _FLOAT_TYPES):
             msg = "data_type must be a concrete type such as numpy.float32 or numpy.float64."
             raise ValueError(msg)
         return v

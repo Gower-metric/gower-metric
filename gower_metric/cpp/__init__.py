@@ -12,11 +12,8 @@ from gower_metric.cpp.cpp_engine import (
     CppConfigF,
 )
 
-if TYPE_CHECKING:
-    from gower_metric.cpp.cpp_engine import CppConfigDataH, CppConfigH
-
-    HAS_FLOAT16 = True
-else:
+# The package stub matches the precisions present in this build.
+if not TYPE_CHECKING:
     try:
         from gower_metric.cpp.cpp_engine import CppConfigDataH, CppConfigH
 
@@ -26,19 +23,19 @@ else:
         CppConfigDataH = None
         HAS_FLOAT16 = False
 
-_CppConfig = CppConfig | CppConfigF | CppConfigH
-_ConfigClasses = (
-    tuple[type[CppConfigH], type[CppConfigDataH]]
-    | tuple[type[CppConfigF], type[CppConfigDataF]]
-    | tuple[type[CppConfig], type[CppConfigData]]
-)
+    _CppConfig = CppConfig | CppConfigF | CppConfigH
+    _ConfigClasses = (
+        tuple[type[CppConfigH], type[CppConfigDataH]]
+        | tuple[type[CppConfigF], type[CppConfigDataF]]
+        | tuple[type[CppConfig], type[CppConfigData]]
+    )
 
-__all__ = [
-    "HAS_FLOAT16",
-    "CppConfig",
-    "CppConfigData",
-    "CppConfigDataF",
-    "CppConfigDataH",
-    "CppConfigF",
-    "CppConfigH",
-]
+    __all__ = [
+        "HAS_FLOAT16",
+        "CppConfig",
+        "CppConfigData",
+        "CppConfigDataF",
+        "CppConfigDataH",
+        "CppConfigF",
+        "CppConfigH",
+    ]

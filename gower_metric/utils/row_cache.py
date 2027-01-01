@@ -222,7 +222,7 @@ class RowEncodeCache:
         """
         # An unseen value encoded as missing may need to warn again.
         for i in np.flatnonzero(~np.isfinite(row)):
-            if not pd.isna(key[i]):
+            if not bool(pd.isna(key[i])):
                 return
         # A shorter row does not shrink the rows already in the cache.
         width = max(self._width if self._entries else MAXSIZE_WIDTH, row.size)

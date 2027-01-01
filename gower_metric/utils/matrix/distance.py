@@ -18,6 +18,7 @@ from numpy.ma import MaskedArray
 
 import gower_metric  # noqa: TC001  # Resolve Gower after the package finishes importing.
 from gower_metric._typing import (
+    _FLOAT32,
     AnyArray,
     DataFrameOrArray,
     FloatArray,
@@ -133,6 +134,7 @@ def as_encoded(
     """
     nullable = arr.dtype == object
     identifiers = model.recoded + model.integer_labels
+    types = None
     if isinstance(X, pd.DataFrame) and (nullable or identifiers):
         types = [getattr(getattr(t, "categories", t), "dtype", t) for t in X.dtypes]
         if nullable and all(
@@ -148,7 +150,7 @@ def as_encoded(
     raw = arr.dtype.kind not in _NUMERIC_DTYPE_KINDS
     if identifiers and not raw and arr.shape[-1:] == (model.n_feats,):
         # Inspect the original column before a gap or another column widens it.
-        if isinstance(X, pd.DataFrame):
+        if types is not None:
             raw = any(types[j].kind in "iub" for j in identifiers)
         elif isinstance(X, pd.Series):
             raw = getattr(X.dtype, "categories", X).dtype.kind in "iu"
@@ -268,7 +270,7 @@ def as_native(
     """Round integers directly and never round an unknown code to a valid rank."""
     dtype = model.data_type
     before = arr
-    if issubclass(dtype, np.float32) and _may_round_integers(arr, X):
+    if issubclass(dtype, _FLOAT32) and _may_round_integers(arr, X):
         values = (
             column_values(X, keep_integers=True)
             if isinstance(X, pd.Series)

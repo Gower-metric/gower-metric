@@ -13,7 +13,13 @@ import numpy as np
 import pandas as pd
 from pandas.api.types import infer_dtype
 
-from gower_metric._typing import AnyArray, DataFrameOrArray, FloatArray, FloatDType
+from gower_metric._typing import (
+    _FLOAT32,
+    AnyArray,
+    DataFrameOrArray,
+    FloatArray,
+    FloatDType,
+)
 from gower_metric.core.config import OutOfRangeStrategy
 from gower_metric.core.exceptions import PrecisionLossError, _warn_user
 from gower_metric.utils.to_array import PER_NS, as_array, column_values
@@ -54,7 +60,7 @@ def _calendar_ns(ticks: int) -> int:
 def _in_nanoseconds(values: Any, dtype: FloatDType) -> FloatArray:
     """Return dates since 1970 and durations in nanoseconds, NaT as NaN."""
     missing = np.isnat(values)
-    single = issubclass(dtype, np.float32)
+    single = issubclass(dtype, _FLOAT32)
     target = dtype if single else np.float64
     if values.dtype.str.endswith("[ns]"):
         return np.where(missing, np.nan, values.astype(target))
@@ -476,7 +482,7 @@ def get_numeric_bounds(
         else:
             mins[pos] = valid.min()
             maxs[pos] = valid.max()
-            if not issubclass(data_type, np.float32):
+            if not issubclass(data_type, _FLOAT32):
                 continue
             edges = np.array([mins[pos], maxs[pos]])
             for i in _float32_midpoints(edges):
@@ -511,7 +517,7 @@ def _extract_float_columns(
             return np.asarray(part.to_numpy(dtype=data_type))
         floats = np.empty(part.shape, dtype=data_type, order="F")
         for i, (_, col) in enumerate(part.items()):
-            values = column_values(col, keep_integers=issubclass(data_type, np.float32))
+            values = column_values(col, keep_integers=issubclass(data_type, _FLOAT32))
             floats[:, i] = numeric_values(values, indices[i], data_type, X.columns)
         return floats
     return numeric_values(as_array(X)[:, indices], indices, data_type, names)

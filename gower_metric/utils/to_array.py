@@ -297,7 +297,7 @@ def row_name(label: Any) -> tuple[type, object]:
         return type(label), (label, label.fold)
     if not pd.api.types.is_scalar(label):
         return type(label), id(label)
-    return type(label), None if pd.isna(label) else label
+    return type(label), None if bool(pd.isna(label)) else label
 
 
 def is_row_array(value: object) -> TypeGuard[AnyArray]:
@@ -335,18 +335,18 @@ def is_same(a: object, b: object, *, record: bool = False) -> bool:
             a = a.iloc[0]
     if a is b:  # two records may share one tuple, None or NaN
         return hasattr(a, "__setitem__") and a is not np.ma.masked
-    if type(a) is type(b) is pd.DataFrame and len(a) == len(b) == 1:
+    if type(a) is pd.DataFrame and type(b) is pd.DataFrame and len(a) == len(b) == 1:
         columns = row_buffers(a, b)
         return (
             bool(columns)
             and row_name(a.index[0]) == row_name(b.index[0])
             and all(is_same(x, y) for x, y in columns)
         )
-    if type(a) is type(b) is pd.Series:
+    if type(a) is pd.Series and type(b) is pd.Series:
         return is_same(a.to_numpy(), b.to_numpy()) and (
             a.name is b.name or row_name(a.name) == row_name(b.name)
         )
-    if type(a) is type(b) is MaskedArray:
+    if type(a) is MaskedArray and type(b) is MaskedArray:
         return is_same(a.data, b.data) and (a.mask is b.mask or is_same(a.mask, b.mask))
     if type(a) is np.memmap:
         a = np.asarray(a)

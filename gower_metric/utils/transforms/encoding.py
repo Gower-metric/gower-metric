@@ -25,6 +25,7 @@ _MAPPING_ATTR = "_gower_code_mapping"
 _LABELS_ATTR = "_gower_sorted_labels"
 _NUMBERS = (int, float, np.integer, np.floating, np.bool_)
 _DATES = (pd.Timestamp, pd.Timedelta)
+_SMALL_FLOATS: tuple[type[np.float16], type[np.float32]] = (np.float16, np.float32)
 
 SortedLabels = tuple[FloatArray, set[object]]
 
@@ -351,7 +352,7 @@ def restore_fractions(model: "Gower", j: int, values: AnyArray) -> FloatArray | 
         size = np.dtype(model.data_type).itemsize
         fractional = np.array(
             [
-                isinstance(v, (np.float16, np.float32))
+                isinstance(v, _SMALL_FLOATS)
                 and v.itemsize < size
                 and np.isfinite(v)
                 and not v.is_integer()

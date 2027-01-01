@@ -4,7 +4,7 @@
 import os
 import threading
 from inspect import getattr_static
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import numpy as np
 import pandas as pd
@@ -31,7 +31,17 @@ from gower_metric.utils.transforms.encoding import (
 )
 
 if TYPE_CHECKING:
+    from typing import Protocol
+
+    from gower_metric._typing import FloatArray
     from gower_metric.core.metric import Gower
+
+    class _ConfigArrays(Protocol):
+        """Arrays with the precision selected by CLASSES_BY_ITEMSIZE."""
+
+        ranges: FloatArray
+        lower: FloatArray
+        upper: FloatArray
 
 
 CLASSES_BY_ITEMSIZE: dict[int, _ConfigClasses] = {
@@ -197,11 +207,12 @@ def build_cpp_config(self: "Gower") -> _CppConfig:
     data = data_cls()
     data.feature_types = [self.feature_types[i] for i in range(self.n_feats)]
     data.feature_weights = np.ascontiguousarray(self.weights, dtype=float)
-    data.ranges = ranges
+    arrays = cast("_ConfigArrays", data)
+    arrays.ranges = ranges
     data.bandwidths = bandwidths
     with np.errstate(under="ignore"):
-        data.lower = lower.astype(self.data_type)
-        data.upper = upper.astype(self.data_type)
+        arrays.lower = lower.astype(self.data_type)
+        arrays.upper = upper.astype(self.data_type)
     data.out_of_range = "clip" if self.skip_oor else self.out_of_range
     data.missing_strategy = self.missing_strategy
     data.categorical_ordinal_calculation_type = (
