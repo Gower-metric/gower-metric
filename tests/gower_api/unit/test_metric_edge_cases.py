@@ -4,6 +4,8 @@
 """Tests for Gower metric edge cases — error branches, call-before-fit, conditional distances."""
 
 import warnings
+from decimal import Decimal
+from enum import Enum
 from typing import Literal
 
 import numpy as np
@@ -12,7 +14,7 @@ import pytest
 import scipy.sparse
 from pydantic import ValidationError
 
-from gower_metric import Config, Gower
+from gower_metric import Config, Gower, PrecisionLossError
 from gower_metric.core.exceptions import IllegalStateError
 from gower_metric.cpp import HAS_FLOAT16
 from gower_metric.utils.matrix.distance import calculate_matrix
@@ -405,6 +407,113 @@ class TestMatrixSimilarity:
 
 
 class TestDtypeEdgeCases:
+    class _Amount(float, Enum):
+        TENTH = 0.1
+
+    exact_tenth = Decimal.from_float(0.1)  # noqa: FURB164 - leave decimal flags unchanged
+
+    @pytest.mark.parametrize(
+        "values",
+        [
+            [
+                np.datetime64("2024-01-01"),
+                np.datetime64("2024-01-01T00:00:00.000000001"),
+            ],
+            [np.timedelta64(1, "Y"), np.timedelta64(31556952000000001, "ns")],
+            [np.timedelta64(2**60, "ps"), np.timedelta64(2**60 + 1, "ps")],
+            [Decimal("0.1"), Decimal("0.100000000000000000001")],
+            [0.1, Decimal("0.1"), exact_tenth],
+            [Decimal(1152921504606847000), float(2**60)],
+            [Decimal("1.00000000000000001"), "1"],
+            [Decimal("1e-500"), "0e99999999999999999999"],
+        ],
+    )
+    def test_fit_refuses_to_lose_all_time_or_decimal_variation(
+        self,
+        values: list[object],
+    ) -> None:
+        rows = pd.DataFrame(
+            {
+                "x": pd.Series([None, *values], dtype=object),
+                "y": range(len(values) + 1),
+            },
+        )
+        cfg = Config(
+            feature_types={"x": "ratio_scale_interval", "y": "numeric"},
+            scale_method="iqr",
+            data_type=np.float64,
+        )
+        with pytest.raises(
+            PrecisionLossError,
+            match=r"'x'.*float64.*[Ss]ubtract.*offset",
+        ):
+            Gower(cfg).fit(rows)
+
+    @pytest.mark.parametrize("kind", ["M8", "m8"])
+    @pytest.mark.parametrize("start", [2**24, 2**53 + 2**29 + 1, 2**60])
+    def test_time_values_collapsing_in_float32(self, kind: str, start: int) -> None:
+        rows = np.array([[start], [start + 1], ["NaT"]], dtype=f"{kind}[ns]")
+        cfg = Config(feature_types={0: "numeric"}, data_type=np.float32)
+        with pytest.raises(
+            PrecisionLossError,
+            match=r"Column 0.*float32.*[Ss]ubtract.*offset",
+        ):
+            Gower(cfg).fit(rows)
+
+    def test_partial_decimal_rounding_keeps_the_column(self) -> None:
+        rows = [[Decimal("0.1")], [Decimal("0.100000000000000000001")], [Decimal(1)]]
+        gower = Gower(Config(feature_types={0: "numeric"})).fit(rows)
+        assert calculate_matrix(gower, rows)[0].tolist() == [0, 0, 1]
+
+    @pytest.mark.parametrize(
+        "values",
+        [
+            [np.timedelta64(1, "Y"), np.timedelta64(31556952, "s")],
+            [np.datetime64("2024-01-01"), pd.Timestamp("2024-01-01", tz="UTC")],
+            [np.datetime64(10**12, "Y"), np.datetime64(10**12 // 400 * 146097, "D")],
+            [
+                pd.Timestamp("2024-01-01", tz="UTC"),
+                pd.Timestamp("2024-01-01 02:00:00+02:00"),
+            ],
+            [Decimal("1.0"), Decimal("1.00")],
+            [0.1, exact_tenth],
+            [Decimal(2**60), float(2**60)],
+            [Decimal(1), b"NaN"],
+            [Decimal(0), "1e-99999999999999999999"],
+            [Decimal("0.1"), 0.1],
+            [Decimal("0.1"), _Amount.TENTH],
+        ],
+    )
+    def test_equal_values_in_different_units_are_constant(
+        self,
+        values: list[object],
+    ) -> None:
+        rows = pd.DataFrame(
+            {"x": pd.Series([*values, None], dtype=object), "y": [0, 1, 2]},
+        )
+        cfg = Config(feature_types={"x": "numeric", "y": "numeric"})
+        with pytest.warns(UserWarning, match="constant"):
+            gower = Gower(cfg).fit(rows)
+        assert gower.excluded_features == [0]
+
+    @pytest.mark.parametrize("missing", [pd.NaT, Decimal("NaN")])
+    def test_missing_time_or_decimal_keeps_float_warning(self, missing: object) -> None:
+        rows = np.array([[1.0], [1.000000001], [missing]], dtype=object)
+        with pytest.warns(UserWarning, match="as one number"):
+            Gower(Config(feature_types={0: "numeric"})).fit(rows)
+
+    @pytest.mark.parametrize("kind", ["M8", "m8"])
+    def test_time_values_distinct_in_float32_survive_a_float64_tie(
+        self,
+        kind: str,
+    ) -> None:
+        tie = 2**60 + 2**36
+        rows = np.array([[tie - 1], [tie + 1]], dtype=f"{kind}[ns]")
+        gower = Gower(Config(feature_types={0: "numeric"}, data_type=np.float32)).fit(
+            rows,
+        )
+        assert calculate_matrix(gower, rows)[0, 1] == 1
+
     @pytest.mark.parametrize(("power", "sign"), [(60, 1), (64, 1), (63, -1)])
     def test_float32_distinguishes_integers_that_round_to_one_float64(
         self,
@@ -439,7 +548,10 @@ class TestDtypeEdgeCases:
     def test_fit_refuses_to_lose_all_integer_variation(self) -> None:
         rows = pd.DataFrame({"x": [2**53, 2**53 + 1]})
         cfg = Config(feature_types={"x": "numeric"}, data_type=np.float64)
-        with pytest.raises(ValueError, match=r"'x'.*float64.*[Ss]ubtract.*offset"):
+        with pytest.raises(
+            PrecisionLossError,
+            match=r"'x'.*float64.*[Ss]ubtract.*offset",
+        ):
             Gower(cfg).fit(rows)
 
         cfg = Config(feature_types={0: "numeric"}, data_type=np.float32)

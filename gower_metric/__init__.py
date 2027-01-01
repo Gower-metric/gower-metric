@@ -2,10 +2,17 @@
 # SPDX-License-Identifier: MIT
 
 from .core.config import Config, FeatureType
-from .core.exceptions import IllegalStateError, SharedMemoryError
+from .core.exceptions import IllegalStateError, PrecisionLossError, SharedMemoryError
 from .core.metric import Gower
 
-__all__ = ["Config", "FeatureType", "Gower", "IllegalStateError", "SharedMemoryError"]
+__all__ = [
+    "Config",
+    "FeatureType",
+    "Gower",
+    "IllegalStateError",
+    "PrecisionLossError",
+    "SharedMemoryError",
+]
 
 __doc__ = """
 Gower metric for mixed data types.

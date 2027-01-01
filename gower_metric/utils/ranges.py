@@ -5,7 +5,7 @@ import warnings
 from collections.abc import Sequence
 from contextlib import suppress
 from datetime import date, datetime, timedelta
-from decimal import Decimal
+from decimal import Context, Decimal
 from fractions import Fraction
 from typing import Any
 
@@ -15,7 +15,7 @@ from pandas.api.types import infer_dtype
 
 from gower_metric._typing import AnyArray, DataFrameOrArray, FloatArray, FloatDType
 from gower_metric.core.config import OutOfRangeStrategy
-from gower_metric.core.exceptions import _warn_user
+from gower_metric.core.exceptions import PrecisionLossError, _warn_user
 from gower_metric.utils.to_array import PER_NS, as_array, column_values
 
 EIGHTH = 1 / 8
@@ -33,6 +33,24 @@ _DATELESS = {
 """What pandas calls objects that are numbers or text without any date."""
 
 
+def _time_scale(dtype: np.dtype[Any]) -> tuple[int, int | None]:
+    """Return nanoseconds per tick as a ratio, or calendar months and None."""
+    name, step = np.datetime_data(dtype)
+    if dtype.kind == "M" and name in ("Y", "M"):
+        return step * (12 if name == "Y" else 1), None
+    if name == "ns" or name in PER_NS:
+        return step, PER_NS.get(name, 1)
+    # Apply the multiple after converting a single month or year.
+    return step * int(np.ones((), f"m8[{name}]").astype("m8[ns]").astype(np.int64)), 1
+
+
+def _calendar_ns(ticks: int) -> int:
+    """Convert only the months left in a 400-year cycle to int64 days."""
+    cycles, months = divmod(ticks, 4800)
+    days = np.datetime64(months, "M").astype("M8[D]").astype(np.int64)
+    return (cycles * 146097 + int(days)) * 86400 * 10**9
+
+
 def _in_nanoseconds(values: Any, dtype: FloatDType) -> FloatArray:
     """Return dates since 1970 and durations in nanoseconds, NaT as NaN."""
     missing = np.isnat(values)
@@ -41,33 +59,77 @@ def _in_nanoseconds(values: Any, dtype: FloatDType) -> FloatArray:
     if values.dtype.str.endswith("[ns]"):
         return np.where(missing, np.nan, values.astype(target))
     count = np.where(missing, 0, values.astype(np.int64))
-    name, step = np.datetime_data(values.dtype)
-    per_ns = PER_NS.get(name, 1)
-    calendar = values.dtype.kind == "M" and name in ("Y", "M")
-    if calendar:
-        if name == "Y":
-            step *= 12
-    elif per_ns == 1:
-        # Apply the multiple after converting a single month or year.
-        step *= int(np.ones((), f"m8[{name}]").astype("m8[ns]").astype(np.int64))
+    step, per_ns = _time_scale(values.dtype)
+    if per_ns == 1:
         limit = np.iinfo(np.int64).max // step
         if limit and ((count >= -limit) & (count <= limit)).all():
             return np.where(missing, np.nan, (count * step).astype(target))
     # Multiply as integers before rounding, even outside the int64 range.
     numbers = np.empty(count.shape)
+    divisor = per_ns or 1
     for i, n in enumerate(count.flat):
         ticks = int(n) * step
-        if calendar:
-            # Only convert the months left in a 400-year cycle to int64 days.
-            cycles, months = divmod(ticks, 4800)
-            days = np.datetime64(months, "M").astype("M8[D]").astype(np.int64)
-            ticks = (cycles * 146097 + int(days)) * 86400 * 10**9
-        whole, part = divmod(ticks, per_ns)
+        if per_ns is None:
+            ticks = _calendar_ns(ticks)
+        whole, part = divmod(ticks, divisor)
         if single and not part and -(2**63) <= whole < 2**63:
             numbers.flat[i] = np.float32(np.int64(whole))
         else:
-            numbers.flat[i] = ticks / per_ns
+            numbers.flat[i] = ticks / divisor
     return np.where(missing, np.nan, numbers)
+
+
+def _unrounded(value: Any) -> object:
+    """Compare times in nanoseconds without rounding or overflowing int64."""
+    if isinstance(value, date):
+        value = pd.Timestamp(value).to_numpy()
+    elif isinstance(value, timedelta):
+        value = pd.Timedelta(value).to_numpy()
+    if isinstance(value, (np.datetime64, np.timedelta64)):
+        step, per_ns = _time_scale(value.dtype)
+        ticks = int(value.astype(np.int64)) * step
+        if per_ns is None:
+            return _calendar_ns(ticks)
+        return ticks if per_ns == 1 else Fraction(ticks, per_ns)
+    if isinstance(value, (np.integer, np.bool_)):
+        return int(value)
+    return value
+
+
+def varies_before_rounding(column: AnyArray) -> bool:
+    """Check a collapsed time or decimal column in its original precision."""
+    if column.dtype.kind in "mM":
+        return bool(np.fmin.reduce(column) != np.fmax.reduce(column))
+    if column.dtype.kind != "O":
+        return False
+    kinds = (Decimal, date, timedelta, np.datetime64, np.timedelta64)
+    first = next(
+        (v for v in column if isinstance(v, kinds) and not bool(pd.isna(v))),
+        None,
+    )
+    if first is None:
+        return False
+    reference = _unrounded(first)
+    scalars = (*kinds, int, float, Fraction, np.number, np.bool_, str, bytes)
+    for cell in column:
+        if not isinstance(cell, scalars):
+            continue
+        value = bytes.decode(cell) if isinstance(cell, bytes) else cell
+        if isinstance(value, str):
+            # Text already accepted by float may exceed Decimal's exponent range.
+            parsed = Decimal(value, context=Context(traps=[]))
+            value = float(value) if parsed.is_nan() else parsed
+        if bool(pd.isna(value)):
+            continue
+        if isinstance(value, (float, np.floating)):
+            value = np.asarray(value).flat[0]  # Strip enum names.
+            # Accept both the short decimal spelling and the exact binary value.
+            if not value.is_integer() and reference == Decimal(str(value)):
+                continue
+            value = Fraction(*value.as_integer_ratio())
+        if _unrounded(value) != reference:
+            return True
+    return False
 
 
 def _without_dates(column: AnyArray, dtype: FloatDType) -> AnyArray:
@@ -321,7 +383,7 @@ def get_numeric_ranges(
                         "its integers as distinct finite values. Subtract a common "
                         "offset before conversion."
                     )
-                    raise ValueError(msg)
+                    raise PrecisionLossError(msg)
         # Let check_precision report an overflowing span with the column name.
         with np.errstate(over="ignore" if method == "range" else None):
             ranges[pos] = scale_span(valid, method)

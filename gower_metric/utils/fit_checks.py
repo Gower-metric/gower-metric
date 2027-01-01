@@ -10,7 +10,8 @@ import numpy as np
 import pandas as pd
 
 from gower_metric._typing import ObjectArray
-from gower_metric.core.exceptions import _warn_user
+from gower_metric.core.exceptions import PrecisionLossError, _warn_user
+from gower_metric.utils.ranges import varies_before_rounding
 from gower_metric.utils.to_array import is_sequence
 from gower_metric.utils.transforms.encoding import _code_mapping, fitted_codes
 
@@ -18,7 +19,11 @@ if TYPE_CHECKING:
     from gower_metric.core.metric import Gower
 
 
-def check_precision(model: "Gower", col_names: Sequence[object] | None) -> None:
+def check_precision(
+    model: "Gower",
+    col_names: Sequence[object] | None,
+    arr: ObjectArray,
+) -> None:
     """Refuse fitted codes or ranges that ``model.data_type`` cannot hold."""
     precision = np.dtype(model.data_type).name
     wider = " Use a wider data_type." if precision != "float64" else ""
@@ -63,9 +68,11 @@ def check_precision(model: "Gower", col_names: Sequence[object] | None) -> None:
             strict=True,
         ),
     ):
-        if np.isfinite(lo) and lo == hi:
-            continue
-        if max(abs(float(lo)), abs(float(hi)), float(hi) - float(lo)) > limit:
+        constant = np.isfinite(lo) and lo == hi
+        if (
+            not constant
+            and max(abs(float(lo)), abs(float(hi)), float(hi) - float(lo)) > limit
+        ):
             name = col_names[j] if col_names is not None else j
             if not np.isfinite(lo) or not np.isfinite(hi):
                 advice = "Use finite values."
@@ -79,9 +86,18 @@ def check_precision(model: "Gower", col_names: Sequence[object] | None) -> None:
             )
             raise ValueError(msg)
         with np.errstate(under="ignore"):
+            lost = constant or model.data_type(lo) == model.data_type(hi)
+            if lost and varies_before_rounding(arr[:, j]):
+                name = col_names[j] if col_names is not None else j
+                msg = (
+                    f"Column {name!r}: {precision} rounds all values to one number. "
+                    "Subtract a common offset before conversion."
+                )
+                raise PrecisionLossError(msg)
+            if constant:
+                continue
             top = model.data_type(max(abs(float(lo)), abs(float(hi))))
             step = float(top - np.nextafter(top, model.data_type(0)))
-            lost = model.data_type(lo) == model.data_type(hi)
         if lost or (float(scale) > 0 and step > 0.01 * float(scale)):
             name = col_names[j] if col_names is not None else j
             loss = (

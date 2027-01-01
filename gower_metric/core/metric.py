@@ -351,6 +351,8 @@ class Gower:
                 are invalid, or the model cannot represent the ranges or codes.
                 Fit also rejects a table if all declared features are excluded
                 or a conditional step has no retained feature with positive weight.
+            PrecisionLossError: If rounding collapses all distinct integers,
+                dates, durations or ``Decimal`` values in a numeric column.
             TypeError: If a numeric column holds complex numbers or an
                 incompatible mix of dates, durations and numbers.
             NotImplementedError: If the model requests ``np.float16`` on a build
@@ -819,7 +821,7 @@ class Gower:
 
         empty = empty_features(self, arr)
         self.excluded_features = sorted({*constant_features(self), *empty})
-        check_precision(self, col_names)
+        check_precision(self, col_names, arr)
         # A shift into the subnormal range can merge adjacent weights.
         self.step_one_weights = self.weights if self.conditional_distances else None
         self.weights = scale_model_weights(self)

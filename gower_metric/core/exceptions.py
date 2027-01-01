@@ -30,5 +30,9 @@ class IllegalStateError(RuntimeError):
     """Raised when an operation is attempted in an invalid object state."""
 
 
+class PrecisionLossError(ValueError):
+    """Raised when rounding makes a varying numeric column constant."""
+
+
 class SharedMemoryError(ValueError):
     """Raised when an output buffer shares memory with the data it is computed from."""

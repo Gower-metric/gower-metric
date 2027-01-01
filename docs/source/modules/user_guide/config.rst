@@ -50,6 +50,8 @@ A keyword that ``Config`` does not have is refused with a ``ValidationError`` na
   ``data_type`` is also the precision of the arithmetic: values are rounded to it before their differences are taken. A numeric column whose values are large
   compared with its scale loses accuracy that way. For example, epoch seconds spanning one hour are stored in steps of 128 in float32, so a single
   score can be off by about 3.6% of its range. Use ``np.float64`` for such columns.
+  If rounding makes distinct integers, dates, durations or ``Decimal`` values in a column all equal,
+  ``fit`` raises ``PrecisionLossError`` (a ``ValueError``). Subtract a common offset before conversion.
 - ``scale_method (str)`` - Method used for scaling numerical features. Possible values are `range` and `iqr`. Defaults to `range`. If `range` is selected, numerical features will be scaled to the [0, 1] range. If `iqr` is selected, numerical features will be scaled using the interquartile range (IQR) method.
 - ``discretization (str | None)`` - With ``None`` (default), no window is used. Otherwise, differences within the fitted
   window count as zero for numeric and ratio-scale features. ``"silverman"`` uses eq. [8] in
