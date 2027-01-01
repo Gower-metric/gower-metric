@@ -13,6 +13,7 @@
 #endif
 
 #include <algorithm>
+#include <climits>
 #include <limits>
 #include <shared_mutex>
 #include <sstream>
@@ -52,7 +53,8 @@ struct Unseen {
 
 template <typename T>
 auto check_rows(const CppConfig<T>& cfg, const T* data, const size_t n_rows,
-                std::vector<T>& fixed, Unseen& unseen) -> const T* {
+                std::vector<T>& fixed, Unseen& unseen, const char input = 'X')
+    -> const T* {
   const auto nf = static_cast<size_t>(cfg.n_features);
   const T inf = static_cast<T>(std::numeric_limits<double>::infinity());
   std::string outside;
@@ -70,10 +72,10 @@ auto check_rows(const CppConfig<T>& cfg, const T* data, const size_t n_rows,
       std::ostringstream text;
       text.precision(std::numeric_limits<double>::max_digits10);
       text << '\n'
-           << (cfg.feature_types[f] == FeatureTypes::NUMERIC ? "numeric"
-                                                             : "ratio_scale")
+           << input << ": " << feature_type_name(cfg.feature_types[f])
            << " column " << f << ": values in [" << static_cast<double>(lo)
-           << ", " << static_cast<double>(hi) << "], fitted range ["
+           << ", " << static_cast<double>(hi) << "], float"
+           << sizeof(T) * CHAR_BIT << " bounds ["
            << static_cast<double>(cfg.lower[f]) << ", "
            << static_cast<double>(cfg.upper[f]) << "]";
       outside += text.str();
@@ -81,7 +83,7 @@ auto check_rows(const CppConfig<T>& cfg, const T* data, const size_t n_rows,
     if (unstorable < 0 && (lo == -inf || hi == inf)) unstorable = f;
   }
   if (!outside.empty()) {
-    const std::string head = "Out-of-range values detected in transform data";
+    const std::string head = "Out-of-range values detected";
     if (cfg.out_of_range == OutOfRangeStrategy::ERROR) {
       throw std::invalid_argument(head + ":" + outside);
     }
@@ -94,8 +96,9 @@ auto check_rows(const CppConfig<T>& cfg, const T* data, const size_t n_rows,
   }
   if (unstorable >= 0) {
     throw std::invalid_argument(
-        std::string(feature_type_name(cfg.feature_types[unstorable])) +
-        " column " + std::to_string(unstorable) +
+        std::string(1, input) + ": " +
+        feature_type_name(cfg.feature_types[unstorable]) + " column " +
+        std::to_string(unstorable) +
         " holds a value this precision cannot store.");
   }
   for (const int f : cfg.checked_features) {
@@ -199,7 +202,8 @@ void register_matrix_methods(nb::class_<CppConfig<T>>& cls) {
         std::vector<T> fixed_y;
         Unseen unseen;
         const T* x_rows = check_rows(self, x_data.data(), n_x, fixed_x, unseen);
-        const T* y_rows = check_rows(self, y_data.data(), n_y, fixed_y, unseen);
+        const T* y_rows =
+            check_rows(self, y_data.data(), n_y, fixed_y, unseen, 'Y');
         unseen.warn();
         compute_gower_matrix_xy<T, TOut>(self, x_rows, n_x, y_rows, n_y,
                                          out.data(), similarity);
@@ -310,8 +314,10 @@ void register_config(const RegisterConfigParams<T>& params) {
                 std::vector<T> fixed_x;
                 std::vector<T> fixed_y;
                 Unseen unseen;
-                const T* a = check_rows(self, x.data(), 1, fixed_x, unseen);
-                const T* b = check_rows(self, y.data(), 1, fixed_y, unseen);
+                const T* a =
+                    check_rows(self, x.data(), 1, fixed_x, unseen, 'a');
+                const T* b =
+                    check_rows(self, y.data(), 1, fixed_y, unseen, 'b');
                 unseen.warn();
                 const T distance = self.calculate_distance(a, b);
                 gower_detail::raise_if_missing(self, a, x.shape(0), 'a');

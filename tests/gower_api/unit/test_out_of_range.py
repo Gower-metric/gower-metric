@@ -4,6 +4,7 @@
 """Tests for Config.out_of_range parameter — clip, warning, error."""
 
 import warnings
+from inspect import stack
 from typing import Any
 
 import numpy as np
@@ -14,6 +15,7 @@ from gower_metric import Config, Gower
 from gower_metric.core.config import FeatureType, OutOfRangeStrategy
 from gower_metric.utils.matrix.distance import calculate_matrix
 from gower_metric.utils.similarity import calculate_similarity
+from tests.conftest import NUMPY_NUMERIC_TYPES
 
 NUMERIC_TYPES = ["numeric", "ratio_scale_interval"]
 
@@ -38,9 +40,6 @@ class TestOutOfRangeTransform:
     @pytest.fixture(autouse=True, params=NUMERIC_TYPES)
     def setup_feat_type(self, request: pytest.FixtureRequest) -> None:
         self.feat_type: FeatureType = request.param
-
-    def _label(self) -> str:
-        return "numeric" if self.feat_type == "numeric" else "ratio_scale"
 
     def test_warning_emitted_on_oor(self) -> None:
         train = np.array([[1.0, "A"], [5.0, "B"]], dtype=object)
@@ -84,7 +83,7 @@ class TestOutOfRangeTransform:
             skip_out_of_range_validation=skip,
         )
         gower = Gower(cfg).fit(np.array([[0, 0], [1, 1]]))
-        message = rf"{self.feat_type} column 1 holds"
+        message = rf"X: {self.feat_type} column 1 holds"
         if strategy == "error" and not skip:
             message = "Out-of-range"
         for value in (1e39, -np.inf):
@@ -154,7 +153,7 @@ class TestOutOfRangeTransform:
         test = np.array([[10.0, "A"]], dtype=object)
         gower = Gower(_config(self.feat_type, "warning")).fit(train)
 
-        with pytest.warns(UserWarning, match=rf"{self._label()} column 0"):
+        with pytest.warns(UserWarning, match=rf"{self.feat_type} column 0"):
             gower.transform(test)
 
     def test_pandas_input(self) -> None:
@@ -168,6 +167,60 @@ class TestOutOfRangeTransform:
 
         with pytest.warns(UserWarning, match=r"Out-of-range"):
             gower.transform(test)
+
+
+@pytest.mark.parametrize("dtype", NUMPY_NUMERIC_TYPES)
+def test_range_warning_uses_model_bounds_and_names_each_input(
+    dtype: type[np.floating],
+) -> None:
+    cfg = Config(
+        feature_types={0: "ratio_scale_interval"},
+        out_of_range="warning",
+        data_type=dtype,
+    )
+    gower = Gower(cfg).fit(np.array([[0.1], [0.2]]))
+    x, y = np.array([[0.3]]), np.array([[0.4]])
+
+    with warnings.catch_warnings(record=True) as seen:
+        warnings.simplefilter("always")
+        line = stack()[0].lineno
+        gower.transform(x)
+        calculate_matrix(gower, x)
+        calculate_matrix(gower, x, Y=y)
+        gower(x[0], y[0])
+        calculate_similarity(gower, x[0], y[0])
+
+    assert [w.category for w in seen] == [UserWarning] * 5
+    assert [w.filename for w in seen] == [__file__] * 5
+    assert [w.lineno for w in seen] == list(range(line + 1, line + 6))
+    bounds = f"{dtype.__name__} bounds [{dtype(0.1):.17g}, {dtype(0.2):.17g}]"
+
+    def detail(value: float) -> str:
+        v = format(dtype(value), ".17g")
+        return f"ratio_scale_interval column 0: values in [{v}, {v}], {bounds}"
+
+    first, second = detail(0.3), detail(0.4)
+    single = [f"X: {first}"]
+    pair = [f"a: {first}", f"b: {second}"]
+    cross = [*single, f"Y: {second}"]
+    assert [str(w.message).splitlines()[1:] for w in seen] == [
+        single,
+        single,
+        cross,
+        pair,
+        pair,
+    ]
+
+
+@pytest.mark.filterwarnings("error")
+def test_infinity_in_y_preempts_the_range_warning_for_x() -> None:
+    cfg = Config(feature_types={0: "numeric"}, out_of_range="warning")
+    gower = Gower(cfg).fit(np.array([[0.0], [1.0]]))
+    x, y = np.array([[2.0]]), np.array([[np.inf]])
+    with pytest.raises(ValueError, match="Y: numeric column 0 holds"):
+        calculate_matrix(gower, x, Y=y)
+    with pytest.raises(ValueError, match="b: numeric column 0 holds"):
+        gower(x[0], y[0])
 
 
 class TestOutOfRangeCall:
@@ -185,9 +238,16 @@ class TestOutOfRangeCall:
         train = np.array([[0.0], [1.0]])
         row = np.array([np.nextafter(1.0, 2.0)])
         cfg = Config(feature_types={0: "numeric"}, data_type=np.float64)
+        gower = Gower(cfg).fit(train)
         with pytest.raises(ValueError, match=r"1\.0000000000000002") as error:
-            Gower(cfg).fit(train)(row, train[0])
+            gower(row, train[0])
         assert "clip" not in str(error.value)
+        with pytest.raises(ValueError, match=r"1\.0000000000000002") as transformed:
+            gower.transform(row[None, :])
+        with pytest.raises(ValueError, match=r"1\.0000000000000002") as cross:
+            calculate_matrix(gower, train, Y=row)
+        assert str(error.value).replace("\na:", "\nX:") == str(transformed.value)
+        assert str(error.value).replace("\na:", "\nY:") == str(cross.value)
 
         cfg.out_of_range = "warning"
         with pytest.warns(UserWarning, match=r"1\.0000000000000002") as seen:
@@ -283,7 +343,7 @@ class TestOutOfRangeMatrix:
             calculate_matrix(gower, rows, Y=row)
 
     def test_tiny_values_with_underflow_set_to_raise(self) -> None:
-        rows = pd.DataFrame({"x": [1e-40, 1.0], "b": [1e-40, 1.0]})
+        rows = pd.DataFrame({"x": [-1e-40, 1.0], "b": [1e-40, 1.0]})
         cfg = Config(feature_types={"x": "numeric", "b": "binary_symmetric"})
         with np.errstate(under="raise"):
             gower = Gower(cfg).fit(rows)
@@ -294,6 +354,8 @@ class TestOutOfRangeMatrix:
             np.testing.assert_array_equal(gower.transform(encoded), encoded)
             with pytest.raises(ValueError, match="unseen"):
                 gower.transform(rows.assign(b=0.2))
+            with pytest.raises(ValueError, match="Out-of-range"):
+                gower.transform(rows.assign(x=2.0))
             assert np.geterr()["under"] == "raise"
 
     @pytest.mark.parametrize("kind", NUMERIC_TYPES)

@@ -445,9 +445,7 @@ def window_in_precision(h: float, x: FloatArray, data_type: FloatDType) -> float
 
 def unstorable(kind: str, column: int) -> ValueError:
     """Report infinity in a numeric column as the kernel does."""
-    if kind == "ratio_scale":
-        kind = "ratio_scale_interval"
-    msg = f"{kind} column {column} holds a value this precision cannot store."
+    msg = f"X: {kind} column {column} holds a value this precision cannot store."
     return ValueError(msg)
 
 
@@ -468,7 +466,7 @@ def check_out_of_range(
         indices (list[int]): column indices to check.
         mins (FloatArray): fitted minimums, length len(indices).
         maxs (FloatArray): fitted maximums, length len(indices).
-        feature_label (str): label like "numeric" or "ratio_scale".
+        feature_label (str): "numeric" or "ratio_scale_interval".
         data_type (FloatDType): the model's precision.
         strategy (OutOfRangeStrategy): how to report out-of-range values.
         names (pd.Index | None): fitted column names for conversion errors.
@@ -495,13 +493,18 @@ def check_out_of_range(
     fit_mins, fit_maxs = np.asarray(mins)[varies], np.asarray(maxs)[varies]
     lower, upper = bounds_in_precision(fit_mins, fit_maxs, data_type)
     violated = (col_mins < lower) | (col_maxs > upper)
-    return [
-        f"{feature_label} column {j}: "
-        f"values in [{col_mins[pos]}, {col_maxs[pos]}], "
-        f"fitted range [{fit_mins[pos]}, {fit_maxs[pos]}]"
-        for pos, j in enumerate(kept)
-        if violated[pos]
-    ]
+    details = []
+    for pos, j in enumerate(kept):
+        if violated[pos]:
+            with np.errstate(under="ignore"):
+                low = sub.dtype.type(lower[pos])
+                high = sub.dtype.type(upper[pos])
+            details.append(
+                f"X: {feature_label} column {j}: "
+                f"values in [{col_mins[pos]:.17g}, {col_maxs[pos]:.17g}], "
+                f"{sub.dtype.name} bounds [{low:.17g}, {high:.17g}]",
+            )
+    return details
 
 
 def enforce_oor_policy(  # noqa: PLR0913
@@ -564,7 +567,7 @@ def enforce_oor_policy(  # noqa: PLR0913
                 ratio_scale_indices,
                 ratio_mins,
                 ratio_maxs,
-                "ratio_scale",
+                "ratio_scale_interval",
                 data_type,
                 strategy,
                 names,
@@ -573,7 +576,7 @@ def enforce_oor_policy(  # noqa: PLR0913
     if not oor_details:
         return
 
-    msg = "Out-of-range values detected in transform data"
+    msg = "Out-of-range values detected"
     if strategy == "warning":
         msg += " (distances will be clipped to [0, 1])"
     msg += ":\n" + "\n".join(oor_details)

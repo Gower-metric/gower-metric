@@ -9,6 +9,7 @@
 
 ### Changed
 
+- Range errors and warnings now show the input and model bounds.
 - Missing value errors now show the first affected position after encoding.
 - Clarified messages for constant columns, binary codes and ordinal labels.
 - Updated copyright notices to 2027 and synced source headers with `LICENSE.txt`.
