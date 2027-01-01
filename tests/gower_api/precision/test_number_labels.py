@@ -424,7 +424,7 @@ def test_fitting_a_list_of_float_rows_keeps_their_label_type() -> None:
 
 
 @pytest.mark.parametrize("mode", ["podani", "kaufman"])
-@pytest.mark.parametrize("unknown", [1.000000001, 1e-50])
+@pytest.mark.parametrize("unknown", [1.000000001, 1e-50, 0.1, 0.125])
 def test_rounding_cannot_make_an_unknown_ordinal_code_valid(
     mode: str,
     unknown: float,
@@ -439,9 +439,10 @@ def test_rounding_cannot_make_an_unknown_ordinal_code_valid(
         data_type=np.float32,
     )
     rows = np.array([[unknown, 1.0], [0.0, 0.0]])
-    with pytest.raises(ValueError, match=REFUSED):
+    message = r"integer code from 0 to 1\b"
+    with pytest.raises(ValueError, match=message):
         calculate_matrix(model, df, Y=rows)
-    with pytest.raises(ValueError, match=REFUSED):
+    with pytest.raises(ValueError, match=message):
         model(rows[0], rows[1])
 
 
@@ -457,7 +458,7 @@ def test_one_bad_ordinal_code_leaves_valid_codes_alone(policy: Any) -> None:
     rows = np.array([[1e-50, 0.0], [1.0, 1.0], [0.0, 2.0]])
     rows.flags.writeable = False
     if policy == "warning":
-        with pytest.warns(UserWarning, match="ordinal"):
+        with pytest.warns(UserWarning, match=r"ordinal.*integer code from 0 to 1\b"):
             result = calculate_matrix(model, rows)
     else:
         result = calculate_matrix(model, rows)

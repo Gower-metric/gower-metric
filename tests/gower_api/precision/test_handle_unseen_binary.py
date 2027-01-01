@@ -36,6 +36,17 @@ def _config(
     return Config(**kw)
 
 
+def test_asymmetric_codes_need_not_both_occur_in_fit() -> None:
+    gower = Gower(_config("binary_asymmetric")).fit([[0], [0]])
+    np.testing.assert_array_equal(gower.transform([[1]]), [[1]])
+    with pytest.raises(
+        ValueError,
+        match=r"counting both valid codes, has 3 unique values total "
+        r"\(valid codes: \[0, 1\], unseen: \[2\]\)",
+    ):
+        gower.transform([[2]])
+
+
 class TestHandleUnseenBinary:
     """Test unseen value handling for binary features (asymmetric + symmetric)."""
 
@@ -109,6 +120,16 @@ class TestHandleUnseenBinary:
 
         with pytest.raises(ValueError, match=r"has 3 unique values total"):
             gower.transform(X_test)
+
+    def test_native_error_lists_the_valid_codes(self) -> None:
+        order = {f"{self.binary_type}_value_order": {0: [9, -3]}}
+        gower = Gower(_config(self.binary_type, "error", **order)).fit([[-3], [-3]])
+        rows = np.array([[-3], [2]], dtype=np.float32)
+        with pytest.raises(
+            ValueError,
+            match=r"Unseen value 2 .*Valid codes: \[-3, 9\]",
+        ):
+            calculate_matrix(gower, rows)
 
     def test_complete_fit_with_strategy_missing(self) -> None:
         """A third value is a missing value with the 'missing' strategy."""
@@ -222,3 +243,4 @@ class TestHandleUnseenBinary:
         assert len(seen) == 2
         assert f"Unseen value {first} " in str(seen[0].message)
         assert "Unseen value 8 " in str(seen[1].message)
+        assert "Valid codes: [0, 1]" in str(seen[0].message)

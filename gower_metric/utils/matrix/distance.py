@@ -44,7 +44,7 @@ from gower_metric.utils.to_array import (
     row_buffers,
     row_name,
 )
-from gower_metric.utils.transforms.categorical import transform_categorical_ordinal
+from gower_metric.utils.transforms.categorical import _transform_column
 from gower_metric.utils.transforms.encoding import restore_fractions
 
 if TYPE_CHECKING:
@@ -308,12 +308,13 @@ def as_native(
             codes = result[..., j].reshape(-1)
             lost = (col != codes) & ~np.isnan(col)
             if lost.any():
-                codes[lost] = transform_categorical_ordinal(
+                codes[lost] = _transform_column(
                     col[lost],
                     j,
                     model.ordinal_metadata[j],
                     model.handle_unseen_categorical_ordinal,
                     dtype,
+                    "encoded ordinal",
                 )
     return result
 

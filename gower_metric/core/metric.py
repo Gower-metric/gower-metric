@@ -76,7 +76,7 @@ from gower_metric.utils.transforms import (
     transform_categorical_nominal,
     transform_categorical_ordinal,
 )
-from gower_metric.utils.transforms.encoding import label_list
+from gower_metric.utils.transforms.encoding import label_list, ordinal_hint
 from gower_metric.utils.weight_scaling import scale_model_weights
 from gower_metric.weights.weights import get_weights
 
@@ -767,12 +767,16 @@ class Gower:
             strategy = self.handle_unseen_categorical_ordinal
             if strategy != "missing" and (unseen := counts_map.keys() - declared):
                 found = label_list(unseen, sort=True)
+                hint = ordinal_hint(unseen, "ordinal")
                 if strategy == "error":
-                    msg = f"Found unknown categories {found} in column {j} during fit"
+                    msg = (
+                        f"Found unknown categories {found} in column {j} "
+                        f"during fit{hint}"
+                    )
                     raise ValueError(msg)
                 msg = (
                     f"Unseen values {found} in ordinal column {j} are not in its "
-                    "declared order. Treating as missing (np.nan)."
+                    f"declared order{hint}. Treating as missing."
                 )
                 # A dropped column is never read again by transform.
                 varies = len(counts_map) - len(unseen) > 1

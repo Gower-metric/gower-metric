@@ -246,8 +246,8 @@ def report_constant_features(
     ]
     if len(model.excluded_features) == len(model.feature_types):
         msg = (
-            "Every feature is constant or has no observed value in the fitted "
-            "data, so there is nothing to compare: "
+            "Every declared feature is constant or has no observed value in "
+            "the fitted data, so there is nothing to compare: "
             + ", ".join(names)
             + ("." + ordinal if ordinal else "")
         )

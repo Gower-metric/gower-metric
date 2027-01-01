@@ -77,10 +77,17 @@ def _transform_binary(
         total_unique = len(fitted_vals) + len(unseen_vals)
 
         if total_unique > MAX_BINARY_UNIQUE_VALUES:
-            short_type = binary_type.replace("binary_", "")
+            if binary_type == "binary_asymmetric":
+                subject = (
+                    f"Binary asymmetric column {col_idx}, counting both valid codes,"
+                )
+                source = "valid codes"
+            else:
+                subject = f"Binary symmetric column {col_idx}"
+                source = "fitted"
             msg = (
-                f"Binary {short_type} column {col_idx} has {total_unique} unique values total "
-                f"(fitted: {label_list(fitted_vals, sort=True)}, "
+                f"{subject} has {total_unique} unique values total "
+                f"({source}: {label_list(fitted_vals, sort=True)}, "
                 f"unseen: {label_list(unseen_vals, sort=True)}). "
                 f"Binary features must have at most {MAX_BINARY_UNIQUE_VALUES} values. "
                 f"Set handle_unseen_{binary_type} to 'missing' or 'warning' to count other values as missing, "

@@ -114,10 +114,16 @@ auto check_rows(const CppConfig<T>& cfg, const T* data, const size_t n_rows,
         std::ostringstream text;
         text.precision(std::numeric_limits<double>::max_digits10);
         text << "Unseen value " << static_cast<double>(v) << " in "
-             << feature_type_name(cfg.feature_types[f]) << " column " << f
-             << ": it is not one of the values the column was fitted with.";
+             << feature_type_name(cfg.feature_types[f]) << " column " << f;
+        if (domain.room == 0) {
+          text << ". Valid codes: [" << static_cast<double>(domain.values[0])
+               << ", " << static_cast<double>(domain.values[1]) << "].";
+        } else if (cfg.feature_types[f] == FeatureTypes::CATEGORICAL_ORDINAL) {
+          text << ". Expected an integer code from 0 to " << count - 1 << ".";
+        } else {
+          text << ": it is not one of the values the column was fitted with.";
+        }
         if (domain.strategy == UnseenStrategy::ERROR) {
-          if (domain.room == 0) text << " A binary feature holds two values.";
           throw std::invalid_argument(text.str());
         }
         warned = true;

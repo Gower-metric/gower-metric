@@ -278,11 +278,25 @@ def label_list(values: Iterable[object], *, sort: bool = False) -> str:
         return f"[{', '.join(map(label_repr, values))}]"
 
 
+def ordinal_hint(
+    values: Iterable[object],
+    kind: str,
+    enc: FittedEncoder | None = None,
+) -> str:
+    """Distinguish raw ordinal labels from codes that lost precision."""
+    if kind == "encoded ordinal" and enc is not None:
+        return f" (expected an integer code from 0 to {len(enc.categories_[0]) - 1})"
+    if kind == "ordinal" and any(not isinstance(v, str) for v in values):
+        return " (check the types of raw labels, since 1 and '1' differ)"
+    return ""
+
+
 def encode_categories(
     values: AnyArray,
     enc: FittedEncoder,
     data_type: FloatDType,
     col_idx: int,
+    kind: str = "nominal",
 ) -> FloatArray:
     """Encode already-non-missing values.
 
@@ -292,6 +306,7 @@ def encode_categories(
         enc (FittedEncoder): Encoder fitted on this column.
         data_type (FloatDType): Output precision.
         col_idx (int): Column index, named in the error message.
+        kind (str): Nominal, ordinal or encoded ordinal, for the error message.
 
     Returns:
         FloatArray: 1-D codes, with ``np.nan`` where a value was not fitted.
@@ -308,9 +323,10 @@ def encode_categories(
     if enc.handle_unknown == "error":
         unknown = np.isnan(codes)
         if unknown.any():
-            found = label_list(values[unknown])
+            unseen = values[unknown]
             msg = (
-                f"Found unknown categories {found} in column {col_idx} during transform"
+                f"Found unknown categories {label_list(unseen)} in column {col_idx} "
+                f"during transform{ordinal_hint(unseen, kind, enc)}"
             )
             raise ValueError(msg)
 

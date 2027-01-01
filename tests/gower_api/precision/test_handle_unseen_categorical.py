@@ -3,6 +3,8 @@
 
 """Tests for handle_unseen_categorical_nominal and handle_unseen_categorical_ordinal parameters."""
 
+from decimal import Decimal
+from fractions import Fraction
 from types import EllipsisType
 from typing import Any
 
@@ -13,6 +15,7 @@ import pytest
 from pydantic import ValidationError
 
 from gower_metric import Config, Gower
+from gower_metric.utils.matrix.distance import calculate_matrix
 
 CATEGORICAL_TYPES = ["categorical_nominal", "categorical_ordinal"]
 
@@ -136,8 +139,57 @@ class TestHandleUnseenCategorical:
         assert not np.isnan(result).any()
 
 
+def test_nominal_numbers_get_no_ordinal_hint() -> None:
+    model = Gower(_config("categorical_nominal")).fit([["1"], ["2"]])
+    with pytest.raises(ValueError, match="unknown categories") as error:
+        model.transform([[1]])
+    assert "raw labels" not in str(error.value)
+
+
 class TestHandleUnseenCategoricalOrdinalSpecific:
     """Ordinal-specific unseen value tests."""
+
+    @pytest.mark.parametrize("value", [1, Decimal(1), Fraction(1)])
+    def test_numeric_labels_differ_from_text(self, value: object) -> None:
+        model = Gower(_config("categorical_ordinal", values_order={0: ["1", "2"]}))
+        rows = [[value]]
+        with pytest.raises(
+            ValueError,
+            match=r"column 0 during fit.*raw labels.*1 and '1' differ",
+        ):
+            model.fit(rows)
+        model.fit([["1"], ["2"]])
+        with pytest.raises(
+            ValueError,
+            match=r"column 0 during transform.*raw labels.*1 and '1' differ",
+        ):
+            model.transform(rows)
+
+    def test_numeric_label_warns_once(self) -> None:
+        cfg = _config("categorical_ordinal", "warning", values_order={0: ["1", "2"]})
+        model = Gower(cfg)
+        rows = np.array([["1"], [1], [None], ["2"]], dtype=object)
+        for call in (model.fit, model.fit_transform, model.transform):
+            with pytest.warns(UserWarning, match=r"\[1\].*1 and '1' differ") as caught:
+                result = call(rows)
+            assert [w.filename for w in caught] == [__file__]
+            if result is not model:
+                np.testing.assert_array_equal(result, [[0], [np.nan], [np.nan], [1]])
+
+    @pytest.mark.parametrize(("mode", "last"), [("kaufman", 1), ("podani", 2)])
+    def test_encoded_rows_report_the_fitted_code_range(
+        self,
+        mode: str,
+        last: int,
+    ) -> None:
+        cfg = _config("categorical_ordinal", categorical_ordinal_calculation_type=mode)
+        model = Gower(cfg).fit([["low"], ["high"]])
+        rows = np.array([[0], [3]], dtype=np.float32)
+        with pytest.raises(
+            ValueError,
+            match=rf"Unseen value 3 .*integer code from 0 to {last}\.$",
+        ):
+            calculate_matrix(model, rows)
 
     def test_declared_level_absent_at_fit_is_unseen(self) -> None:
         """A level in the order but not in the training data is an unseen value."""
@@ -181,6 +233,7 @@ class TestHandleUnseenCategoricalOrdinalSpecific:
             with pytest.warns(UserWarning, match="hgih.*column 0") as caught:
                 call(rows)
             assert [w.filename for w in caught] == [__file__]
+            assert "1 and '1'" not in str(caught[0].message)
 
     def test_fit_transform_warns_for_the_levels_actually_transformed(self) -> None:
         class Subset(Gower):

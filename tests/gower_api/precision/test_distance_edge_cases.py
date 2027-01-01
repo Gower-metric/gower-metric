@@ -267,6 +267,16 @@ class TestPodaniNaN(BaseTest):
         assert dist == pytest.approx(0.0)
 
 
+def test_constant_feature_error_only_describes_declared_columns() -> None:
+    data = pd.DataFrame({"a": [1, 1], "b": [1, 2]})
+    gower = Gower(Config(feature_types={0: "numeric"}))
+    with pytest.raises(
+        ValueError,
+        match=r"Every declared feature is constant.*nothing to compare: 'a'$",
+    ):
+        gower.fit(data)
+
+
 class TestPodaniConstantVariable(BaseTest):
     """Podani does not allow variables with constant values."""
 
@@ -282,5 +292,5 @@ class TestPodaniConstantVariable(BaseTest):
             categorical_ordinal_calculation_type="podani",
             data_type=self.dtype,
         )
-        with pytest.raises(ValueError, match="Every feature is constant"):
+        with pytest.raises(ValueError, match="Every declared feature is constant"):
             Gower(cfg).fit(data)
