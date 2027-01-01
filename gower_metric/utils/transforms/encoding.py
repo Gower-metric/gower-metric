@@ -3,6 +3,8 @@
 
 from collections.abc import Container, Iterable
 from contextlib import suppress
+from dataclasses import dataclass, field
+from datetime import date, timedelta
 from decimal import Decimal
 from fractions import Fraction
 from itertools import repeat
@@ -13,7 +15,8 @@ import pandas as pd
 
 from gower_metric._typing import AnyArray, FittedEncoder, FloatArray, FloatDType
 from gower_metric.core.config import DurationLabel
-from gower_metric.utils.to_array import as_labels
+from gower_metric.utils.ranges import _unrounded
+from gower_metric.utils.to_array import PER_NS, as_labels
 
 if TYPE_CHECKING:
     from gower_metric.core.metric import Gower
@@ -24,6 +27,65 @@ _NUMBERS = (int, float, np.integer, np.floating, np.bool_)
 _DATES = (pd.Timestamp, pd.Timedelta)
 
 SortedLabels = tuple[FloatArray, set[object]]
+
+
+@dataclass(frozen=True, order=True, slots=True)
+class _TimeLabel:
+    """Compare mixed resolutions without converting both counts to int64."""
+
+    duration: bool
+    nanoseconds: object
+    value: object = field(compare=False)
+    use_count: bool = field(default=False, compare=False)
+
+    def __repr__(self) -> str:
+        """Show the original value in diagnostics."""
+        return repr(self.value)
+
+
+def _exact_time(value: Any, *, use_count: bool = False) -> object:
+    """Keep the difference between an instant and a duration of the same length."""
+    if not isinstance(value, (date, timedelta, np.datetime64, np.timedelta64)):
+        return value
+    if isinstance(value, pd.Timestamp) and value.tz is not None:
+        return value
+    duration = isinstance(value, (timedelta, np.timedelta64))
+    if isinstance(value, timedelta) and not isinstance(value, pd.Timedelta):
+        # A Python timedelta may exceed the pandas range.
+        ticks: object = value // timedelta(microseconds=1) * 1000
+    else:
+        ticks = _unrounded(value)
+    return _TimeLabel(duration, ticks, value, use_count)
+
+
+def fit_labels(values: AnyArray, order: list[object] | None = None) -> AnyArray:
+    """Use one representation for a column and its declared order."""
+    labels = as_labels(
+        values,
+        separate_durations=order is not None
+        and any(isinstance(v, DurationLabel) for v in order),
+    )
+    if labels is values:
+        return labels
+    native = (np.datetime64, np.timedelta64)
+    if not (order and isinstance(order[0], _TimeLabel)) and not any(
+        isinstance(v, native) and np.datetime_data(v.dtype)[0] in PER_NS for v in labels
+    ):
+        return labels
+    if not all(isinstance(v, (date, timedelta, *native)) for v in labels):
+        return labels
+    if any(isinstance(v, pd.Timestamp) and v.tz is not None for v in labels):
+        return values
+    # Keep tick codes for durations in one fine unit, even in a declared order.
+    first = values[0]
+    if isinstance(first, np.timedelta64) and all(
+        isinstance(v, np.timedelta64) and v.dtype == first.dtype for v in values
+    ):
+        return np.fromiter(
+            (_exact_time(v, use_count=True) for v in values),
+            dtype=object,
+        )
+    return np.fromiter(map(_exact_time, labels), dtype=object)
 
 
 def _number(value: Any) -> float:
@@ -57,8 +119,9 @@ class _DurationCodes(dict[object, float]):
 def label_codes(values: Iterable[object], dtype: FloatDType) -> dict[object, float]:
     """Reserve numeric labels first, keeping the declared order of binary states."""
     keys = list(values)
-    if keys and isinstance(first := keys[0], DurationLabel) and first.use_count:
-        return {k: _number(k.value) for k in keys if isinstance(k, DurationLabel)}
+    times = (DurationLabel, _TimeLabel)
+    if keys and isinstance(first := keys[0], times) and first.use_count:
+        return {k: _number(k.value) for k in keys if isinstance(k, times)}
     numbers = own_codes(keys)
     if numbers is not None:
         return numbers
@@ -157,9 +220,38 @@ def _find_code(
                     return codes[native]
                 value = value.value or np.nan  # 0 is an ordinary number
             elif type(value) is int and value:
+                if isinstance(next(iter(codes), None), _TimeLabel):
+                    for duration in (False, True):
+                        key = _TimeLabel(duration, value, value)
+                        if key in codes:
+                            return codes[key]
+                    return np.nan
                 dates = (t(value) for t in _DATES if t in kinds)
                 value = next((d for d in dates if d in codes), value)
     return codes.get(value, np.nan)
+
+
+def _lookup_labels(
+    values: AnyArray,
+    codes: dict[object, float],
+    labels: SortedLabels | None,
+) -> AnyArray:
+    """Keep durations separate from numbers before the first dictionary lookup."""
+    if labels is not None and values.dtype.kind in "Om":
+        return as_labels(
+            values,
+            (timedelta, np.timedelta64),
+            lookup=True,
+            separate_durations=True,
+        )
+    if isinstance(codes, _DurationCodes):
+        return as_labels(values, lookup=True, separate_durations=True)
+    if isinstance(next(iter(codes), None), _TimeLabel):
+        return np.fromiter(
+            map(_exact_time, as_labels(values, lookup=True)),
+            dtype=object,
+        )
+    return values
 
 
 def find_codes(
@@ -169,8 +261,7 @@ def find_codes(
     data_type: FloatDType,
 ) -> FloatArray:
     """Give the code of each value, or NaN if it is not a label."""
-    if isinstance(codes, _DurationCodes):
-        values = as_labels(values, lookup=True, separate_durations=True)
+    values = _lookup_labels(values, codes, labels)
     if values.dtype.kind in "mM":  # the labels may be pandas or NumPy dates
         where, dates = pd.factorize(values)
         pairs = zip(pd.Series(dates).astype(object), dates, strict=True)

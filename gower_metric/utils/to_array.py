@@ -42,13 +42,15 @@ def loses_type(dtype: np.dtype[Any], *, fitting: bool = False) -> bool:
     """Tell whether casting to object can drop a time unit or widen a float."""
     if dtype.type in (np.float16, np.float32):
         return not fitting
-    return dtype.kind in "mM" and np.datetime_data(dtype)[0] != "generic"
+    return dtype.kind == "m" or (
+        dtype.kind == "M" and np.datetime_data(dtype)[0] != "generic"
+    )
 
 
 def _calendar_objects(values: AnyArray) -> ObjectArray | None:
     """Keep Python labels where possible and NumPy units outside that range."""
     unit, step = np.datetime_data(values.dtype.str)
-    if unit == "ns" or unit in PER_NS:
+    if unit in ("ns", "generic") or unit in PER_NS:
         return None
     if values.dtype.kind == "M":
         # Round down in the source unit, including weeks and calendar months.
@@ -178,8 +180,12 @@ def as_array(
                     else row
                     for row in X
                 ]
-            if any(issubclass(t, (str, bytes)) for t in kinds):
-                dtype = object  # a text array pads every cell to the longest label
+            # Keep mixed time units and avoid padding text to the longest label.
+            if any(
+                issubclass(t, (str, bytes, np.datetime64, np.timedelta64))
+                for t in kinds
+            ):
+                dtype = object
     if isinstance(X, MaskedArray):
         kept = as_array(
             X.data,
@@ -452,19 +458,4 @@ def as_labels(
             return labels
         for i, v in enumerate(labels):
             labels[i] = duration_label(v)
-        return labels
-    # Keep one form when pandas cannot compare all labels during fit.
-    if (
-        not lookup
-        and kinds is _MANY_FORMS
-        and any(
-            isinstance(v, (np.datetime64, np.timedelta64))
-            and (
-                np.datetime_data(v.dtype)[0] in PER_NS
-                or np.datetime_data(v.dtype)[1] != 1
-            )
-            for v in labels
-        )
-    ):
-        return values
     return labels

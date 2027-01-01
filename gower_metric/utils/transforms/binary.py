@@ -5,7 +5,7 @@ import numpy as np
 import pandas as pd
 
 from gower_metric._typing import AnyArray, BinaryMetadata, FloatArray, FloatDType
-from gower_metric.core.config import MAX_BINARY_UNIQUE_VALUES
+from gower_metric.core.config import MAX_BINARY_UNIQUE_VALUES, duration_label
 from gower_metric.core.exceptions import _warn_user
 from gower_metric.utils.transforms.encoding import (
     find_codes,
@@ -70,7 +70,11 @@ def _transform_binary(
         values = col[~matched]
         fitted_vals = set(mapping.keys())
         try:
-            unique = set(values if values.dtype == object else np.unique(values))
+            unique = set(
+                map(duration_label, values)
+                if values.dtype == object
+                else np.unique(values),
+            )
             unseen_vals = unique - fitted_vals
         except (TypeError, ValueError, OverflowError):  # report the first below
             unseen_vals = set()

@@ -25,6 +25,7 @@ from gower_metric.cpp import (
 from gower_metric.utils.ranges import bounds_in_precision
 from gower_metric.utils.transforms.encoding import (
     _code_mapping,
+    _TimeLabel,
     fitted_codes,
     own_codes,
 )
@@ -257,12 +258,16 @@ def _record_label_types(
             texts = np.array([isinstance(label, (str, bytes)) for label in c])
             if np.isnan(said).all():
                 text_columns.append(j)
+                originals = (v.value if isinstance(v, _TimeLabel) else v for v in c)
                 dates = {
-                    label
-                    for label in c
-                    if isinstance(label, (pd.Timestamp, pd.Timedelta))
+                    v for v in originals if isinstance(v, (pd.Timestamp, pd.Timedelta))
                 }
-                if dates:
+                if (
+                    isinstance(first := next(iter(c), None), _TimeLabel)
+                    and first.use_count
+                ):
+                    integer_labels.append(j)
+                elif dates:
                     time_code_counts[j] = len(c)
                     if any(
                         pd.Timestamp(i) in dates or pd.Timedelta(i) in dates

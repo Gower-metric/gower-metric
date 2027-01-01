@@ -21,6 +21,7 @@
 
 ### Fixed
 
+- Sort mixed time units exactly and reject unseen durations after fitting numeric labels.
 - Match scaled NumPy time labels across inputs and keep durations distinct from numbers.
 - Round whole `Decimal` values like integers and reject overflowing ranges and IQRs.
 - Treat `np.ma.masked` as missing in NumPy arrays, DataFrames and single query rows.

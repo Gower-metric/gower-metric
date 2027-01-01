@@ -9,11 +9,9 @@ import pandas as pd
 from gower_metric._typing import BinaryMetadata, FloatDType, ObjectArray, ValueOrder
 from gower_metric.core.config import (
     MAX_BINARY_UNIQUE_VALUES,
-    DurationLabel,
     check_binary_values,
 )
-from gower_metric.utils.to_array import as_labels
-from gower_metric.utils.transforms.encoding import label_codes
+from gower_metric.utils.transforms.encoding import fit_labels, label_codes
 
 
 def _is_presence_coding(values: object) -> bool:
@@ -68,13 +66,8 @@ def fit_binary_features(
 
         if binary_value_order is not None and j in binary_value_order:
             order = np.fromiter(binary_value_order[j], dtype=object)
-            expected_vals = [*as_labels(order)]
-            valid_values = as_labels(
-                present,
-                separate_durations=any(
-                    isinstance(v, DurationLabel) for v in expected_vals
-                ),
-            )
+            expected_vals = [*fit_labels(order)]
+            valid_values = fit_labels(present, expected_vals)
             kind = "binary_asymmetric" if asymmetric else "binary_symmetric"
             check_binary_values(kind, j, expected_vals)
 
@@ -91,7 +84,7 @@ def fit_binary_features(
             binary_metadata[j] = {"mapping": mapping, "is_explicit_order": True}
             continue
 
-        unique_vals = np.fromiter(dict.fromkeys(as_labels(present)), dtype=object)
+        unique_vals = np.fromiter(dict.fromkeys(fit_labels(present)), dtype=object)
         if len(unique_vals) > MAX_BINARY_UNIQUE_VALUES:
             msg = (
                 f"Binary feature at index {j} has more than {MAX_BINARY_UNIQUE_VALUES} "

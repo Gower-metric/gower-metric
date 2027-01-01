@@ -15,7 +15,12 @@ from gower_metric._typing import (
     ValueOrder,
 )
 from gower_metric.utils.to_array import as_labels
-from gower_metric.utils.transforms.encoding import _code_mapping, _number, own_codes
+from gower_metric.utils.transforms.encoding import (
+    _code_mapping,
+    _number,
+    fit_labels,
+    own_codes,
+)
 
 
 def _fit_encoder(
@@ -91,7 +96,7 @@ def fit_nominal_features(
         if col_clean.size == 0:
             continue
 
-        labels = as_labels(col_clean)
+        labels = fit_labels(col_clean)
         if labels is not col_clean and (own := own_codes(labels)):
             with np.errstate(over="ignore"):
                 if len({data_type(code) for code in own.values()}) < len(own):
