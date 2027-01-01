@@ -34,7 +34,7 @@ def bandwidth(
     given = np.asarray(x).dtype
     if given not in (np.float16, np.float32):
         given = np.dtype(np.float64)
-    x = np.sort(np.asarray(x, dtype=float))
+    x = np.sort(np.asarray(x, dtype=np.float64))
     x = x[~np.isnan(x)]
     n = x.size
 

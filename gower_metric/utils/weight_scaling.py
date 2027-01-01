@@ -2,14 +2,11 @@
 # SPDX-License-Identifier: MIT
 
 import math
-from typing import TYPE_CHECKING
 
 import numpy as np
 
+import gower_metric  # noqa: TC001  # Resolve Gower after the package finishes importing.
 from gower_metric._typing import FloatArray, FloatDType
-
-if TYPE_CHECKING:
-    from gower_metric.core.metric import Gower
 
 
 def _size(weights: FloatArray, data_type: FloatDType) -> float:
@@ -73,7 +70,7 @@ def _scale_to_precision(weights: FloatArray, data_type: FloatDType) -> FloatArra
     return scaled
 
 
-def scale_model_weights(model: "Gower") -> FloatArray:
+def scale_model_weights(model: "gower_metric.Gower") -> FloatArray:
     """Return the weights the coefficient uses, shifted to fit ``model.data_type``.
 
     Args:

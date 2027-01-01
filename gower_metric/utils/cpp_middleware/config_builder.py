@@ -34,7 +34,6 @@ if TYPE_CHECKING:
     from typing import Protocol
 
     from gower_metric._typing import FloatArray
-    from gower_metric.core.metric import Gower
 
     class _ConfigArrays(Protocol):
         """Arrays with the precision selected by CLASSES_BY_ITEMSIZE."""
@@ -76,8 +75,8 @@ if hasattr(os, "register_at_fork"):
 
 
 def publish(
-    model: "Gower",
-    fitted: "Gower | None",
+    model: "gower_metric.Gower",
+    fitted: "gower_metric.Gower | None",
     *,
     only_if_unfitted: bool = False,
 ) -> None:
@@ -95,7 +94,7 @@ def publish(
     del old
 
 
-def unshared(model: "Gower") -> "Gower":
+def unshared(model: "gower_metric.Gower") -> "gower_metric.Gower":
     """Return a model to fit, which a ``fit`` in another thread does not reach."""
     if "fit" in vars(model) or "_is_fitted" not in vars(model):
         return model
@@ -114,7 +113,7 @@ def unshared(model: "Gower") -> "Gower":
 _NOT_FITTED = "Operation not allowed: model is not fitted"
 
 
-def as_fitted(model: "Gower") -> "Gower":
+def as_fitted(model: "gower_metric.Gower") -> "gower_metric.Gower":
     """Require a fitted model for an operation that cannot fit its input."""
     view = fitted_view(model)
     if view is None:
@@ -122,7 +121,7 @@ def as_fitted(model: "Gower") -> "Gower":
     return view
 
 
-def fitted_view(model: "Gower") -> "Gower | None":
+def fitted_view(model: "gower_metric.Gower") -> "gower_metric.Gower | None":
     """Check and use the same snapshot even if a concurrent fit fails."""
     view = object.__new__(type(model))
     vars(view).update(vars(model))
@@ -143,7 +142,7 @@ def fitted_view(model: "Gower") -> "Gower | None":
     return view
 
 
-def build_cpp_config(self: "Gower") -> _CppConfig:
+def build_cpp_config(self: "gower_metric.Gower") -> _CppConfig:
     """Build the native config matching ``self.data_type``'s precision.
 
     Returns:
@@ -249,7 +248,7 @@ def build_cpp_config(self: "Gower") -> _CppConfig:
 
 
 def _record_label_types(
-    model: "Gower",
+    model: "gower_metric.Gower",
     mappings: dict[int, dict[object, float]],
 ) -> None:
     """Record which labels could be mistaken for their numeric codes."""

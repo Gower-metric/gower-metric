@@ -19,7 +19,7 @@ from gower_metric._typing import (
     RecordKey,
     Transform,
 )
-from gower_metric.utils.to_array import as_array, loses_type, to_array
+from gower_metric.utils.to_array import _isna, as_array, loses_type, to_array
 
 DEFAULT_MAXSIZE = 4096
 MAXSIZE_WIDTH = 256
@@ -222,7 +222,7 @@ class RowEncodeCache:
         """
         # An unseen value encoded as missing may need to warn again.
         for i in np.flatnonzero(~np.isfinite(row)):
-            if not bool(pd.isna(key[i])):
+            if not _isna(key[i]):
                 return
         # A shorter row does not shrink the rows already in the cache.
         width = max(self._width if self._entries else MAXSIZE_WIDTH, row.size)

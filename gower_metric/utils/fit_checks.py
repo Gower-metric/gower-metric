@@ -4,23 +4,21 @@
 from collections import Counter
 from collections.abc import Sequence
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 import numpy as np
 import pandas as pd
 
+import gower_metric  # noqa: TC001  # Resolve Gower after the package finishes importing.
 from gower_metric._typing import ObjectArray
 from gower_metric.core.exceptions import PrecisionLossError, _warn_user
 from gower_metric.utils.ranges import varies_before_rounding
 from gower_metric.utils.to_array import is_sequence
 from gower_metric.utils.transforms.encoding import _code_mapping, fitted_codes
 
-if TYPE_CHECKING:
-    from gower_metric.core.metric import Gower
-
 
 def check_precision(
-    model: "Gower",
+    model: "gower_metric.Gower",
     col_names: Sequence[object] | None,
     arr: ObjectArray,
 ) -> None:
@@ -141,7 +139,7 @@ def restore_name(name: Any) -> Any:
     return pd.NaT if name is _NaT else name
 
 
-def check_column_order(model: "Gower", *tables: object) -> None:
+def check_column_order(model: "gower_metric.Gower", *tables: object) -> None:
     """Refuse a table or record with the columns of ``fit`` in another order."""
     cache = model._row_cache  # noqa: SLF001
     for table in tables:
@@ -192,7 +190,7 @@ def check_column_order(model: "Gower", *tables: object) -> None:
         cache.passed[id(columns)] = columns
 
 
-def constant_features(model: "Gower") -> list[int]:
+def constant_features(model: "gower_metric.Gower") -> list[int]:
     """Return the indices of features that do not vary in the fitted data."""
     out: list[int] = []
     for indices, mins, maxs in (
@@ -207,7 +205,7 @@ def constant_features(model: "Gower") -> list[int]:
     return sorted(out)
 
 
-def empty_features(model: "Gower", arr: ObjectArray) -> list[int]:
+def empty_features(model: "gower_metric.Gower", arr: ObjectArray) -> list[int]:
     """Return the indices of features with no observed value in the fitted data."""
     nominal = model.categorical_nominal_indices
     out = [j for j in nominal if j not in model.nominal_metadata]
@@ -227,7 +225,7 @@ def empty_features(model: "Gower", arr: ObjectArray) -> list[int]:
 
 
 def report_constant_features(
-    model: "Gower",
+    model: "gower_metric.Gower",
     col_names: Sequence[object] | None,
     empty: Sequence[int],
 ) -> None:

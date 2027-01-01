@@ -7,7 +7,7 @@ from contextlib import suppress
 from datetime import date, datetime, timedelta
 from decimal import Context, Decimal
 from fractions import Fraction
-from typing import Any, TypeGuard
+from typing import Any, TypeGuard, cast
 
 import numpy as np
 import pandas as pd
@@ -19,10 +19,11 @@ from gower_metric._typing import (
     DataFrameOrArray,
     FloatArray,
     FloatDType,
+    ObjectArray,
 )
 from gower_metric.core.config import OutOfRangeStrategy
 from gower_metric.core.exceptions import PrecisionLossError, _warn_user
-from gower_metric.utils.to_array import PER_NS, as_array, column_values
+from gower_metric.utils.to_array import PER_NS, _isna, as_array, column_values
 
 EIGHTH = 1 / 8
 _COMPLEX = "A numeric column holds complex numbers."
@@ -63,8 +64,9 @@ def _in_nanoseconds(values: Any, dtype: FloatDType) -> FloatArray:
     single = issubclass(dtype, _FLOAT32)
     target = dtype if single else np.float64
     if values.dtype.str.endswith("[ns]"):
-        return np.where(missing, np.nan, values.astype(target))
-    count = np.where(missing, 0, values.astype(np.int64))
+        converted: FloatArray = np.where(missing, np.nan, values.astype(target))
+        return converted
+    count: np.typing.NDArray[np.int64] = np.where(missing, 0, values.astype(np.int64))
     step, per_ns = _time_scale(values.dtype)
     if per_ns == 1:
         limit = np.iinfo(np.int64).max // step
@@ -105,12 +107,13 @@ def _unrounded(value: Any) -> object:
 def varies_before_rounding(column: AnyArray) -> bool:
     """Check a collapsed time or decimal column in its original precision."""
     if column.dtype.kind in "mM":
+        column = cast("np.typing.NDArray[np.datetime64 | np.timedelta64]", column)
         return bool(np.fmin.reduce(column) != np.fmax.reduce(column))
     if column.dtype.kind != "O":
         return False
     kinds = (Decimal, date, timedelta, np.datetime64, np.timedelta64)
     first = next(
-        (v for v in column if isinstance(v, kinds) and not bool(pd.isna(v))),
+        (v for v in column if isinstance(v, kinds) and not _isna(v)),
         None,
     )
     if first is None:
@@ -125,7 +128,7 @@ def varies_before_rounding(column: AnyArray) -> bool:
             # Text already accepted by float may exceed Decimal's exponent range.
             parsed = Decimal(value, context=Context(traps=[]))
             value = float(value) if parsed.is_nan() else parsed
-        if bool(pd.isna(value)):
+        if _isna(value):
             continue
         if isinstance(value, (float, np.floating)):
             value = np.asarray(value).flat[0]  # Strip enum names.
@@ -278,7 +281,7 @@ def numeric_values(
     values: AnyArray,
     columns: int | list[int],
     dtype: FloatDType,
-    names: "Sequence[object] | pd.Index[Any] | None" = None,
+    names: Sequence[object] | pd.Index | None = None,
 ) -> FloatArray:
     """Convert a column or block, identifying invalid text in the original table."""
     try:
@@ -298,7 +301,7 @@ def numeric_values(
             missing = (type(None), type(pd.NA), type(pd.NaT), type(np.ma.masked))
             ordinary = (*plain, *dates, *missing, *np.sctypeDict.values())
             if values.dtype.kind == "O" and any(
-                type(v) not in ordinary for v in values.flat
+                type(v) not in ordinary for v in cast("ObjectArray", values).flat
             ):
                 raise
             for index, column in zip(columns, values.T, strict=True):
@@ -400,7 +403,7 @@ def get_numeric_ranges(
         col = numeric_values(X[:, j], j, np.float64, col_names)
         present = ~np.isnan(col)
         floats = col[present]
-        valid: AnyArray = floats
+        valid: FloatArray | ObjectArray | np.typing.NDArray[np.integer] = floats
         if not valid.size:
             ranges[pos] = 0
             continue
@@ -412,7 +415,7 @@ def get_numeric_ranges(
             try:
                 valid = raw.astype(np.uint64 if lo >= 0 else np.int64)
             except OverflowError:  # Python integers can exceed both widths.
-                valid = raw
+                valid = cast("ObjectArray", raw)
             lo, hi = valid.min(), valid.max()
             if data_type is not None and lo != hi:
                 with np.errstate(over="ignore"):
@@ -437,7 +440,7 @@ def get_numeric_ranges(
                 if _is_whole_decimal(value) and np.isfinite(float(value)):
                     raw[i] = int(value)
             if infer_dtype(raw, skipna=False) == "integer":
-                valid = raw
+                valid = cast("ObjectArray", raw)
         # A float64 constant can still straddle a float32 midpoint.
         if (
             np.dtype(data_type).type is np.float32
@@ -508,7 +511,7 @@ def _extract_float_columns(
     X: DataFrameOrArray,
     indices: list[int],
     data_type: FloatDType,
-    names: "pd.Index[Any] | None" = None,
+    names: pd.Index | None = None,
 ) -> FloatArray:
     """Return the selected columns in the model's precision."""
     if isinstance(X, pd.DataFrame):
@@ -595,7 +598,7 @@ def check_out_of_range(
     feature_label: str,
     data_type: FloatDType,
     strategy: OutOfRangeStrategy = "error",
-    names: "pd.Index[Any] | None" = None,
+    names: pd.Index | None = None,
 ) -> list[str]:
     """Check which columns have values outside the fitted [min, max].
 
@@ -657,7 +660,7 @@ def enforce_oor_policy(  # noqa: PLR0913
     ratio_maxs: FloatArray,
     data_type: FloatDType,
     stacklevel: int | None = None,
-    names: "pd.Index[Any] | None" = None,
+    names: pd.Index | None = None,
 ) -> None:
     """Enforce the out-of-range policy for numeric and ratio-scale columns.
 

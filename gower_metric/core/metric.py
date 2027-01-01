@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 
 import sys
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from threading import local
 from typing import TYPE_CHECKING, Any, Self, cast, overload
 
@@ -85,7 +85,7 @@ from gower_metric.utils.weight_scaling import scale_model_weights
 from gower_metric.weights.weights import get_weights
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import Sequence
 
 _KEYED_BY_COLUMN = {
     "feature_types": "",
@@ -410,7 +410,7 @@ class Gower:
 
     def _fit_for_transform(
         self,
-        fit: "Callable[[DataFrameOrArray], object]",
+        fit: Callable[[DataFrameOrArray], object],
         X: DataFrameOrArray,
     ) -> None:
         """Leave warnings about active ordinal columns to the upcoming transform."""
@@ -1167,7 +1167,8 @@ class Gower:
                 and not (isinstance(a, MaskedArray) or isinstance(b, MaskedArray))
             ):
                 other = settings["missing_strategy"] != "max_dist" or not is_same(a, b)
-                return dtype(kernel.calculate_distance(a, b) * other)
+                distance: np.floating = dtype(kernel.calculate_distance(a, b) * other)
+                return distance
         except (AttributeError, TypeError):
             pass
         except ValueError:

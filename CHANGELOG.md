@@ -21,6 +21,7 @@
 
 ### Fixed
 
+- Fix runtime type hints and type checks with newer NumPy versions.
 - Recheck edited settings and active ordinal orders on each `fit`.
 - Reject overlapping or unverifiable `mmap` buffers before writing to `out`.
 - Keep shared `memoryview` inputs valid during concurrent reads without the GIL.

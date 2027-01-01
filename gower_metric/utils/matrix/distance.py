@@ -11,7 +11,7 @@ from enum import Enum
 from itertools import chain
 from mmap import mmap
 from pathlib import Path
-from typing import cast
+from typing import TYPE_CHECKING, cast
 
 import numpy as np
 import pandas as pd
@@ -26,6 +26,7 @@ from gower_metric._typing import (
     FloatDType,
     MatrixType,
     NativeKernel,
+    ObjectArray,
     Record,
 )
 from gower_metric.core.exceptions import SharedMemoryError
@@ -51,6 +52,9 @@ from gower_metric.utils.to_array import (
 )
 from gower_metric.utils.transforms.categorical import _transform_column
 from gower_metric.utils.transforms.encoding import restore_fractions
+
+if TYPE_CHECKING:
+    _RealArray = np.typing.NDArray[np.integer | np.floating]
 
 _NUMERIC_DTYPE_KINDS = "iuf"
 """Dtype kind codes of real numbers."""
@@ -85,12 +89,12 @@ def categories_survive(
         cols = [j for j in cols if j not in drop]
     if not cols or arr.dtype == np.dtype(model.data_type):
         return True
-    part = arr[..., cols]
+    part = cast("_RealArray", arr[..., cols])
     with np.errstate(over="ignore", under="ignore"):
         if part.dtype.kind in "iu" and part.itemsize == np.dtype(np.int64).itemsize:
             # NumPy would round both sides to float64 before comparing.
-            cast = part.astype(model.data_type)
-            return bool((part.astype(object) == cast.astype(object)).all())
+            converted = part.astype(model.data_type)
+            return bool((part.astype(object) == converted.astype(object)).all())
         kept = part == part.astype(model.data_type)
         kept |= np.isnan(part) & (part.dtype.kind == "f")  # a missing value survives
         if kept.all() or not file:
@@ -101,14 +105,14 @@ def categories_survive(
         )
 
 
-def _may_round_integers(arr: AnyArray, X: DataFrameOrArray | Record) -> bool:
+def _may_round_integers(arr: AnyArray, X: DataFrameOrArray | Record) -> bool | np.bool_:
     """Tell whether a common dtype could have rounded an integer in X."""
     return (
         arr.dtype == np.float64
         and (not isinstance(X, np.ndarray) or isinstance(X, MaskedArray))
         and (
-            np.fmax.reduce(arr, axis=None, initial=0) >= 2**53
-            or np.fmin.reduce(arr, axis=None, initial=0) <= -(2**53)
+            np.fmax.reduce(cast("FloatArray", arr), axis=None, initial=0) >= 2**53
+            or np.fmin.reduce(cast("FloatArray", arr), axis=None, initial=0) <= -(2**53)
         )
     )
 
@@ -161,13 +165,14 @@ def as_encoded(
         elif isinstance(X, np.ndarray):
             raw = np.asarray(X).dtype.kind != "f"
         else:
-            original = as_array(X, object).reshape(arr.shape)
+            original = cast("ObjectArray", as_array(X, object)).reshape(arr.shape)
             raw = any(
                 isinstance(v, (int, np.integer, np.bool_))
                 for v in original[..., identifiers].flat
             )
     if raw:
         return None
+    arr = cast("_RealArray", arr)
     if (
         model.text_columns
         and arr.shape[-1:] == (model.n_feats,)
@@ -316,6 +321,7 @@ def as_native(
                 dest = result.reshape(-1, model.n_feats)[:, j]
                 np.copyto(dest, known, where=~np.isnan(known))
     if before.dtype.kind == "f" and before.itemsize > result.itemsize:
+        before = cast("FloatArray", before)
         for j in model.categorical_ordinal_indices:
             if j in model.excluded_features:
                 continue
@@ -443,6 +449,7 @@ def _shares_memory(
             return shared
         if seen is None:
             seen = set()
+        table = cast("ObjectArray", table)
         parts = (v for v in table.flat if isinstance(v, (np.ndarray, memoryview)))
     elif is_sequence(table):
         # A sequence can expose an array as well as the individual row buffers.

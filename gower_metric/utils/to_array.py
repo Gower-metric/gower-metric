@@ -5,14 +5,14 @@ import os
 import sys
 import threading
 from collections import UserString
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from contextlib import suppress
 from datetime import MAXYEAR, MINYEAR, date, datetime, timedelta
 from decimal import Decimal
 from fractions import Fraction
 from itertools import chain
 from mmap import mmap
-from typing import Any, TypeGuard
+from typing import TYPE_CHECKING, Any, TypeGuard, cast
 
 import numpy as np
 import pandas as pd
@@ -21,9 +21,20 @@ from numpy.ma import MaskedArray
 from gower_metric._typing import AnyArray, DataFrameOrArray, ObjectArray, Record
 from gower_metric.core.config import DurationLabel, duration_label
 
+if TYPE_CHECKING or sys.version_info >= (3, 14):
+    _BufferView = memoryview[Any]
+else:
+    _BufferView = memoryview
+
 TABLE_NDIM = 2
 _MANY_FORMS = (date, np.datetime64, timedelta, np.timedelta64, Decimal, Fraction)
 PER_NS = {"ps": 1000, "fs": 10**6, "as": 10**9}
+
+
+def _isna(value: object) -> bool:
+    """Check a scalar, including types missing from older pandas stubs."""
+    isna = cast("Callable[[object], object]", pd.isna)
+    return bool(isna(value))
 
 
 def is_sequence(data: object) -> TypeGuard[Sequence[Any]]:
@@ -60,14 +71,14 @@ class _Reader:
 
     lock = threading.RLock()
 
-    def __init__(self, view: "memoryview[Any]") -> None:
+    def __init__(self, view: _BufferView) -> None:
         self.view = view
 
-    def __buffer__(self, flags: int, /) -> "memoryview[Any]":
+    def __buffer__(self, flags: int, /) -> _BufferView:
         with self.lock:
             return memoryview(self.view)
 
-    def __release_buffer__(self, buffer: "memoryview[Any]", /) -> None:
+    def __release_buffer__(self, buffer: _BufferView, /) -> None:
         with self.lock:
             buffer.release()
 
@@ -81,10 +92,11 @@ if hasattr(os, "register_at_fork"):
     os.register_at_fork(after_in_child=_Reader.after_fork)
 
 
-def buffer_array(view: "memoryview[Any]") -> AnyArray:
+def buffer_array(view: _BufferView) -> AnyArray:
     """Keep the caller's view releasable while NumPy holds its own view."""
     if sys.version_info >= (3, 13) and not sys._is_gil_enabled():  # noqa: SLF001
         array = np.asarray(_Reader(view), copy=False)
+        root: object
         owner = root = view.obj
         while type(root) is np.ndarray:
             root = root.base
@@ -124,6 +136,7 @@ def _calendar_objects(values: AnyArray) -> ObjectArray | None:
         micros = int(np.ones((), f"m8[{unit}]") / np.timedelta64(1, "us"))
         high = np.iinfo(np.int64).max // (micros * step)
         low = -high
+    values = cast("np.typing.NDArray[np.datetime64 | np.timedelta64]", values)
     ticks = values.view(f"{values.dtype.str[0]}i8")
     outside = ((ticks < low) | (ticks > high)) & ~np.isnat(values)
     if not outside.any():
@@ -179,6 +192,7 @@ def _pandas_array(
 def _unmask(values: AnyArray) -> AnyArray:
     """Replace embedded NumPy masks without writing to the caller's array."""
     if values.dtype == object:
+        values = cast("ObjectArray", values)
         masked: object = np.ma.masked
         for cell in values.flat:
             if cell is masked:
@@ -219,6 +233,7 @@ def as_array(
             for r in X
         ]
         if dtype is None:
+            X = cast("list[Any]", X)
             kinds = {*map(type, X)}
             rows = {
                 t
@@ -262,7 +277,8 @@ def as_array(
             and (objects := _calendar_objects(native)) is not None
         ):
             return objects
-        values = np.fromiter(native.flat, dtype=object, count=native.size)
+        cells_in_order = cast("Iterable[np.generic]", native.flat)
+        values = np.fromiter(cells_in_order, dtype=object, count=native.size)
         return values.reshape(native.shape)
     try:
         arr = np.asarray(native, dtype=dtype)
@@ -355,7 +371,7 @@ def row_name(label: Any) -> tuple[type, object]:
         return type(label), (label, label.fold)
     if not pd.api.types.is_scalar(label):
         return type(label), id(label)
-    return type(label), None if bool(pd.isna(label)) else label
+    return type(label), None if _isna(label) else label
 
 
 def is_row_array(value: object) -> TypeGuard[AnyArray]:

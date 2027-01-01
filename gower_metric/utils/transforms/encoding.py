@@ -8,18 +8,16 @@ from datetime import date, timedelta
 from decimal import Decimal
 from fractions import Fraction
 from itertools import repeat
-from typing import TYPE_CHECKING, Any
+from typing import Any, cast
 
 import numpy as np
 import pandas as pd
 
+import gower_metric  # noqa: TC001  # Resolve Gower after the package finishes importing.
 from gower_metric._typing import AnyArray, FittedEncoder, FloatArray, FloatDType
 from gower_metric.core.config import DurationLabel
 from gower_metric.utils.ranges import _unrounded
 from gower_metric.utils.to_array import PER_NS, as_labels
-
-if TYPE_CHECKING:
-    from gower_metric.core.metric import Gower
 
 _MAPPING_ATTR = "_gower_code_mapping"
 _LABELS_ATTR = "_gower_sorted_labels"
@@ -334,7 +332,11 @@ def find_codes(
     return found
 
 
-def restore_fractions(model: "Gower", j: int, values: AnyArray) -> FloatArray | None:
+def restore_fractions(
+    model: "gower_metric.Gower",
+    j: int,
+    values: AnyArray,
+) -> FloatArray | None:
     """Look up numeric labels at their input precision, leaving text codes alone."""
     if j in model.nominal_metadata:
         enc = model.nominal_metadata[j]
@@ -361,6 +363,7 @@ def restore_fractions(model: "Gower", j: int, values: AnyArray) -> FloatArray | 
             dtype=bool,
         )
     else:
+        values = cast("FloatArray", values)
         fractional = np.isfinite(values) & (values != np.trunc(values))
     if not fractional.any():
         return None
@@ -440,7 +443,7 @@ def encode_categories(
     return codes
 
 
-def fitted_codes(model: "Gower") -> dict[int, dict[object, float]]:
+def fitted_codes(model: "gower_metric.Gower") -> dict[int, dict[object, float]]:
     """Give the code of each fitted value of every nominal and binary feature."""
     binary = {**model.binary_symmetric_metadata, **model.binary_asymmetric_metadata}
     return {

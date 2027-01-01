@@ -23,12 +23,15 @@ if not TYPE_CHECKING:
         CppConfigDataH = None
         HAS_FLOAT16 = False
 
-    _CppConfig = CppConfig | CppConfigF | CppConfigH
+    _CppConfig = CppConfig | CppConfigF
     _ConfigClasses = (
-        tuple[type[CppConfigH], type[CppConfigDataH]]
-        | tuple[type[CppConfigF], type[CppConfigDataF]]
+        tuple[type[CppConfigF], type[CppConfigDataF]]
         | tuple[type[CppConfig], type[CppConfigData]]
     )
+
+    if HAS_FLOAT16:
+        _CppConfig |= CppConfigH
+        _ConfigClasses = tuple[type[CppConfigH], type[CppConfigDataH]] | _ConfigClasses
 
     __all__ = [
         "HAS_FLOAT16",

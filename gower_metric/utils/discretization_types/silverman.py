@@ -2,12 +2,28 @@
 # SPDX-License-Identifier: MIT
 
 import math
-from typing import Final
+from typing import TYPE_CHECKING, Final, cast
 
 import numpy as np
 
 from gower_metric._typing import FloatArray, FloatDType
 from gower_metric.utils.ranges import scale_span, window_in_precision
+
+if TYPE_CHECKING:
+    from typing import Protocol
+
+    class _Ldexp(Protocol):
+        """NumPy 2.6 stubs omit the explicit output dtype for ldexp on arrays."""
+
+        def __call__(
+            self,
+            x: FloatArray,
+            exp: int,
+            /,
+            *,
+            dtype: type[float],
+        ) -> FloatArray: ...
+
 
 MIN_SAMPLES: int = 2
 NAME: Final = "silverman"
@@ -40,19 +56,19 @@ def bandwidth(
     unit = np.frexp(np.abs(x).max())[1]  # so that no square is too small or too large
     info = np.finfo(float)
     shift = int(x.dtype.kind == "f" and unit == np.finfo(x.dtype).maxexp)
-    data = np.ldexp(x, -1, dtype=float) if shift else x
+    data = cast("_Ldexp", np.ldexp)(x, -1, dtype=float) if shift else x
     iqr = scale_span(data, "iqr")
     if iqr < 2 * info.tiny:
         # Keep fractional steps in the quartiles, clipping only distant outliers.
         shift = -info.maxexp
-        data = np.ldexp(x.clip(-0.25, 0.25), -shift, dtype=float)
+        data = cast("_Ldexp", np.ldexp)(x.clip(-0.25, 0.25), -shift, dtype=float)
         iqr = scale_span(data, "iqr")
         if not iqr:
             return 0.0
     data = np.subtract(data, data.min(), dtype=float)
     unit = np.frexp(data.max())[1]
     decay = n ** (-1 / 5)
-    s = np.ldexp(np.ldexp(data, -unit).std(ddof=1, axis=0), unit)
+    s = cast("np.float64", np.ldexp(np.ldexp(data, -unit).std(ddof=1, axis=0), unit))
     # Keep the powers of two out of the product until all factors are in.
     scale, power = np.frexp(min(s, iqr / 1.34))
     factor, exponent = math.frexp(c)
