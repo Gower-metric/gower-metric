@@ -493,8 +493,8 @@ def _validate_out(
 
     Raises:
         TypeError: If ``out`` is not a NumPy array.
-        ValueError: If shape, dtype, contiguity, or writability is wrong.
-        SharedMemoryError: If ``out`` shares memory with ``X`` or ``Y``.
+        ValueError: If the buffer is invalid or has masked entries.
+        SharedMemoryError: If ``out`` overlaps ``X``, ``Y`` or its own mask.
 
     """
     if not isinstance(out, np.ndarray):
@@ -515,6 +515,13 @@ def _validate_out(
     if any(t is not None and _shares_memory(out, t) for t in tables):
         msg = "out shares memory with X or Y, pass a separate buffer"
         raise SharedMemoryError(msg)
+    if isinstance(out, MaskedArray) and (mask := out.mask) is not np.ma.nomask:
+        if _shares_memory(out, mask):
+            msg = "out shares memory with its mask, pass a separate buffer"
+            raise SharedMemoryError(msg)
+        if mask.any():
+            msg = "out must not contain masked entries"
+            raise ValueError(msg)
     return out
 
 
@@ -670,7 +677,8 @@ def calculate_matrix(
         out (FloatArray | None): Optional writable, C-contiguous NumPy array
             of the result shape. Use native-endian float32 or float64, or
             float16 on builds with native half precision. The buffer must
-            not overlap ``X`` or ``Y``. Its dtype determines the output dtype.
+            not overlap ``X``, ``Y`` or its own mask. A mask must be all False.
+            Its dtype determines the output dtype.
             NumPy still parses ``data_type`` before the buffer is checked.
         Y (DataFrameOrArray | Record | None): Optional second table of shape
             ``(m, n_features)`` or a single record. A vector or Series counts
@@ -684,9 +692,9 @@ def calculate_matrix(
 
     Raises:
         ValueError: For SciPy sparse inputs, invalid columns, an unknown
-            matrix type, rejected values, a read-only buffer or an invalid
-            buffer shape, dtype or layout.
-        SharedMemoryError: If ``out`` overlaps an input.
+            matrix type, rejected values, masked entries in ``out``, a read-only
+            buffer or an invalid buffer shape, dtype or layout.
+        SharedMemoryError: If ``out`` overlaps an input or its own mask.
         TypeError: If ``out`` is not a NumPy array, NumPy cannot parse
             ``data_type``, or an active numeric column holds complex numbers or an
             incompatible mix of dates, durations and numbers. Without ``out``,

@@ -35,4 +35,4 @@ class PrecisionLossError(ValueError):
 
 
 class SharedMemoryError(ValueError):
-    """Raised when an output buffer shares memory with the data it is computed from."""
+    """Raised when an output buffer overlaps an input or its own mask."""

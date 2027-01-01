@@ -274,6 +274,58 @@ class TestOutBufferValidation:
         with pytest.raises(ValueError, match=r"out must be writable"):
             calculate_matrix(gower, _data(), out=buffer)
 
+    @pytest.mark.parametrize(
+        ("matrix_type", "cross"),
+        [("distance", False), ("similarity", True)],
+    )
+    def test_active_out_mask_is_rejected_before_writing(
+        self,
+        matrix_type: MatrixType,
+        cross: bool,
+    ) -> None:
+        X = _data()
+        Y = X[:2] if cross else None
+        mask = np.zeros((5, 2 if cross else 5), dtype=bool)
+        mask[-1, -1] = True
+        out = np.ma.array(np.full(mask.shape, -1.0), mask=mask.copy(), hard_mask=cross)
+
+        with pytest.raises(ValueError, match=r"out.*masked") as exc:
+            calculate_matrix(_fitted(), X, Y=Y, matrix_type=matrix_type, out=out)
+
+        assert exc.type is ValueError
+        assert_array_equal(out.data, -1)
+        assert_array_equal(out.mask, mask)
+
+    @pytest.mark.parametrize("mapped", [False, True])
+    def test_out_mask_overlaps_the_result(self, tmp_path: Path, mapped: bool) -> None:
+        shape = (5, 5)
+        if not mapped:
+            data = np.zeros(shape, dtype=np.float32)
+            mask = data.view(bool)[:, :: data.itemsize]
+            mask[0, 0] = True  # Overlap takes precedence over masked entries.
+        else:
+            path = tmp_path / "out"
+            data = np.memmap(path, np.float32, "w+", shape=shape)
+            data.fill(0)
+            mask = np.memmap(path, bool, "r", shape=shape)
+        out = np.ma.array(data, mask=mask, copy=False)
+        before = data.copy()
+
+        with pytest.raises(SharedMemoryError, match=r"out.*mask"):
+            calculate_matrix(_fitted(), _data(), out=out)
+
+        assert_array_equal(data, before)
+
+    @pytest.mark.parametrize("mask", [np.ma.nomask, False])
+    def test_inactive_out_mask_keeps_the_buffer(self, mask: Any) -> None:
+        out = np.ma.array(np.empty((5, 5), dtype=np.float32), mask=mask)
+        gower = _fitted()
+        X = _data()
+
+        assert calculate_matrix(gower, X, out=out) is out
+        assert_array_equal(out.data, calculate_matrix(gower, X))
+        assert not out.mask.any()
+
     def test_memory_of_the_data_is_rejected(self) -> None:
         """Writing the matrix over the rows it is computed from would spoil it."""
         assert issubclass(SharedMemoryError, ValueError)
