@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MIT
 
 import sys
+from collections.abc import Mapping
 from threading import local
 from typing import TYPE_CHECKING, Any, Self, cast, overload
 
@@ -94,6 +95,12 @@ _KEYED_BY_COLUMN = {
 }
 """Settings whose keys are column names or positions, with their part in an error."""
 
+_SCALAR_SETTINGS = {
+    key: "skip_oor" if key == "skip_out_of_range_validation" else key
+    for key in Config.model_fields
+    if key not in _KEYED_BY_COLUMN and key != "feature_weights"
+}
+
 _PENDING = local()
 
 _BLOCK = 1024
@@ -127,7 +134,10 @@ def _check_record_sizes(expected: int, a: AnyArray, b: AnyArray) -> None:
 
 def _equal(a: Any, b: Any) -> bool:
     """Tell whether a column has the same type or order in two settings."""
-    one, two = (pd.Series([*values], dtype=object) for values in (a, b))
+    try:
+        one, two = (pd.Series([*values], dtype=object) for values in (a, b))
+    except TypeError:  # A non-iterable edit still needs validation.
+        return False
     return one.equals(two)  # unlike ==, this takes NaN as equal to NaN
 
 
@@ -337,7 +347,9 @@ class Gower:
     def fit(self, X: DataFrameOrArray) -> Self:
         """Learn numeric bounds, scales and category codes from a table.
 
-        Changes to model settings take effect on the next fit.
+        Changes to model settings take effect on the next fit. Fit checks
+        scalar settings and active ordinal orders against ``Config``. An
+        edited order can also be a 1D NumPy array, pandas Index or Series.
 
         Args:
             X (DataFrameOrArray): Dense table of shape ``(n_samples, n_features)``.
@@ -409,8 +421,36 @@ class Gower:
         finally:
             _PENDING.model = previous
 
+    def _check_fit_settings(self) -> OrdinalValueOrders:
+        """Validate edits after resolving column names, keeping inactive orders for later."""
+        orders = self.categorical_ordinal_values_order or {}
+        active = {}
+        for j in self.categorical_ordinal_indices:
+            if j not in orders:
+                msg = "Categorical ordinal values order is missing"
+                raise ValueError(msg)
+            order = orders[j]
+            if isinstance(order, np.ndarray | pd.Index | pd.Series) and order.ndim == 1:
+                order = order.tolist()
+            active[j] = order
+
+        fields = {key: getattr(self, attr) for key, attr in _SCALAR_SETTINGS.items()}
+        fields["feature_types"] = self.feature_types
+        fields["categorical_ordinal_values_order"] = active
+        config = Config.model_validate(fields)
+        if config.data_type is None:
+            config.data_type = np.float32
+        for key, attr in _SCALAR_SETTINGS.items():
+            value = getattr(config, key)
+            if value is not fields[key]:
+                setattr(self, attr, value)
+        return config.categorical_ordinal_values_order or {}
+
     def _fit(self, X: DataFrameOrArray) -> None:  # noqa: C901, PLR0912, PLR0915
         """Do the work of ``fit`` on this instance itself."""
+        if not isinstance(self.categorical_ordinal_values_order, Mapping | None):
+            msg = "categorical_ordinal_values_order must map columns to their levels."
+            raise ValueError(msg)  # noqa: TRY004 - Match Config validation.
         previous, last, types = self._names, self._placed, self.feature_types
         before = getattr(self, "_before", last)
         kept = types is last.get("feature_types")
@@ -517,7 +557,8 @@ class Gower:
                         # what the last fit left gives way to what was set later
                         both = source[i], key
                         new = [
-                            not _equal(left.get(j, ()), given[j])
+                            j not in left
+                            or not _equal(left[j], given[j])
                             or (
                                 purpose
                                 and changed
@@ -642,6 +683,7 @@ class Gower:
             )
             raise ValueError(msg)
 
+        orders = Gower._check_fit_settings(self)
         if self.ratio_scale_indices:
             self.ratio_ranges = get_numeric_ranges(
                 arr,
@@ -733,13 +775,9 @@ class Gower:
             self._h_numeric = np.empty(0)
 
         self.cat_ord_metadata: dict[int | str, OrdinalMetadata] = {}
-        orders = self.categorical_ordinal_values_order or {}
         levels: dict[int | str, Sequence[str]] = {}
         for j in self.categorical_ordinal_indices:
             col = arr[:, j]
-            if j not in orders:
-                msg = "Categorical ordinal values order is missing"
-                raise ValueError(msg)
             counts_map = get_cardinalities_mapping(col)
             levels[j] = orders[j]
             declared = set(levels[j])

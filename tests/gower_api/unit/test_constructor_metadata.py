@@ -31,6 +31,113 @@ def test_model_checks_changes_made_to_the_config() -> None:
         Gower(config)
 
 
+@pytest.mark.parametrize(
+    ("method", "setting", "value"),
+    [
+        (None, "discretization", "silvermann"),
+        ("knn", "k_neighbors", 0),
+        ("silverman", "silverman_constant", np.inf),
+        ("silverman", "k_neighbors", 1),
+        (None, "conditional_distances_threshold_coeff", 2),
+        (None, "scale_method", "bad"),
+        (None, "missing_strategy", "bad"),
+        (None, "out_of_range", "bad"),
+        (None, "categorical_ordinal_calculation_type", "bad"),
+        (None, "handle_unseen_categorical_ordinal", "bad"),
+        (None, "handle_unseen_categorical_nominal", "bad"),
+        (None, "handle_unseen_binary_symmetric", "bad"),
+        (None, "handle_unseen_binary_asymmetric", "bad"),
+        (None, "skip_oor", "False"),
+        (None, "categorical_ordinal_values_order", ["a", "b"]),
+    ],
+)
+def test_fit_rechecks_edited_settings(
+    method: str | None,
+    setting: str,
+    value: object,
+) -> None:
+    data = [[0], [1], [2]]
+    gower = Gower(Config(feature_types={0: "numeric"})).fit(data)
+    gower.discretization = method
+    setattr(gower, setting, value)
+    assert gower([0], [1]) == 0.5
+    field = "skip_out_of_range_validation" if setting == "skip_oor" else setting
+    with pytest.raises(ValueError, match=field):
+        gower.fit(data)
+    assert not gower.is_fitted
+
+
+def test_fit_uses_the_values_converted_by_config() -> None:
+    model: Any = Gower(Config(feature_types={0: "numeric"}, data_type=np.float64))
+    model.discretization = "knn"
+    model.k_neighbors = 2.0
+    model.conditional_distances = "false"
+    model.data_type = None
+    model.fit([[0], [1], [2], [3]])
+    assert type(model.k_neighbors) is int
+    assert model.conditional_distances is False
+    assert model.data_type is np.float32
+    assert model([0], [2]) == 0
+    model.discretization = "silverman"
+    model.k_neighbors = None
+    model.silverman_constant = "1.2"
+    model.fit([[0], [1], [2], [3]])
+    assert model.silverman_constant == 1.2
+
+
+@pytest.mark.parametrize(
+    ("key", "order", "observed"),
+    [
+        (0, [1, 2], [1, 2]),
+        (0, np.array([1, 2]), [1, 2]),
+        ("o", pd.Index([1, 2]), [1, 2]),
+        ("o", pd.Series(["a", "b", pd.NA]), ["a", "b"]),
+        (0, ["a", "b", 3], ["a", "b"]),
+        (0, "ab", ["a", "b"]),
+        (0, {"a", "b"}, ["a", "b"]),
+        (0, np.array([["a", "b"]]), ["a", "b"]),
+        ("o", [], ["a", "b"]),
+        ("o", None, ["a", "b"]),
+    ],
+)
+def test_refit_checks_all_declared_ordinal_levels(
+    key: int | str,
+    order: object,
+    observed: list[object],
+) -> None:
+    data = pd.DataFrame({"o": ["a", "b"], "n": [0, 1]})
+    cfg = Config(
+        feature_types={"o": "categorical_ordinal", "n": "numeric"},
+        categorical_ordinal_values_order={"o": ["a", "b"]},
+    )
+    model: Any = Gower(cfg).fit(data)
+    model.categorical_ordinal_values_order[key] = order
+    with pytest.raises(ValueError, match="categorical_ordinal_values_order"):
+        model.fit_transform(pd.DataFrame({"n": [0, 1], "o": observed}))
+    assert not model.is_fitted
+
+
+@pytest.mark.parametrize(
+    "levels",
+    [
+        [b"b", b"a"],
+        np.array(["b", "a"]),
+        pd.Index(["b", "a"]),
+        pd.Series(["b", "a"], index=[1, 0]),
+    ],
+)
+def test_fit_converts_levels_without_replacing_the_order(levels: object) -> None:
+    cfg = Config(
+        feature_types={0: "categorical_ordinal"},
+        categorical_ordinal_values_order={0: ["a", "b"]},
+        categorical_ordinal_calculation_type="podani",
+    )
+    model: Any = Gower(cfg)
+    model.categorical_ordinal_values_order[0] = levels
+    np.testing.assert_array_equal(model.fit_transform([["a"], ["b"]]), [[1], [0]])
+    assert model.categorical_ordinal_values_order[0] is levels
+
+
 def test_models_of_one_config_share_no_setting() -> None:
     """A change in the settings of one model stays there."""
     config = Config(
