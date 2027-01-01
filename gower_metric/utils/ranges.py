@@ -19,7 +19,6 @@ from gower_metric.core.exceptions import PrecisionLossError, _warn_user
 from gower_metric.utils.to_array import PER_NS, as_array, column_values
 
 EIGHTH = 1 / 8
-_FLOAT32_OVERFLOW = 2**128 - 2**103  # Halfway from the largest float32 to 2**128.
 _COMPLEX = "A numeric column holds complex numbers."
 
 _DATELESS = {
@@ -190,6 +189,49 @@ def _is_whole_decimal(value: object) -> TypeGuard[Decimal]:
     )
 
 
+def _float32_midpoints(wide: FloatArray) -> np.typing.NDArray[np.intp]:
+    """Find exact half steps in float64, including the float32 overflow threshold."""
+    # Float32 has 24 significant bits. Below the normal range its step stays 2**-149.
+    exponent = np.frexp(wide)[1]
+    units = np.ldexp(wide, np.minimum(24 - exponent, 149))
+    halfway = np.abs(np.modf(units)[0]) == 1 / 2
+    return np.flatnonzero((exponent <= np.finfo(np.float32).maxexp) & halfway)
+
+
+def _round_float32(values: AnyArray, wide: FloatArray) -> FloatArray:
+    """Resolve ties introduced by the intermediate float64 conversion."""
+    for at in _float32_midpoints(wide):
+        value: Any = values.flat[at]
+        if isinstance(value, (str, bytes)):
+            convert = getattr(type(value), "__float__", None)
+            if hasattr(type(value), "__index__") or convert not in (
+                None,
+                getattr(np.generic, "__float__", None),
+            ):
+                continue
+            value = Decimal(bytes.decode(value) if isinstance(value, bytes) else value)
+        mid = float(wide.flat[at])
+        tie: float | Decimal = mid
+        if isinstance(value, Decimal) and type(value).__float__ is Decimal.__float__:
+            tie = Decimal.from_float(mid)  # noqa: FURB164 - leave decimal flags unchanged
+        elif (
+            isinstance(value, Fraction) and type(value).__float__ is Fraction.__float__
+        ):
+            # A Fraction can hold fixed-width NumPy integers.
+            value = Fraction(int(value.numerator), int(value.denominator))
+        elif (isinstance(value, int) and type(value).__float__ is int.__float__) or (
+            isinstance(value, np.integer) and value.dtype.kind in "iu"
+        ):
+            value = int(value)
+        else:
+            continue
+        # Leave exact ties to round-to-even. Move false ties one float64 step.
+        if value != tie:
+            wide.flat[at] = np.nextafter(mid, np.inf if value > tie else -np.inf)
+    with np.errstate(under="ignore"):
+        return wide.astype(np.float32)
+
+
 def as_floats(values: AnyArray, dtype: FloatDType = np.float64) -> FloatArray:
     """Return ``values`` as ``dtype``, reading a missing value as NaN.
 
@@ -216,34 +258,14 @@ def as_floats(values: AnyArray, dtype: FloatDType = np.float64) -> FloatArray:
         values = _in_nanoseconds(values, dtype)
     if values.dtype.kind == "c":
         raise TypeError(_COMPLEX)
+    single = values.dtype.kind in "OUST" and np.dtype(dtype).type is np.float32
+    target = np.float64 if single else dtype
     with np.errstate(under="ignore"):
         try:
-            result = values.astype(dtype)
+            result = values.astype(target)
         except TypeError:  # the cast refuses pd.NA
-            result = np.where(pd.isna(values), np.nan, values).astype(dtype)
-    if values.dtype == object and issubclass(dtype, np.float32):
-        # A Python int in an object array otherwise goes through float64 first.
-        large = abs(result) >= 2**53
-        if large.any():
-            raw = values[large]
-            if infer_dtype(raw, skipna=False) == "integer":
-                try:
-                    result[large] = raw.astype(np.int64)
-                except OverflowError:
-                    pass
-                else:
-                    return result
-            for at in np.flatnonzero(large):
-                value: object = values.flat[at]
-                if _is_whole_decimal(value) and value.copy_abs() < _FLOAT32_OVERFLOW:
-                    value = int(value)
-                if isinstance(value, int):
-                    # Round to odd in 53 bits so float64 cannot invent a float32 tie.
-                    step = 1 << max(0, value.bit_length() - 53)
-                    top, rest = divmod(value, step)
-                    rounded = (top | 1) * step if rest else value
-                    result.flat[at] = np.float32(rounded)
-    return result
+            result = np.where(pd.isna(values), np.nan, values).astype(target)
+        return _round_float32(values, result) if single else result
 
 
 def numeric_values(
@@ -371,13 +393,18 @@ def get_numeric_ranges(
     for pos, j in enumerate(indices):
         col = numeric_values(X[:, j], j, np.float64, col_names)
         present = ~np.isnan(col)
-        valid: AnyArray = col[present]
-        large = valid.size and (valid.min() <= -exact or valid.max() >= exact)
+        floats = col[present]
+        valid: AnyArray = floats
+        if not valid.size:
+            ranges[pos] = 0
+            continue
+        lo, hi = valid.min(), valid.max()
+        large = lo <= -exact or hi >= exact
         raw = X[present, j] if large else valid
         kind = infer_dtype(raw, skipna=False) if large else None
         if kind == "integer":
             try:
-                valid = raw.astype(np.uint64 if valid.min() >= 0 else np.int64)
+                valid = raw.astype(np.uint64 if lo >= 0 else np.int64)
             except OverflowError:  # Python integers can exceed both widths.
                 valid = raw
             lo, hi = valid.min(), valid.max()
@@ -405,6 +432,17 @@ def get_numeric_ranges(
                     raw[i] = int(value)
             if infer_dtype(raw, skipna=False) == "integer":
                 valid = raw
+        # A float64 constant can still straddle a float32 midpoint.
+        if (
+            np.dtype(data_type).type is np.float32
+            and X.dtype.kind in "OUST"
+            and valid is floats
+            and valid.size > 1
+            and lo == hi
+            and abs(lo) <= np.finfo(np.float32).max
+            and _float32_midpoints(floats[:1]).size
+        ):
+            valid = _round_float32(X[present, j], floats)
         # Let check_precision report an overflowing span with the column name.
         with np.errstate(over="ignore" if method == "range" else None):
             ranges[pos] = scale_span(valid, method)
@@ -440,13 +478,21 @@ def get_numeric_bounds(
             maxs[pos] = valid.max()
             if not issubclass(data_type, np.float32):
                 continue
-            # An integer can round to a float32 midpoint in float64.
-            for bounds, extreme in ((mins, np.min), (maxs, np.max)):
-                edge = bounds[pos]
-                if 2**53 <= abs(edge) <= np.finfo(np.float32).max:
-                    low, high = np.nextafter(edge, [-np.inf, np.inf]).astype(np.float32)
-                    if low != high:
-                        actual = extreme(as_floats(X[col == edge, j], data_type))
+            edges = np.array([mins[pos], maxs[pos]])
+            for i in _float32_midpoints(edges):
+                edge = edges[i]
+                if abs(edge) <= np.finfo(np.float32).max:
+                    bounds, extreme = (mins, np.min) if i == 0 else (maxs, np.max)
+                    same = col == edge
+                    raw = X[same, j]
+                    # Only large offsets need the original integer and time conversions.
+                    rounded = (
+                        as_floats(raw, data_type)
+                        if abs(edge) >= 2**53
+                        else _round_float32(raw, col[same])
+                    )
+                    actual = extreme(rounded)
+                    with np.errstate(under="ignore"):
                         if actual != np.float32(edge):
                             bounds[pos] = np.nextafter(edge, float(actual))
     return mins, maxs

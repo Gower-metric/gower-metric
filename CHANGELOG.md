@@ -21,6 +21,7 @@
 
 ### Fixed
 
+- Round decimal, fractional and text inputs directly to float32.
 - Reject `out` buffers with masked entries or memory shared with their own mask.
 - Sort mixed time units exactly and reject unseen durations after fitting numeric labels.
 - Match scaled NumPy time labels across inputs and keep durations distinct from numbers.

@@ -4,8 +4,11 @@
 """Tests for Config.out_of_range parameter — clip, warning, error."""
 
 import warnings
+from collections.abc import Callable
+from decimal import Decimal, FloatOperation, localcontext
+from fractions import Fraction
 from inspect import stack
-from typing import Any
+from typing import Any, Literal
 
 import numpy as np
 import pandas as pd
@@ -32,6 +35,93 @@ def _config(
     }
     kw.update(extra)
     return Config(**kw)
+
+
+@pytest.mark.parametrize("convert", [Decimal, Fraction, str, str.encode])
+@pytest.mark.parametrize("sign", ["", "-"])
+def test_float32_midpoint_queries(
+    convert: Callable[[str], object],
+    sign: str,
+) -> None:
+    # The first three round to the same float64. The last two are just off a tie.
+    rows = [
+        [convert(sign + digits)]
+        for digits in (
+            "1.0000000596046447",
+            "1.000000059604644775390625",
+            "1.0000000596046448",
+            "1.0000000596046449",
+            "1.0000001788139342",
+        )
+    ]
+    unit = -1 if sign else 1
+    expected = unit * np.array(
+        [[1], [1], [1 + 2**-23], [1 + 2**-23], [1 + 2**-23]],
+        dtype=np.float32,
+    )
+    cfg = Config(
+        feature_types={0: "numeric"},
+        data_type=np.float32,
+        out_of_range="error",
+    )
+    with localcontext() as ctx:
+        ctx.prec = 3
+        ctx.traps[FloatOperation] = True
+        ctx.clear_flags()
+        gower = Gower(cfg).fit([rows[2], [0]])
+        assert gower.numeric_ranges.tolist() == [1 + 2**-24]
+        np.testing.assert_array_equal(gower.transform(rows), expected)
+        assert not any(ctx.flags.values())
+    with pytest.warns(UserWarning, match="in steps"):
+        gower.fit(expected)
+    assert gower(rows[0], rows[-1]) == calculate_matrix(gower, rows)[0, 2] == 1
+
+
+@pytest.mark.parametrize(("method", "span"), [("range", 2**-23), ("iqr", 2**-24)])
+def test_float32_midpoint_scale(method: Literal["range", "iqr"], span: float) -> None:
+    rows = pd.DataFrame(
+        {"x": [Decimal("1.0000000596046447"), Decimal("1.0000000596046448")]},
+    )
+    cfg = Config(
+        feature_types={"x": "ratio_scale_interval"},
+        data_type=np.float32,
+        scale_method=method,
+    )
+    gower = Gower(cfg)
+    with pytest.warns(UserWarning, match="in steps"):
+        result = gower.fit_transform(rows)
+    np.testing.assert_array_equal(result, [[1], [1 + 2**-23]])
+    assert gower.ratio_ranges.tolist() == [span]
+    assert calculate_matrix(gower, rows)[0, 1] == 1
+
+
+def test_float32_midpoint_numpy_scalars() -> None:
+    cfg = Config(feature_types={0: "numeric"}, data_type=np.float32)
+    gower = Gower(cfg).fit([[0], [2]])
+    # The upper neighbour is even, but these strings are below the midpoint.
+    text = "1.0000001788139343"
+    # Just above the first midpoint. Comparing by int64 cross products wraps.
+    n = 257**2 * 2**39
+    parts = np.array([n, n * 2**24 // (2**24 + 1)], dtype=np.int64)
+    fraction = Fraction(parts[0], parts[1])
+    rows = np.array([[np.str_(text)], [np.bytes_(text)], [fraction]], dtype=object)
+    with np.errstate(over="raise"):
+        np.testing.assert_array_equal(gower.transform(rows), 1 + 2**-23)
+
+
+def test_float32_midpoint_at_zero_and_overflow() -> None:
+    cfg = Config(feature_types={0: "numeric"}, data_type=np.float32)
+    largest = float(np.finfo(np.float32).max)
+    gower = Gower(cfg).fit([[0], [largest]])
+    rows: list[list[object]] = [
+        [Fraction(1, 2**150) + Fraction(1, 2**210)],
+        [str(2**128 - 2**103 - 1)],
+    ]
+    with np.errstate(over="raise", under="raise"):
+        np.testing.assert_array_equal(gower.transform(rows), [[2**-149], [largest]])
+        with pytest.warns(UserWarning, match="in steps"):
+            result = gower.fit_transform([rows[0], [Fraction(1, 2**150)]])
+        np.testing.assert_array_equal(result, [[2**-149], [0]])
 
 
 class TestOutOfRangeTransform:
