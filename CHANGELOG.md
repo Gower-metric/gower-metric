@@ -21,6 +21,7 @@
 
 ### Fixed
 
+- Exclude `CLAUDE.md` from the sdist and check for the stub used without float16.
 - Fix runtime type hints and type checks with newer NumPy versions.
 - Recheck edited settings and active ordinal orders on each `fit`.
 - Reject overlapping or unverifiable `mmap` buffers before writing to `out`.

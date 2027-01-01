@@ -115,6 +115,7 @@ jobs:
           set -o pipefail
           {
             git ls-files CMakeLists.txt LICENSE.txt README.md gower_metric pyproject.toml
+            echo cmake/no_float16.pyi
             echo PKG-INFO
           } | sort > "$RUNNER_TEMP/expected-files"
           tar -tzf dist/*.tar.gz | cut -d/ -f2- | sort | diff -u "$RUNNER_TEMP/expected-files" -
