@@ -21,6 +21,7 @@
 
 ### Fixed
 
+- Treat `np.ma.masked` as missing in NumPy arrays, DataFrames and single query rows.
 - `fit` raises `PrecisionLossError` when rounding erases all variation in dates, durations or decimals.
 - Preserved time units for dates and durations outside Python's range.
 - Fixed `max_dist` for shared rows passed as vectors, one-row tables or memoryviews.

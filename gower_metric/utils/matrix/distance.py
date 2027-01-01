@@ -239,7 +239,8 @@ def _is_record(Y: Record | None) -> bool:
     """Whether ``Y`` is one record; a sequence is a table if each of its items is a row."""
     if is_sequence(Y):  # converting it to find out would cost too much
         return any(
-            issubclass(t, (str, bytes, Enum)) or not hasattr(t, "__len__")
+            issubclass(t, (str, bytes, Enum, type(np.ma.masked)))
+            or not hasattr(t, "__len__")
             for t in {*map(type, Y)}
         )
     return np.ndim(Y) == 1  # type: ignore[arg-type]
@@ -555,7 +556,8 @@ def _positions(rows: Iterable[object]) -> dict[object, int]:
                 values.ctypes.data,
                 values.shape,
                 values.squeeze().strides,
-                values.dtype,
+                # StringDType can have an unhashable missing value.
+                values.dtype.type if values.dtype.kind == "T" else values.dtype,
             )
             if isinstance(row, MaskedArray):
                 mask = row.mask

@@ -447,6 +447,71 @@ def test_a_masked_label_in_a_list_is_missing() -> None:
     assert gower(rows[0], np.asarray(rows[2], dtype=object)) == 0
 
 
+@pytest.mark.parametrize("strategy", ["ignore", "max_dist", "raise_error"])
+@pytest.mark.parametrize("frame", [False, True])
+@pytest.mark.parametrize(
+    "kind",
+    [
+        "categorical_nominal",
+        "categorical_ordinal",
+        "binary_symmetric",
+        "binary_asymmetric",
+    ],
+)
+def test_an_embedded_mask_is_not_a_label(kind: str, frame: bool, strategy: Any) -> None:
+    labels = [0, 1] if kind == "binary_asymmetric" else ["a", "b"]
+    values = np.array(
+        [[labels[0], 0], [labels[1], 1], [np.ma.masked, 0], [np.ma.masked, 1]],
+        dtype=object,
+    )
+    values.flags.writeable = False
+    rows = pd.DataFrame(values, dtype=object) if frame else values
+    config = Config(
+        feature_types={0: kind, 1: "numeric"},
+        missing_strategy=strategy,
+        categorical_ordinal_values_order={0: ["a", "b"]}
+        if kind == "categorical_ordinal"
+        else None,
+    )
+    gower = Gower(config).fit(rows)
+    assert np.isnan(np.asarray(gower.transform(rows))[2:, 0]).all()
+    if strategy == "raise_error":
+        with pytest.raises(ValueError, match=r"after encoding at X\[2, 0\]"):
+            calculate_matrix(gower, rows)
+    else:
+        expected = 0.5 if strategy == "max_dist" else 0
+        assert (
+            calculate_matrix(gower, rows)[0, 2]
+            == gower(values[0], values[2])
+            == expected
+        )
+    assert np.asarray(rows)[2, 0] is np.ma.masked
+
+
+def test_an_embedded_mask_in_a_string_array() -> None:
+    dtype = np.dtypes.StringDType(na_object=np.ma.masked)
+    rows = np.array([["a"], ["b"], [np.ma.masked]], dtype=dtype)
+    config = Config(
+        feature_types={0: "categorical_nominal"},
+        missing_strategy="max_dist",
+    )
+    gower = Gower(config).fit(rows)
+    assert np.isnan(np.asarray(gower.transform(rows))[2, 0])
+    distances = calculate_matrix(gower, [rows[2], rows[0]], Y=rows[2])
+    np.testing.assert_array_equal(distances, [[0], [1]])
+
+
+@pytest.mark.parametrize("record", [[np.ma.masked], (np.ma.masked, np.ma.masked)])
+def test_a_fully_masked_record_in_y(record: Any) -> None:
+    rows = np.array([[0], [1]]).repeat(len(record), axis=1)
+    config = Config(
+        feature_types=dict.fromkeys(range(len(record)), "numeric"),
+        missing_strategy="max_dist",
+    )
+    gower = Gower(config).fit(rows)
+    np.testing.assert_array_equal(calculate_matrix(gower, rows, Y=record), [[1], [1]])
+
+
 @pytest.mark.filterwarnings("error::UserWarning")
 def test_a_mask_in_a_list_of_codes_keeps_the_other_codes() -> None:
     X: Any = [["a", 0], ["b", 1]]

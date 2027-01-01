@@ -115,6 +115,19 @@ def _pandas_array(
     return arr
 
 
+def _unmask(values: AnyArray) -> AnyArray:
+    """Replace embedded NumPy masks without writing to the caller's array."""
+    if values.dtype == object:
+        masked: object = np.ma.masked
+        for cell in values.flat:
+            if cell is masked:
+                cells = (np.nan if v is masked else v for v in values.flat)
+                return np.fromiter(cells, dtype=object, count=values.size).reshape(
+                    values.shape,
+                )
+    return values
+
+
 def as_array(
     X: DataFrameOrArray | Record,
     dtype: type | None = None,
@@ -123,7 +136,7 @@ def as_array(
 ) -> AnyArray:
     """Convert data to a NumPy array, keeping a missing value in a categorical column.
 
-    A masked cell of a NumPy masked array becomes NaN.
+    Masked cells become NaN. In object arrays, so does an explicit ``np.ma.masked``.
 
     Args:
         X (DataFrameOrArray | Record): the data.
@@ -135,7 +148,7 @@ def as_array(
 
     """
     if isinstance(X, (pd.Series, pd.DataFrame)):
-        return _pandas_array(X, dtype, fitting=fitting)
+        return _unmask(_pandas_array(X, dtype, fitting=fitting))
     if is_sequence(X):
         X = [
             as_array(r, dtype, fitting=fitting)[()]
@@ -190,16 +203,9 @@ def as_array(
         arr = np.asarray(X, dtype=dtype)
     except ValueError:  # a label may be a tuple
         arr = np.asarray(X, dtype=object)
-    if (
-        isinstance(X, list)
-        and arr.ndim == TABLE_NDIM
-        and arr.dtype == object
-        and type(np.ma.masked) in map(type, arr.flat)
-    ):
-        for i, v in enumerate(arr.flat):
-            if v is np.ma.masked:
-                arr.flat[i] = np.nan
-    return arr
+    if isinstance(native, np.ndarray) and not native.dtype.hasobject:
+        return arr
+    return _unmask(arr)
 
 
 def column_values(series: pd.Series, *, keep_integers: bool) -> AnyArray:
@@ -213,7 +219,7 @@ def column_values(series: pd.Series, *, keep_integers: bool) -> AnyArray:
     values = series.to_numpy()
     if keep_integers and values.dtype == np.float64 and series.dtype.kind != "f":
         return series.astype(object).to_numpy()
-    return values
+    return _unmask(values)
 
 
 def to_array(
