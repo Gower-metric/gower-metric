@@ -2,13 +2,15 @@
 # SPDX-License-Identifier: MIT
 
 import sys
-from collections.abc import Callable, Mapping
+from collections import UserString
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from threading import local
-from typing import TYPE_CHECKING, Any, Self, cast, overload
+from typing import Any, Self, TypeGuard, cast, overload
 
 import numpy as np
 import pandas as pd
 from numpy.ma import MaskedArray
+from pandas.api.extensions import ExtensionArray
 
 from gower_metric._typing import (
     _FLOAT32,
@@ -84,9 +86,6 @@ from gower_metric.utils.transforms.encoding import label_list, ordinal_hint
 from gower_metric.utils.weight_scaling import scale_model_weights
 from gower_metric.weights.weights import get_weights
 
-if TYPE_CHECKING:
-    from collections.abc import Sequence
-
 _KEYED_BY_COLUMN = {
     "feature_types": "",
     "categorical_ordinal_values_order": " specified for categorical ordinal values",
@@ -132,12 +131,36 @@ def _check_record_sizes(expected: int, a: AnyArray, b: AnyArray) -> None:
         raise ValueError(msg)
 
 
+def _is_order(value: object) -> TypeGuard[Iterable[object]]:
+    """Recognize ordered, reusable containers without consuming an iterator."""
+    if isinstance(value, memoryview):
+        try:
+            next(iter(value), None)  # Some buffer formats cannot be read in Python.
+        except (TypeError, ValueError, NotImplementedError):
+            return False
+    return (
+        isinstance(value, (Sequence, np.ndarray, pd.Index, pd.Series, ExtensionArray))
+        and not isinstance(value, (str, bytes, bytearray, UserString))
+        and getattr(value, "ndim", 1) == 1
+    )
+
+
+def _same_order(a: object, b: object) -> bool:
+    """Track a container by identity. Pickle can restore an inactive scalar twice."""
+    return a is b or (
+        type(a) is type(b)
+        and pd.api.types.is_scalar(a)
+        and pd.Series([a], dtype=object).equals(pd.Series([b], dtype=object))
+    )
+
+
 def _equal(a: Any, b: Any) -> bool:
     """Tell whether a column has the same type or order in two settings."""
-    try:
-        one, two = (pd.Series([*values], dtype=object) for values in (a, b))
-    except TypeError:  # A non-iterable edit still needs validation.
-        return False
+    if isinstance(a, str) and isinstance(b, str):
+        return a == b
+    if not _is_order(a) or not _is_order(b):
+        return _same_order(a, b)
+    one, two = (pd.Series([*values], dtype=object) for values in (a, b))
     return one.equals(two)  # unlike ==, this takes NaN as equal to NaN
 
 
@@ -350,6 +373,7 @@ class Gower:
         Changes to model settings take effect on the next fit. Fit checks
         scalar settings and active ordinal orders against ``Config``. An
         edited order can also be a 1D NumPy array, pandas Index or Series.
+        Each binary order must be a sequence of two labels.
 
         Args:
             X (DataFrameOrArray): Dense table of shape ``(n_samples, n_features)``.
@@ -448,9 +472,19 @@ class Gower:
 
     def _fit(self, X: DataFrameOrArray) -> None:  # noqa: C901, PLR0912, PLR0915
         """Do the work of ``fit`` on this instance itself."""
-        if not isinstance(self.categorical_ordinal_values_order, Mapping | None):
-            msg = "categorical_ordinal_values_order must map columns to their levels."
-            raise ValueError(msg)  # noqa: TRY004 - Match Config validation.
+        # Check each binary pair before a name and a position can merge.
+        for setting, purpose in _KEYED_BY_COLUMN.items():
+            entries = getattr(self, setting)
+            if not purpose or entries is None:
+                continue
+            if not isinstance(entries, Mapping):
+                msg = f"{setting} must map columns to their levels."
+                raise ValueError(msg)  # noqa: TRY004 - Match Config validation.
+            if setting.startswith("binary_"):
+                for column, pair in entries.items():
+                    if not _is_order(pair):
+                        msg = f"{setting}[{column!r}] must be an ordered pair."
+                        raise ValueError(msg)
         previous, last, types = self._names, self._placed, self.feature_types
         before = getattr(self, "_before", last)
         kept = types is last.get("feature_types")
@@ -513,7 +547,7 @@ class Gower:
                                 continue
                             if (
                                 not isinstance(saved, tuple)
-                                or saved[1] is not value
+                                or not _same_order(saved[1], value)
                                 or not _equal(left.get(key, ()), value)
                             ):
                                 continue
@@ -602,9 +636,11 @@ class Gower:
                 if not isinstance(pos, int):
                     continue
                 if isinstance(saved, tuple):
-                    if (getattr(self, s) or {}).get(pos) is saved[1] and _equal(
-                        (before.get(s) or {}).get(pos, ()),
-                        saved[1],
+                    current = getattr(self, s) or {}
+                    if (
+                        pos in current
+                        and _same_order(current[pos], saved[1])
+                        and _equal((before.get(s) or {}).get(pos, ()), saved[1])
                     ):
                         gone[s, pos] = saved
                 elif s and s != "feature_types" and isinstance(saved, str):
@@ -870,7 +906,8 @@ class Gower:
         # The public dictionaries and their lists can both change in place.
         self._before: dict[str, dict[object, object]] = {
             s: {
-                j: tuple(cast("Sequence[object]", order)) for j, order in values.items()
+                j: tuple(order) if _is_order(order) else order
+                for j, order in values.items()
             }
             for s, values in self._placed.items()
             if s != "feature_types" and values

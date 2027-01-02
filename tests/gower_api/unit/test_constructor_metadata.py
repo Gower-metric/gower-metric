@@ -1,6 +1,8 @@
 # Copyright (c) 2027 the gower-metric developers
 # SPDX-License-Identifier: MIT
 
+import pickle
+from collections import UserString
 from functools import cached_property
 from typing import Any
 
@@ -49,6 +51,8 @@ def test_model_checks_changes_made_to_the_config() -> None:
         (None, "handle_unseen_binary_asymmetric", "bad"),
         (None, "skip_oor", "False"),
         (None, "categorical_ordinal_values_order", ["a", "b"]),
+        (None, "binary_symmetric_value_order", []),
+        (None, "binary_asymmetric_value_order", "ab"),
     ],
 )
 def test_fit_rechecks_edited_settings(
@@ -136,6 +140,94 @@ def test_fit_converts_levels_without_replacing_the_order(levels: object) -> None
     model.categorical_ordinal_values_order[0] = levels
     np.testing.assert_array_equal(model.fit_transform([["a"], ["b"]]), [[1], [0]])
     assert model.categorical_ordinal_values_order[0] is levels
+
+
+@pytest.mark.parametrize(
+    "order",
+    [None, np.nan, 1.25, np.array("a"), np.array([1, 0], dtype=">i4").data],
+)
+def test_inactive_order_can_be_fixed_by_name(order: object) -> None:
+    data = pd.DataFrame({"o": ["a", "b"], "n": [0, 1]})
+    cfg = Config(
+        feature_types={"o": "categorical_ordinal", "n": "numeric"},
+        categorical_ordinal_values_order={"o": ["a", "b"]},
+    )
+    model: Any = Gower(cfg).fit(data)
+    model.feature_types = {"o": "categorical_nominal", "n": "numeric"}
+    model.categorical_ordinal_values_order[0] = order
+    assert model.fit(data).is_fitted
+    if isinstance(order, float):
+        model = pickle.loads(pickle.dumps(model))  # noqa: S301
+        model.feature_types = dict(model.feature_types)
+        model.fit(data.to_numpy())
+    model.feature_types = cfg.feature_types
+    with pytest.raises(ValueError, match="categorical_ordinal_values_order"):
+        model.fit(data)
+    model.categorical_ordinal_values_order["o"] = ["b", "a"]
+    moved = data[["n", "o"]]
+    assert model.fit_transform(moved)["o"].tolist() == [1, 0]
+    assert model.categorical_ordinal_values_order == {1: ["b", "a"]}
+    model.categorical_ordinal_values_order.update({1: None, "o": ["a", "b"]})
+    with pytest.raises(ValueError, match="two values"):
+        model.fit(moved)
+
+
+@pytest.mark.parametrize("kind", ["binary_symmetric", "binary_asymmetric"])
+@pytest.mark.parametrize(
+    "order",
+    [
+        None,
+        "ab",
+        UserString("ab"),
+        b"ab",
+        bytearray(b"ab"),
+        {"a", "b"},
+        frozenset("ab"),
+        {"a": 0, "b": 1},
+        np.array([["a", "b"]]),
+        pd.DataFrame(columns=["a", "b"]),
+    ],
+)
+def test_refit_requires_a_binary_pair(kind: str, order: object) -> None:
+    data = pd.DataFrame({"b": ["a", "b"]})
+    setting = f"{kind}_value_order"
+    model = Gower(Config(feature_types={"b": kind}))
+    setattr(model, setting, {"b": ["a", "b"]})
+    model.fit(data)
+    getattr(model, setting)[0] = order
+    with pytest.raises(ValueError, match=setting):
+        model.fit_transform(data)
+    assert not model.is_fitted
+
+
+def test_a_named_order_cannot_hide_a_binary_iterator() -> None:
+    data = pd.DataFrame({"b": [0, 1]})
+    model: Any = Gower(Config(feature_types={"b": "binary_asymmetric"})).fit(data)
+    pair = iter([0, 1])
+    model.binary_asymmetric_value_order = {0: pair, "b": [0, 1]}
+    with pytest.raises(ValueError, match="ordered pair"):
+        model.fit(data)
+    assert next(pair) == 0
+
+
+@pytest.mark.parametrize(
+    "order",
+    [
+        range(1, -1, -1),
+        memoryview(b"\x01\x00"),
+        np.array([1, 0]),
+        pd.Index([1, 0]),
+        pd.Series([1, 0]),
+        pd.array([1, 0]),
+    ],
+)
+def test_edited_binary_order_keeps_its_container(order: object) -> None:
+    data = [[0, 0], [0, 1], [1, 0]]
+    cfg = Config(feature_types={0: "binary_asymmetric", 1: "numeric"})
+    model: Any = Gower(cfg).fit(data)
+    model.binary_asymmetric_value_order = {0: order}
+    assert model.fit(data).fit(data)(data[0], data[1]) == 0.5
+    assert model.binary_asymmetric_value_order[0] is order
 
 
 def test_models_of_one_config_share_no_setting() -> None:

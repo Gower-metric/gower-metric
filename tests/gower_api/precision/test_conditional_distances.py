@@ -8,6 +8,7 @@ from sklearn.metrics import pairwise_distances
 
 from gower_metric import Config, Gower
 from gower_metric.utils.auxiliary import all_ones_off_diagonal
+from gower_metric.utils.matrix.distance import calculate_matrix
 from tests.gower_api.precision.base import BaseTest
 
 
@@ -225,3 +226,27 @@ class TestConditionalDistances(BaseTest):
         pairwise_dist_result = pairwise_distances(raw, metric=gower)
 
         assert not all_ones_off_diagonal(pairwise_dist_result)
+
+
+def test_conditional_ordinal_and_numeric_rounding() -> None:
+    """Adding the two numeric terms first gives the float just below 7/18."""
+    rows = np.array(
+        [["a", "L", 0, 0], ["a", "M", 1, 1], ["b", "H", 2, 6]],
+        dtype=object,
+    )
+    cfg = Config(
+        feature_types={
+            0: "categorical_nominal",
+            1: "categorical_ordinal",
+            2: "numeric",
+            3: "numeric",
+        },
+        categorical_ordinal_values_order={1: ["L", "M", "H"]},
+        conditional_distances=True,
+        data_type=np.float64,
+    )
+    model = Gower(cfg).fit(rows)
+    # Step two averages 1/2, 1/2 and 1/6 in this order.
+    pair = float(model(rows[0], rows[1]))
+    matrix = float(calculate_matrix(model, rows)[0, 1])
+    assert pair == matrix == 7 / 18
